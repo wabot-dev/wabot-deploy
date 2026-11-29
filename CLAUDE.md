@@ -509,12 +509,10 @@ happened:
 ## Things that are still open
 
 - Passkeys, trusted devices, approval from one, links and Activity
-  (`docs/access.md`) are on `main` since 2026-11-23, merged from
-  `access-passkeys`, and have shipped only as the v0.46 betas; v0.46.0's
-  ceremonies held on real nodes. Before a release that is not a beta:
-  walk them on the VM with its CA trusted, and Jorge looks in each
-  browser. That release signs everybody out once and deletes a password
-  with its account's first passkey — its notes have to say both.
+  (`docs/access.md`) shipped in v0.47.2, the first release since v0.45.0
+  that is not a beta, after the v0.46 and v0.47 betas ran on real nodes.
+  Never walked on the VM with its CA trusted, nor browser by browser:
+  the QR on "Add a device" and the island's error line are unseen.
 - Reconcile checks whether a container runs, not whether its port
   mappings match the rows.
 - Images are collected per service, by number (`infra::deploy::surplus`,

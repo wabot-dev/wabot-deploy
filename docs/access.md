@@ -352,11 +352,10 @@ user is not known. The tell is "last used": if the older one stops being
 used once the newer exists, Safari replaced it in the keychain and the
 older row is dead. A device that refuses to make a second now says so.
 
-Before it ships:
-
-- On the VM with its CA trusted, and by Jorge in the browsers listed
-  under "Verifying it". The QR on "Add a device" and the island's error
-  line have not been looked at.
-- Release notes: everybody is signed out once (the cookie's name
-  changes), a password is deleted with its account's first passkey, and
-  going back to `wabot-deploy.previous` afterwards needs its `passwd`.
+Released as v0.47.2 on 2026-11-29, the first release that is not a beta
+since v0.45.0, after a week of the betas on real nodes. Its notes say
+that everybody is signed out once, that a password goes with its
+account's first passkey, and that going back to 0.45.0 is the database
+copy plus its `passwd`. Not done before it: the walk on the VM with its CA
+trusted, and the browsers under "Verifying it" one by one. The QR on "Add
+a device" and the island's error line have still not been looked at.

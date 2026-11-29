@@ -197,9 +197,9 @@ in English.
 **2.5 The empty overview.** `/` with no projects. → Says so; offers to
 make one.
 **2.6 Sign out.**
-**2.7 A locked-out operator.** `wabot-deploy passwd <username>` on the
-node. → Sets a new password from the terminal. This is recovery, not a
-way to get a session.
+**2.7 A locked-out operator.** `wabot-deploy sign-in-link <username>`
+on the node. → Prints a one-time link to that account's console. This is
+recovery, not a way to get a session.
 
 ---
 
