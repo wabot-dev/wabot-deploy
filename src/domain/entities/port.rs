@@ -18,3 +18,12 @@ pub struct Port {
     /// The hostname this port answers HTTPS on.
     pub hostname: Option<String>,
 }
+
+impl Port {
+    /// Whether a copy on another node has to answer on it: the edge
+    /// proxies a name to it, and a published port is carried to it. A port
+    /// with neither is reached by nothing outside its own node.
+    pub fn reached_from_elsewhere(&self) -> bool {
+        self.hostname.is_some() || self.host_port.is_some()
+    }
+}

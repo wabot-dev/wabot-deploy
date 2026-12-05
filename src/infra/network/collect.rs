@@ -1359,17 +1359,27 @@ async fn host_service(
         .map_err(|error| error.to_string())?;
 
     // What the container listens on, so this node has something to
-    // bind on its overlay address for the edge that will proxy to it.
+    // bind on its overlay address for the edge that will proxy to it,
+    // and for the owner carrying a port it publishes.
     //
     // Not published and with no hostname, and neither is an omission:
     // the name belongs to the node that placed this, and answering for
-    // it here would be two nodes claiming one hostname. Reaching this
-    // copy goes through the port its own node opens on the overlay,
-    // which is the only address that is unique across nodes.
-    if let Some(container_port) = host.port {
-        let declared = ports::of_service(database, &service.id)
-            .await
-            .map_err(|error| error.to_string())?;
+    // it here would be two nodes claiming one hostname. A published
+    // port is the owner's address, and opening it here too would put
+    // the copy on a private node's interfaces nobody chose. Reaching
+    // this copy goes through the ports its own node opens on the
+    // overlay, which is the only address that is unique across nodes.
+    let declared = ports::of_service(database, &service.id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut wanted: Vec<u16> = host
+        .port
+        .into_iter()
+        .chain(host.ports.iter().copied())
+        .collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    for container_port in wanted {
         if !declared
             .iter()
             .any(|port| port.container_port == container_port)
@@ -2703,6 +2713,59 @@ mod tests {
         assert_eq!(declared.container_port, 80);
         assert!(declared.hostname.is_none(), "the name is not this node's");
         assert!(declared.host_port.is_none(), "nothing published it here");
+    }
+
+    /// Every port the owner reaches is declared, so each gets its own
+    /// overlay port: `port` alone left a published SSH port with nothing
+    /// bound for it on the node running the copy.
+    #[tokio::test]
+    async fn a_hosted_copy_declares_every_port_the_owner_reaches() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let container = Container::new();
+        crate::infra::network::capability::grant(
+            &database,
+            "nd-a",
+            &[crate::domain::values::capability::Capability::Host],
+        )
+        .await
+        .expect("grant");
+
+        let order = Errand {
+            id: "er-ports".into(),
+            kind: Kind::Host,
+            payload: serde_json::json!({
+                "project": "lab",
+                "service": "devbox",
+                "image": "registry.example/devbox@sha256:abc",
+                "registry": "registry.example",
+                "port": 3000,
+                "ports": [3000, 2222],
+                "slots": [1],
+            }),
+        };
+        let _ = carry_out(&database, &Config::default(), &container, "nd-a", order).await;
+
+        let service = services::all(&database, None)
+            .await
+            .expect("services")
+            .pop()
+            .expect("the errand made one");
+        let mut declared = ports::of_service(&database, &service.id)
+            .await
+            .expect("ports");
+        declared.sort_by_key(|port| port.container_port);
+
+        assert_eq!(
+            declared
+                .iter()
+                .map(|port| port.container_port)
+                .collect::<Vec<_>>(),
+            vec![2222, 3000]
+        );
+        assert!(
+            declared.iter().all(|port| port.host_port.is_none()),
+            "the owner's address publishes them, not this node's"
+        );
     }
 
     /// A stop has to arrive as a stop, not as a removal.
@@ -4157,6 +4220,7 @@ mod tests {
             secret: None,
             env: Default::default(),
             port: None,
+            ports: Vec::new(),
             slots,
             running,
             memory_limit: Some(512 * 1024 * 1024),
@@ -4218,6 +4282,7 @@ mod tests {
             secret: None,
             env: Default::default(),
             port: None,
+            ports: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: memory,
@@ -4286,6 +4351,7 @@ mod tests {
             secret: None,
             env: Default::default(),
             port: None,
+            ports: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4390,6 +4456,7 @@ mod tests {
             secret: Some("a-push-token".into()),
             env: Default::default(),
             port: None,
+            ports: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4458,6 +4525,7 @@ mod tests {
                 secret: Some("a-push-token".into()),
                 env: Default::default(),
                 port: None,
+                ports: Vec::new(),
                 slots: vec![1],
                 running: true,
                 memory_limit: None,

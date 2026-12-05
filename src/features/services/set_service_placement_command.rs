@@ -531,6 +531,9 @@ async fn send_there(
         false => None,
     };
 
+    let ports = crate::infra::repositories::ports::of_service(database, &service.id)
+        .await
+        .map_err(|error| error.to_string())?;
     let payload = serde_json::to_value(crate::infra::network::errand::Host {
         project: project.name.clone(),
         service: service.name.clone(),
@@ -544,17 +547,19 @@ async fn send_there(
         env: crate::infra::repositories::env_groups::environment(database, service)
             .await
             .map_err(|error| error.to_string())?,
-        // The port a name is served on, so the node running the
-        // copy has something to bind on its overlay address. Left
-        // empty when no port has a hostname: nothing would proxy to
-        // that service anyway, so a port there would be one nobody
-        // asked for.
-        port: crate::infra::repositories::ports::of_service(database, &service.id)
-            .await
-            .map_err(|error| error.to_string())?
-            .into_iter()
+        // The ports something outside that node reaches, so it has each
+        // of them to bind on its overlay address. Left empty when none
+        // has a name or is published: nothing would reach that service
+        // anyway, so a port there would be one nobody asked for.
+        port: ports
+            .iter()
             .find(|port| port.hostname.is_some())
             .map(|port| port.container_port),
+        ports: ports
+            .iter()
+            .filter(|port| port.reached_from_elsewhere())
+            .map(|port| port.container_port)
+            .collect(),
         slots,
         // Placing a copy is asking for it to run. Whether the service
         // stays running afterwards travels on its own, derived from

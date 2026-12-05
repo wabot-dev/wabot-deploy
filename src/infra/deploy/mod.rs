@@ -3091,18 +3091,19 @@ impl Deployer {
         self.standbys(service, &Default::default()).await;
     }
 
-    /// Carry every database this node publishes, whose primary runs on
-    /// another node, to where it runs. See `forwards`.
+    /// Carry every port this node publishes whose copy runs on another
+    /// node to where it runs: a database's primary, and an ordinary
+    /// service placed elsewhere. See `forwards`.
     pub async fn forward_published(&self) {
         let wanted = match self.forwards_wanted().await {
             Ok(wanted) => wanted,
             Err(error) => {
-                tracing::warn!(%error, "could not read which databases to forward");
+                tracing::warn!(%error, "could not read which published ports to forward");
                 return;
             }
         };
         for (port, reason) in forwards::forwards().converge(&wanted).await {
-            tracing::warn!(port, %reason, "could not open the port of a database published here");
+            tracing::warn!(port, %reason, "could not open a port published here");
         }
     }
 
@@ -3114,7 +3115,14 @@ impl Deployer {
             .map_err(|error| DeployError::Refused(error.to_string()))?;
         let mut wanted = std::collections::BTreeMap::new();
         for service in services::all(&self.database, None).await? {
-            if !service.kind.is_database() || !service.is_ours() {
+            if !service.is_ours() {
+                continue;
+            }
+            if service.kind == Kind::Container {
+                wanted.extend(self.carried_elsewhere(&service, &nodes).await?);
+                continue;
+            }
+            if !service.kind.is_database() {
                 continue;
             }
             let Some(published) = ports::of_service(&self.database, &service.id)
@@ -3148,6 +3156,59 @@ impl Deployer {
             }
         }
         Ok(wanted)
+    }
+
+    /// The published ports of a service with no copy here, each carried to
+    /// the overlay port its copy elsewhere reported for that container port.
+    ///
+    /// A copy here wins: the portmap plugin answers its published ports,
+    /// and a forward as well would be two owners for one port. Only a port
+    /// reported per container port is used, because the single
+    /// `overlay_port` of an older node reaches its first named port, and
+    /// carrying a raw TCP port there would hand an SSH client to an HTTP
+    /// server. A forward has one target, so of several copies elsewhere the
+    /// lowest slot takes the port.
+    async fn carried_elsewhere(
+        &self,
+        service: &Service,
+        nodes: &[crate::infra::network::Node],
+    ) -> DeployResult<Vec<(u16, std::net::SocketAddr)>> {
+        let published: Vec<Port> = ports::of_service(&self.database, &service.id)
+            .await?
+            .into_iter()
+            .filter(|port| port.host_port.is_some())
+            .collect();
+        if published.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut copies: Vec<Replica> = replicas::of_service(&self.database, &service.id)
+            .await?
+            .into_iter()
+            .filter(|copy| !copy.evicted())
+            .collect();
+        if copies.iter().any(Replica::is_here) {
+            return Ok(Vec::new());
+        }
+        copies.sort_by_key(|copy| copy.slot);
+        let mut carried = Vec::new();
+        for port in published {
+            let Some(host_port) = port.host_port else {
+                continue;
+            };
+            let target = copies.iter().find_map(|copy| {
+                let overlay = nodes
+                    .iter()
+                    .find(|node| Some(&node.id) == copy.node_id.as_ref())?
+                    .overlay_ip
+                    .as_deref()?;
+                let reached = copy.overlay_ports.get(&port.container_port)?;
+                format!("{overlay}:{reached}").parse().ok()
+            });
+            if let Some(target) = target {
+                carried.push((host_port, target));
+            }
+        }
+        Ok(carried)
     }
 
     /// Tell every node holding a primary for this one what it holds, again.
@@ -3838,6 +3899,11 @@ impl Deployer {
                     .iter()
                     .find(|port| port.hostname.is_some())
                     .map(|port| port.container_port),
+                ports: ports
+                    .iter()
+                    .filter(|port| port.reached_from_elsewhere())
+                    .map(|port| port.container_port)
+                    .collect(),
                 slots,
                 running,
                 memory_limit: ceilings.memory_limit,
@@ -6226,6 +6292,85 @@ mod tests {
             std::collections::BTreeMap::from([(
                 published[0].1,
                 "10.42.0.9:30005".parse().expect("address")
+            )])
+        );
+    }
+
+    /// A service published as raw TCP and placed on a private node is
+    /// reached on this node's port, carried to the overlay port that node
+    /// reported for that container port. A devbox on a private node
+    /// answered HTTPS through node-0 and nothing at all on its published
+    /// SSH port.
+    #[tokio::test]
+    async fn a_service_published_here_is_carried_to_its_copy_elsewhere() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        crate::infra::network::ensure_self(&database, &crate::infra::config::Config::default())
+            .await
+            .expect("self");
+        a_far_node(&database, "nd-far", "10.42.0.9", None).await;
+        let project = crate::infra::repositories::projects::create(&database, "lab")
+            .await
+            .expect("project");
+        let service = services::create(
+            &database,
+            &project.id,
+            "devbox",
+            "registry.example/devbox:1",
+            &[],
+        )
+        .await
+        .expect("service");
+        let ssh = ports::create(&database, &service.id, 2222, true, None, &[])
+            .await
+            .expect("ssh");
+        ports::create(
+            &database,
+            &service.id,
+            3000,
+            false,
+            Some("devbox.example.com"),
+            &[],
+        )
+        .await
+        .expect("https");
+        let published = ssh.host_port.expect("a host port");
+        let copy = replicas::in_slot(&database, &service.id, 1)
+            .await
+            .expect("query")
+            .expect("its copy");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        assert!(
+            deployer.forwards_wanted().await.expect("read").is_empty(),
+            "a copy here is the portmap plugin's"
+        );
+
+        replicas::move_to(&database, &copy.id, Some("nd-far"))
+            .await
+            .expect("moved");
+        replicas::set_overlay_port(&database, &copy.id, Some(30001))
+            .await
+            .expect("an older node's report");
+        assert!(
+            deployer.forwards_wanted().await.expect("read").is_empty(),
+            "one overlay port reaches the first named port, not SSH"
+        );
+
+        replicas::set_overlay_ports(
+            &database,
+            &copy.id,
+            &std::collections::BTreeMap::from([(3000, 30001), (2222, 30002)]),
+        )
+        .await
+        .expect("the report");
+        assert_eq!(
+            deployer.forwards_wanted().await.expect("read"),
+            std::collections::BTreeMap::from([(
+                published,
+                "10.42.0.9:30002".parse().expect("address")
             )])
         );
     }

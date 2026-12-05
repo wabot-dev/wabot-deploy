@@ -184,6 +184,17 @@ pub struct Host {
     /// image's own declaration.
     #[serde(default)]
     pub port: Option<u16>,
+    /// Every port the owner reaches the copy on: each one with a name, and
+    /// each one published on the owner's own address.
+    ///
+    /// **`port` alone carried the first name and nothing else**, so a
+    /// service published as raw TCP and placed on another node had no
+    /// port bound for it there, and the owner had nothing to carry its
+    /// published port to — an SSH port on a private node, found on
+    /// node-0. `port` still travels beside it for a node older than this
+    /// field, which then binds what it bound before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
     /// Which copies of the service this node is to run, by the
     /// **service's** numbering rather than its own.
     ///
