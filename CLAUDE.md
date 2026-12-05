@@ -585,7 +585,7 @@ happened:
   included, carries out its instruction through one executor. This node's
   own instruction is handed over in-process, not through the queue, so a
   single-node install needs no network machinery and the button still
-  hears its reason at once. To be designed in `docs/network.md` and
+  hears its reason at once. Proposed as phase 14 in `docs/network.md`;
   agreed before any code.
 - Projects are kept apart by the kernel (`infra::isolation`, two chains
   from `FORWARD` and `INPUT`), verified on the VM on 2026-11-19, and its

@@ -330,6 +330,7 @@ Still open:
 | 11 | Managed nodes | A node's version travels; another node may keep it up to date, restart it, back it up, and read its copies' logs. And a node may own nothing at all | **written** |
 | 12 | Groups | Health and failover across the upstreams of one name | |
 | 13 | Paths that come back | A tunnel that died is noticed, and repaired by the node that can repair it | **built** 2026-11-23 and run between the two VMs; not yet met on node-l1 |
+| 14 | One way to start a copy | Every copy, this node's included, starts from the same instruction through the same executor | **proposed** |
 
 The table used to number Groups 10 while the prose below called the
 direction-with-no-path phase 10. The prose is what anybody cites, so the
@@ -2215,3 +2216,136 @@ differs from the design above, and why:
   concern "A tunnel that stopped working" and reads **Lost** on the
   connections page; the never-answered concern gains the same last action;
   `doctor` prints `STALE` and a `repair` line under the path.
+
+## Phase 14: one way to start a copy — proposed 2026-12-05
+
+A copy on this node and a copy on another start by two paths, and every
+fact that has to reach a copy has had to be taught to both. The one that
+lags is always the far path, because nobody watches it until a copy runs
+there: the ceilings did not travel (a far copy ran with no `memory.max`),
+the release did not travel (node-l1 ran whatever `:latest` it had first
+pulled), and on 2026-12-05 the ports did not travel — a devbox placed on a
+private node answered HTTPS through node-0 and nothing on its published
+SSH port, because `errand::Host` carried one port, the first with a name,
+and the owner forwarded published ports for databases only. Asked for on
+2026-11-18, for automatic scheduling, rebalancing and bringing copies back
+when a node goes down: all three are "change the placement, say it
+again", and that is only one operation if saying it is the same wherever
+the copy lands.
+
+### What is true
+
+- **Here**: `Deployer::deploy` asks `room_to_start` (the organisation's
+  quota and this node's room), takes the release, and for each of
+  `mine()` runs `deploy_one` straight from the owner's rows.
+  `published_ports` gives a published port to the portmap plugin as a
+  DNAT on every interface, and a named port an overlay port only when
+  something elsewhere reaches it.
+- **Elsewhere**: `holders()` builds one `errand::Host` per node from the
+  same rows; it travels through the queue and the channel; that node's
+  `collect::host_service` admits it with its own meters, writes derived
+  rows (project, service, ports with no name and nothing published,
+  ceilings, process, slots), stops what was not named and queues its own
+  `DeployService`, which ends in the same `deploy_one`. The copy's address
+  and overlay ports come back in the report; the owner routes names to
+  them, and forwards published ports to them (`forwards_wanted`, for
+  ordinary services too since the devbox).
+- **Managed engines** have errands of their own: `Database` for a standby
+  or a primary elsewhere, `Store` for Garage.
+
+So the instruction exists already, and so does its executor. What is
+missing is the owner sending the instruction to itself.
+
+### The design
+
+- **One instruction.** `errand::Host` is the whole of what a node runs for
+  a service, and one function builds it from the owner's rows for a node:
+  image by digest, environment, every port reached from elsewhere,
+  slots, running, ceilings, process. `holders()` and the owner's own
+  start call that function; there is no second place that knows what a
+  copy needs.
+- **One executor.** `collect::host_service`'s body leaves the collector
+  and becomes `infra::deploy::hold(instruction, authority)`: admit with
+  this node's meters, write ceilings and process, declare ports, ensure
+  the slots, stop the unnamed, deploy each copy and write its address and
+  overlay ports on its row. On a far node it writes the derived rows as
+  today. On the owner the rows it would derive *are* the owner's rows, so
+  it writes only what an instruction carries and a row does not already
+  say — which, the instruction having been built from those rows, is
+  nothing; that sameness is what the tests hold.
+- **Delivered in-process to itself.** The owner's own instruction is a
+  call, not an errand: no queue, no channel, no envelope. A single-node
+  install needs no network machinery, and the button hears the refusal at
+  once, as it does today. Every other node gets the same value through
+  the queue, as today.
+- **Admission said once per question.** *Does the organisation have room
+  for every copy?* is the owner's, for the whole service, before any
+  instruction leaves — `quotas::admits`, kept where it is. *Does this
+  machine have room for its copies?* is the executor's, on whichever node
+  it runs, with that node's meters — `rooms_here().admits`, which
+  `room_for_every_copy` asks a second time today for the copies here.
+  What stays on the owner is the other half of `room_for_every_copy`:
+  each far node's *reported* capacity, read before the instruction leaves
+  so the button can refuse at once. That is a forecast, and it is named
+  as one; the far node's executor, with live meters, still decides.
+- **Reached the same way.** A copy's row says how it is reached per
+  container port: its bridge address on its own node, its overlay port
+  from elsewhere. Routes and published ports read that and nothing else;
+  "here or elsewhere" is a property of the row, not a branch in the
+  caller.
+- **Reconciled the same way.** At boot and in the watch, a node re-runs
+  the executor on what it holds — the owner's rows for its own copies,
+  the derived rows for the rest — instead of `reconcile` walking
+  `replicas::here()` with logic of its own.
+
+### Decisions for Jorge
+
+1. **A published port of a copy here: DNAT or forward.** One mechanism for
+   both would be the forward this process already holds for copies
+   elsewhere. It costs the client's address — the container sees the
+   node's — and a copy in user space per byte. The allowlist is not lost
+   either way: `WABOT-ALLOW` is in `mangle PREROUTING`, ahead of both.
+   Proposed: keep the DNAT for a copy here, chosen in the one function
+   that decides every published port's target. The condition stays, but
+   in the data plane, at one place, where it buys something.
+2. **What a far node keeps.** Derived rows, as today, or the last
+   instruction as it arrived. Proposed: derived rows. They are what its
+   console and its reconcile already read, and the instruction is
+   recomputable from the owner whenever the owner is there to say it.
+3. **Managed engines in this phase or after.** Proposed: after. `Database`
+   and `Store` carry roles a plain copy does not have (primary, standby,
+   buckets), and folding them in is the next phase, on an executor that
+   has run ordinary copies for a release first.
+
+### What it does not do
+
+- It does not schedule. Placement stays a person's or the planner's; this
+  makes moving a copy one call, which is what the planner needs.
+- It does not change the wire. `errand::Host` is the same value, so a far
+  node of any version since `ports` reads it; the change is inside the
+  owner, and in where the collector's body lives.
+
+### Steps
+
+1. Move `collect::host_service`'s body to `infra::deploy::hold`; the
+   collector calls it. No behaviour changes; the existing tests move with
+   it.
+2. One builder for the instruction, used by `holders()`.
+3. `Deployer::deploy` builds its own instruction and calls `hold`
+   in-process; `mine()`, the "no copy here" branch and the half of
+   `room_for_every_copy` that asks about this node go.
+4. One function for every published port's target (decision 1), feeding
+   both the portmap plugin and `forwards`.
+5. `reconcile` and `restart_copy` through `hold`.
+
+### How it will be known to work
+
+- A test that builds the instruction for this node and for a far one from
+  the same service and gets the same value, slots aside.
+- A test that a service started here and the same service started on a
+  far node in the suite's two-database setup end with the same port
+  rows, ceilings and process.
+- The devbox: published SSH and a named HTTPS port, one copy on node-0
+  and one on node-l1, both reached on their published ports from outside.
+- The VM walk: a single node with no network configured deploys, stops
+  and restarts exactly as before.
