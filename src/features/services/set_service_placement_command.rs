@@ -48,11 +48,6 @@ pub struct SetServicePlacement<'a> {
 
 impl SetServicePlacement<'_> {
     pub async fn run(&self, on: On<'_>) -> Result<(), String> {
-        let elsewhere = !self.on.trim().is_empty()
-            || self
-                .fields
-                .iter()
-                .any(|(key, node)| key.starts_with("slot-") && !node.trim().is_empty());
         if let Some(engine) = self
             .service
             .kind
@@ -69,20 +64,7 @@ impl SetServicePlacement<'_> {
         if self.service.kind.is_store() && self.replicas.trim().parse::<u32>().unwrap_or(1) != 1 {
             return Err("a store runs as one copy: Garage across nodes is not built for it".into());
         }
-        // The errand that places a copy elsewhere carries no volumes.
-        if elsewhere
-            && !self.service.kind.is_managed()
-            && !crate::infra::repositories::volumes::of_service(on.database, &self.service.id)
-                .await
-                .map_err(|error| error.to_string())?
-                .is_empty()
-        {
-            return Err(
-                "this service keeps a volume, which is a directory on this machine: \
-                 a copy on another node would start without it"
-                    .into(),
-            );
-        }
+        let keeps = on.deployer.keeps_volumes(self.service).await;
         let (database, deployer) = (on.database, on.deployer);
         let placements = replicas::of_service(database, &self.service.id)
             .await
@@ -101,6 +83,15 @@ impl SetServicePlacement<'_> {
             })
             .collect();
 
+        // The moved copy would start empty, and what it wrote would stay
+        // behind with no row naming it.
+        if keeps && !moves.is_empty() {
+            return Err(
+                "this service keeps a volume, which stays on the node each copy runs on: \
+                 nothing carries it to another"
+                    .into(),
+            );
+        }
         if self.service.kind.is_store() && !moves.is_empty() {
             return Err(
                 "a store stays on the node it was made on: its objects are a directory there, \
@@ -154,6 +145,9 @@ impl SetServicePlacement<'_> {
             _ if !adds => Placement::Named(None),
             node => {
                 room_on(database, deployer, self.service, node).await?;
+                if keeps {
+                    keeps_volumes_on(database, node).await?;
+                }
                 Placement::Named(Some(node.to_string()))
             }
         };
@@ -241,6 +235,24 @@ async fn room_on(
     {
         Some(reason) => Err(reason),
         None => Ok(()),
+    }
+}
+
+/// Whether a node would start a copy with the volumes its errand carries.
+async fn keeps_volumes_on(database: &SqliteDatabase, node: &str) -> Result<(), String> {
+    let Some(row) = crate::infra::network::find(database, node)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("no such node".into());
+    };
+    match crate::infra::network::errand::keeps_volumes(row.version.as_deref()) {
+        true => Ok(()),
+        false => Err(format!(
+            "{} would start the copy without its volume: it keeps one from {} on",
+            row.name,
+            crate::infra::network::errand::VOLUMES_SINCE
+        )),
     }
 }
 
@@ -534,6 +546,9 @@ async fn send_there(
     let ports = crate::infra::repositories::ports::of_service(database, &service.id)
         .await
         .map_err(|error| error.to_string())?;
+    let kept = crate::infra::repositories::volumes::of_service(database, &service.id)
+        .await
+        .map_err(|error| error.to_string())?;
     let payload = serde_json::to_value(crate::infra::network::errand::Host {
         project: project.name.clone(),
         service: service.name.clone(),
@@ -576,6 +591,10 @@ async fn send_there(
             .as_ref()
             .map(|line| line.words().to_vec()),
         command: service.command.as_ref().map(|line| line.words().to_vec()),
+        volumes: kept
+            .iter()
+            .map(crate::infra::network::errand::KeptVolume::from)
+            .collect(),
     })
     .map_err(|error| error.to_string())?;
 

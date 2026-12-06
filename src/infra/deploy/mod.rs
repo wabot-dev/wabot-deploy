@@ -2044,6 +2044,18 @@ impl Deployer {
         crate::infra::runtime::guard::converge(limits).await
     }
 
+    /// Whether each copy of this service keeps a directory of its own on
+    /// the node it runs on, which nothing carries to another.
+    ///
+    /// A row that cannot be read is taken for one that keeps: wrong that
+    /// way, a move is refused; wrong the other way, a copy starts empty.
+    pub async fn keeps_volumes(&self, service: &Service) -> bool {
+        !service.kind.is_managed()
+            && volumes::of_service(&self.database, &service.id)
+                .await
+                .map_or(true, |kept| !kept.is_empty())
+    }
+
     /// Every machine a copy of this service could go on.
     ///
     /// The gathering half of the scheduler; [`planner::choose`] is the
@@ -2087,9 +2099,17 @@ impl Deployer {
         };
         let mine = self.rooms_here(Committed::default()).await;
         let unbounded_here = self.committed().await.unbounded;
+        let keeps = self.keeps_volumes(service).await;
 
         let mut candidates = Vec::new();
         for node in nodes {
+            // It would read past the volumes and start the copy empty.
+            if keeps
+                && !node.is_self
+                && !crate::infra::network::errand::keeps_volumes(node.version.as_deref())
+            {
+                continue;
+            }
             let held: Vec<&crate::domain::entities::replica::Replica> = match node.is_self {
                 true => here.iter().collect(),
                 false => elsewhere
@@ -3455,11 +3475,20 @@ impl Deployer {
                     .flatten()
                     .map(|row| row.primary_slot);
 
+            let keeps = self.keeps_volumes(service).await;
+
             let mut moved_any = false;
             for replica in held {
                 if primary == Some(replica.slot) {
                     drained.refused.push(format!(
                         "{}: slot {} accepts writes — promote another copy first",
+                        service.slug, replica.slot
+                    ));
+                    continue;
+                }
+                if keeps {
+                    drained.refused.push(format!(
+                        "{}: slot {} keeps a volume there, and nothing carries it to another node",
                         service.slug, replica.slot
                     ));
                     continue;
@@ -3789,11 +3818,12 @@ impl Deployer {
         else {
             return;
         };
-        let (placements, ports) = match (
+        let (placements, ports, kept) = match (
             replicas::of_service(&self.database, &service.id).await,
             crate::infra::repositories::ports::of_service(&self.database, &service.id).await,
+            volumes::of_service(&self.database, &service.id).await,
         ) {
-            (Ok(placements), Ok(ports)) => (placements, ports),
+            (Ok(placements), Ok(ports), Ok(kept)) => (placements, ports, kept),
             _ => {
                 tracing::warn!(service = %service.slug, "could not read who holds a copy");
                 return;
@@ -3914,6 +3944,10 @@ impl Deployer {
                     .as_ref()
                     .map(|line| line.words().to_vec()),
                 command: ceilings.command.as_ref().map(|line| line.words().to_vec()),
+                volumes: kept
+                    .iter()
+                    .map(crate::infra::network::errand::KeptVolume::from)
+                    .collect(),
             }) {
                 Ok(payload) => payload,
                 Err(error) => {
@@ -6703,6 +6737,60 @@ mod tests {
             serde_json::json!([1]),
             "stopped, and still placed there — `slots: []` would delete it"
         );
+    }
+
+    /// The node holding a copy is told what it keeps, so the copy starts on
+    /// its own directory there rather than on nothing.
+    #[tokio::test]
+    async fn a_node_holding_a_copy_is_told_the_volumes_it_keeps() {
+        let (database, project, service) = placed_elsewhere().await;
+        volumes::create(&database, &service.id, "dev", "/home/dev")
+            .await
+            .expect("volume");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        deployer
+            .tell_holders(&project, &service, Holding::AsPlaced)
+            .await;
+
+        let waiting = crate::infra::network::errand::waiting(&database, "nd-far")
+            .await
+            .expect("errands");
+        assert_eq!(
+            waiting[0].payload["volumes"],
+            serde_json::json!([{ "name": "dev", "path": "/home/dev" }])
+        );
+    }
+
+    /// A drain moves copies, and a volume does not move with one: the copy
+    /// is named and left where its data is.
+    #[tokio::test]
+    async fn a_drain_leaves_a_copy_that_keeps_a_volume() {
+        let (database, _, service) = placed_elsewhere().await;
+        volumes::create(&database, &service.id, "dev", "/home/dev")
+            .await
+            .expect("volume");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        let drained = deployer.drain("nd-far").await;
+
+        assert_eq!(drained.moved, 0);
+        assert!(
+            drained.refused.iter().any(|why| why.contains("volume")),
+            "{:?}",
+            drained.refused
+        );
+        assert!(replicas::of_service(&database, &service.id)
+            .await
+            .expect("replicas")
+            .iter()
+            .all(|copy| copy.node_id.as_deref() == Some("nd-far")));
     }
 
     async fn pushed_twice(database: &SqliteDatabase, service: &Service) {

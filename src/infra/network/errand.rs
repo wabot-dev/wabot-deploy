@@ -271,6 +271,37 @@ pub struct Host {
     pub entrypoint: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    /// The directories the service keeps, which the far node makes on its
+    /// own disk, one per copy, exactly as this node makes them for its own.
+    ///
+    /// **They did not travel**, so a service with a volume could not have
+    /// a copy anywhere else: that copy would have started on an empty
+    /// directory and looked as if it had lost everything. A development
+    /// box on a private node lost its home at every deployment because of
+    /// it — node-l1, 2026-12-05.
+    ///
+    /// The data stays on the node that wrote it. Nothing carries it to
+    /// another, which is why a copy that keeps one is never moved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<KeptVolume>,
+}
+
+/// One directory a [`Host`] copy keeps, as the owner declared it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptVolume {
+    /// The last component of the directory on the far node.
+    pub name: String,
+    /// Where it appears inside the container.
+    pub path: String,
+}
+
+impl From<&crate::domain::entities::volume::Volume> for KeptVolume {
+    fn from(volume: &crate::domain::entities::volume::Volume) -> Self {
+        Self {
+            name: volume.name.clone(),
+            path: volume.path.clone(),
+        }
+    }
 }
 
 fn one_slot() -> Vec<u32> {
@@ -447,6 +478,15 @@ pub const COMMANDS_SINCE: &str = "0.41.0";
 
 pub fn runs_chosen_commands(version: Option<&str>) -> bool {
     at_least(version, COMMANDS_SINCE)
+}
+
+/// The first release that keeps [`Host::volumes`]. An older node reads
+/// past them and starts the copy on an empty directory, so a copy that
+/// keeps one is refused there. It has to be the version this ships in.
+pub const VOLUMES_SINCE: &str = "0.48.0";
+
+pub fn keeps_volumes(version: Option<&str>) -> bool {
+    at_least(version, VOLUMES_SINCE)
 }
 
 /// The first release whose door follows a copy's log for the node that
@@ -1441,6 +1481,25 @@ fn decode(row: &Row<'_>) -> wabot::sqlite::rusqlite::Result<Record> {
 
 #[cfg(test)]
 mod tests {
+    /// A service with no volume sends the payload it sent before the field
+    /// existed: an owner that upgrades re-sends nothing and restarts no copy.
+    #[test]
+    fn a_host_without_volumes_says_what_it_said_before() {
+        let before = serde_json::json!({
+            "project": "lab",
+            "service": "web",
+            "image": "registry.example/web@sha256:abc",
+            "registry": "registry.example",
+            "env": {},
+            "port": null,
+            "slots": [1],
+            "running": true,
+        });
+        let host: Host = serde_json::from_value(before.clone()).expect("an older payload");
+
+        assert!(host.volumes.is_empty());
+        assert_eq!(serde_json::to_value(&host).expect("payload"), before);
+    }
 
     /// An instruction handed up to an authority is said again, because
     /// "delivered" is all this side ever learns.

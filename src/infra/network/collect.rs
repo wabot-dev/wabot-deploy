@@ -1390,6 +1390,9 @@ async fn host_service(
         }
     }
 
+    // Before the deployment is queued, which mounts what the rows say.
+    keep_volumes(database, &service.id, &host.volumes).await?;
+
     // Exactly the copies it was told to run, in the service's own
     // numbering — and **only** those. A `host` errand is the whole of
     // what this node runs for that service, not an addition to it:
@@ -1446,6 +1449,44 @@ async fn host_service(
         .map_err(|error| format!("could not queue the deployment: {error}"))?;
 
     tracing::info!(service = %service.id, image = %host.image, "an errand queued a deployment");
+    Ok(())
+}
+
+/// Make the volume rows of a hosted service exactly the ones its owner
+/// declared.
+///
+/// A row the owner dropped goes and its directory stays, as it does on the
+/// owner: what the next deployment mounts is one decision, throwing away
+/// what a copy wrote is another, and nobody made the second one here.
+/// Dropped before any is added, so a name that moved to another path is
+/// not refused as a duplicate of itself.
+async fn keep_volumes(
+    database: &SqliteDatabase,
+    service_id: &str,
+    wanted: &[errand::KeptVolume],
+) -> Result<(), String> {
+    let held = crate::infra::repositories::volumes::of_service(database, service_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let same = |volume: &crate::domain::entities::volume::Volume, kept: &errand::KeptVolume| {
+        volume.name == kept.name && volume.path == kept.path
+    };
+    for volume in held
+        .iter()
+        .filter(|volume| !wanted.iter().any(|kept| same(volume, kept)))
+    {
+        crate::infra::repositories::volumes::delete(database, &volume.id)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    for kept in wanted
+        .iter()
+        .filter(|kept| !held.iter().any(|volume| same(volume, kept)))
+    {
+        crate::infra::repositories::volumes::create(database, service_id, &kept.name, &kept.path)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     Ok(())
 }
 
@@ -2765,6 +2806,91 @@ mod tests {
         assert!(
             declared.iter().all(|port| port.host_port.is_none()),
             "the owner's address publishes them, not this node's"
+        );
+    }
+
+    /// The volumes the owner declares are this node's to mount, and one the
+    /// owner drops stops being mounted while what it holds stays on disk.
+    #[tokio::test]
+    async fn a_hosted_copy_keeps_the_volumes_its_owner_declares() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let container = Container::new();
+        crate::infra::network::capability::grant(
+            &database,
+            "nd-a",
+            &[crate::domain::values::capability::Capability::Host],
+        )
+        .await
+        .expect("grant");
+        let order = |id: &str, volumes: serde_json::Value| Errand {
+            id: id.into(),
+            kind: Kind::Host,
+            payload: serde_json::json!({
+                "project": "lab",
+                "service": "devbox",
+                "image": "registry.example/devbox@sha256:abc",
+                "registry": "registry.example",
+                "slots": [1],
+                "volumes": volumes,
+            }),
+        };
+        let kept = |database: SqliteDatabase| async move {
+            let service = services::all(&database, None)
+                .await
+                .expect("services")
+                .pop()
+                .expect("the errand made one");
+            crate::infra::repositories::volumes::of_service(&database, &service.id)
+                .await
+                .expect("volumes")
+                .into_iter()
+                .map(|volume| (volume.name, volume.path))
+                .collect::<Vec<_>>()
+        };
+
+        let both = serde_json::json!([
+            { "name": "dev", "path": "/home/dev" },
+            { "name": "keys", "path": "/etc/ssh/keys" },
+        ]);
+        let _ = carry_out(
+            &database,
+            &Config::default(),
+            &container,
+            "nd-a",
+            order("er-1", both.clone()),
+        )
+        .await;
+        let _ = carry_out(
+            &database,
+            &Config::default(),
+            &container,
+            "nd-a",
+            order("er-2", both),
+        )
+        .await;
+        assert_eq!(
+            kept(database.clone()).await,
+            vec![
+                ("keys".to_string(), "/etc/ssh/keys".to_string()),
+                ("dev".to_string(), "/home/dev".to_string()),
+            ],
+            "carried out twice, it means what it meant once"
+        );
+
+        let _ = carry_out(
+            &database,
+            &Config::default(),
+            &container,
+            "nd-a",
+            order(
+                "er-3",
+                serde_json::json!([{ "name": "home", "path": "/home/dev" }]),
+            ),
+        )
+        .await;
+        assert_eq!(
+            kept(database.clone()).await,
+            vec![("home".to_string(), "/home/dev".to_string())]
         );
     }
 
@@ -4221,6 +4347,7 @@ mod tests {
             env: Default::default(),
             port: None,
             ports: Vec::new(),
+            volumes: Vec::new(),
             slots,
             running,
             memory_limit: Some(512 * 1024 * 1024),
@@ -4283,6 +4410,7 @@ mod tests {
             env: Default::default(),
             port: None,
             ports: Vec::new(),
+            volumes: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: memory,
@@ -4352,6 +4480,7 @@ mod tests {
             env: Default::default(),
             port: None,
             ports: Vec::new(),
+            volumes: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4457,6 +4586,7 @@ mod tests {
             env: Default::default(),
             port: None,
             ports: Vec::new(),
+            volumes: Vec::new(),
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4526,6 +4656,7 @@ mod tests {
                 env: Default::default(),
                 port: None,
                 ports: Vec::new(),
+                volumes: Vec::new(),
                 slots: vec![1],
                 running: true,
                 memory_limit: None,

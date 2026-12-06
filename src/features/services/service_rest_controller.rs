@@ -3000,11 +3000,15 @@ mod tests {
     }
 
     async fn a_node_elsewhere(console: &Console) {
+        a_node_elsewhere_on(console, None).await;
+    }
+
+    async fn a_node_elsewhere_on(console: &Console, version: Option<&str>) {
         crate::infra::network::save(
             &console.database,
             &crate::infra::network::Node {
                 update_note: None,
-                version: None,
+                version: version.map(str::to_string),
                 wanted_version: None,
                 usage: None,
                 draining_at: None,
@@ -4706,11 +4710,136 @@ mod tests {
         );
     }
 
-    /// The errand that places a copy on another node carries no volumes,
-    /// so that copy would start on an empty directory. Refused from both
-    /// sides, before a row is written.
+    /// A copy elsewhere gets the volume through its errand, so the volume
+    /// is added only once the node running that copy can read it there.
     #[tokio::test]
-    async fn a_volume_and_a_copy_on_another_node_never_meet() {
+    async fn a_volume_reaches_a_copy_on_a_node_that_keeps_one() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        a_node_elsewhere_on(&console, None).await;
+        for copy in crate::infra::repositories::replicas::of_service(&console.database, &service.id)
+            .await
+            .expect("copies")
+        {
+            crate::infra::repositories::replicas::move_to(
+                &console.database,
+                &copy.id,
+                Some("nd-elsewhere1"),
+            )
+            .await
+            .expect("moved");
+        }
+        let add = || async {
+            console
+                .harness
+                .post("/projects/shared/services/web/volumes")
+                .header("cookie", &cookie)
+                .form(&[("path", "/data")])
+                .send()
+                .await
+                .header("location")
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kept = || async {
+            crate::infra::repositories::volumes::of_service(&console.database, &service.id)
+                .await
+                .expect("volumes")
+        };
+
+        let refused = add().await;
+        assert!(refused.contains("alpine.example"), "{refused}");
+        assert!(kept().await.is_empty());
+
+        a_node_elsewhere_on(&console, Some(crate::infra::network::errand::VOLUMES_SINCE)).await;
+        add().await;
+        assert_eq!(kept().await.len(), 1);
+    }
+
+    /// The planner leaves out a node that would read past the volumes.
+    #[tokio::test]
+    async fn copies_placed_anywhere_go_only_where_their_volume_is_kept() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        crate::infra::repositories::volumes::create(
+            &console.database,
+            &service.id,
+            "dev",
+            "/home/dev",
+        )
+        .await
+        .expect("volume");
+        for (id, version) in [
+            ("nd-old000001", None),
+            (
+                "nd-new000001",
+                Some(crate::infra::network::errand::VOLUMES_SINCE),
+            ),
+        ] {
+            crate::infra::network::save(
+                &console.database,
+                &crate::infra::network::Node {
+                    update_note: None,
+                    version: version.map(str::to_string),
+                    wanted_version: None,
+                    usage: None,
+                    draining_at: None,
+                    capacity: Some(crate::infra::network::Capacity {
+                        memory_allocatable: 900 * 1024 * 1024,
+                        memory_committed: 0,
+                        cpu_allocatable: 4_000,
+                        cpu_committed: 0,
+                        unbounded: 0,
+                    }),
+                    id: id.into(),
+                    name: id.into(),
+                    kind: crate::infra::network::Kind::Private,
+                    endpoint: None,
+                    public_key: Some("k".into()),
+                    overlay_ip: Some(format!("10.42.0.{}", id.len() + version.map_or(0, |_| 1))),
+                    is_self: false,
+                    last_seen_at: None,
+                    allows: vec![crate::domain::values::capability::Capability::Host],
+                    ca_pem: None,
+                },
+            )
+            .await
+            .expect("node");
+        }
+
+        console
+            .harness
+            .post("/projects/shared/services/web/placement")
+            .header("cookie", &cookie)
+            .form(&[("replicas", "3"), ("new-on", ANYWHERE)])
+            .send()
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+
+        let placements =
+            crate::infra::repositories::replicas::of_service(&console.database, &service.id)
+                .await
+                .expect("replicas");
+        assert!(
+            placements
+                .iter()
+                .any(|copy| copy.node_id.as_deref() == Some("nd-new000001")),
+            "{placements:?}"
+        );
+        assert!(
+            placements
+                .iter()
+                .all(|copy| copy.node_id.as_deref() != Some("nd-old000001")),
+            "{placements:?}"
+        );
+    }
+
+    /// A copy's volume stays on the node it ran on, so a copy that keeps one
+    /// is not moved, and a new one goes only to a node that would keep it.
+    #[tokio::test]
+    async fn a_copy_that_keeps_a_volume_stays_where_its_data_is() {
         let console = Console::new().await;
         let cookie = console.signed_in().await;
         let service = placed_service(&console, &cookie).await;
@@ -4722,75 +4851,45 @@ mod tests {
         )
         .await
         .expect("volume");
-        crate::infra::network::save(
-            &console.database,
-            &crate::infra::network::Node {
-                update_note: None,
-                version: None,
-                wanted_version: None,
-                usage: None,
-                draining_at: None,
-                capacity: None,
-                id: "nd-elsewhere1".into(),
-                name: "alpine.example".into(),
-                kind: crate::infra::network::Kind::Private,
-                endpoint: None,
-                public_key: Some("k".into()),
-                overlay_ip: Some("10.42.0.9".into()),
-                is_self: false,
-                last_seen_at: None,
-                allows: Vec::new(),
-                ca_pem: None,
-            },
-        )
-        .await
-        .expect("node");
-
-        let response = console
-            .harness
-            .post("/projects/shared/services/web/placement")
-            .header("cookie", &cookie)
-            .form(&[("replicas", "1"), ("new-on", "nd-elsewhere1")])
-            .send()
-            .await;
-        let refused = response.header("location").unwrap_or_default();
-        assert!(refused.contains("volume"), "{refused}");
-        let copies =
+        a_node_elsewhere_on(&console, None).await;
+        let (on, signed) = (&console, &cookie);
+        let place = |form: Vec<(&'static str, &'static str)>| async move {
+            on.harness
+                .post("/projects/shared/services/web/placement")
+                .header("cookie", signed)
+                .form(&form)
+                .send()
+                .await
+                .header("location")
+                .unwrap_or_default()
+                .to_string()
+        };
+        let copies = || async {
             crate::infra::repositories::replicas::of_service(&console.database, &service.id)
                 .await
-                .expect("copies");
-        assert!(copies.iter().all(|copy| copy.is_here()));
+                .expect("copies")
+        };
 
-        let kept = crate::infra::repositories::volumes::of_service(&console.database, &service.id)
-            .await
-            .expect("volumes");
-        crate::infra::repositories::volumes::delete(&console.database, &kept[0].id)
-            .await
-            .expect("deleted");
-        for copy in &copies {
-            crate::infra::repositories::replicas::move_to(
-                &console.database,
-                &copy.id,
-                Some("nd-elsewhere1"),
-            )
-            .await
-            .expect("moved");
-        }
-        let response = console
-            .harness
-            .post("/projects/shared/services/web/volumes")
-            .header("cookie", &cookie)
-            .form(&[("path", "/data")])
-            .send()
-            .await;
-        let refused = response.header("location").unwrap_or_default();
-        assert!(refused.contains("volume"), "{refused}");
-        assert!(
-            crate::infra::repositories::volumes::of_service(&console.database, &service.id)
-                .await
-                .expect("volumes")
-                .is_empty()
-        );
+        let moving = place(vec![("replicas", "1"), ("slot-1", "nd-elsewhere1")]).await;
+        assert!(moving.contains("keeps+a+volume"), "{moving}");
+        assert!(copies().await.iter().all(|copy| copy.is_here()));
+
+        let adding = vec![
+            ("replicas", "2"),
+            ("slot-1", ""),
+            ("new-on", "nd-elsewhere1"),
+        ];
+        let too_old = place(adding.clone()).await;
+        assert!(too_old.contains("alpine.example"), "{too_old}");
+        assert_eq!(copies().await.len(), 1);
+
+        a_node_elsewhere_on(&console, Some(crate::infra::network::errand::VOLUMES_SINCE)).await;
+        place(adding).await;
+        let placed = copies().await;
+        assert_eq!(placed.len(), 2);
+        assert!(placed
+            .iter()
+            .any(|copy| copy.node_id.as_deref() == Some("nd-elsewhere1")));
     }
 
     #[tokio::test]

@@ -614,10 +614,13 @@ happened:
   `DIRECTORY_SINCE` is.
 - The isolation chains are healed when a jump is missing, not when a
   chain was emptied with its jump left in place.
-- A service with a volume runs only on the node that keeps it: the errand
-  that places a copy elsewhere carries no volumes, so both directions are
-  refused with a sentence rather than starting a copy on an empty
-  directory.
+- A copy on another node keeps the service's volumes on that node's disk:
+  `errand::Host` carries them, and a node older than
+  `errand::VOLUMES_SINCE` (0.48.0, the version this ships in) is refused a
+  copy that keeps one. Such a copy is never moved, by the form or by a
+  drain, because nothing carries its data to another node; its backup is
+  that node's own. Deleting the service leaves the far copy's directory
+  there as an orphan `doctor` reports. Not yet run between two machines.
 - Disk is not enforced — a container's writable layer and its volumes
   can fill the machine's filesystem.
 - A service made before every one was born with a ceiling keeps no CPU

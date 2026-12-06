@@ -947,10 +947,11 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <label for="volume-name">(t("Name"))</label>
                         <input id="volume-name" name="name" type="text" autocomplete="off"
                                class="mono" placeholder=(t("the last part of the path"))>
-                        <p class="field-hint">(t("A directory on this node, one per copy, mounted at that \
-                             path from the next deployment on. Whatever the image had there is \
-                             hidden by it, so an empty volume over a directory the image fills \
-                             starts empty. Backups copy it as files while the service runs."))</p>
+                        <p class="field-hint">(t("A directory per copy, on the node that runs it, mounted at \
+                             that path from the next deployment on. Whatever the image had there \
+                             is hidden by it, so an empty volume over a directory the image fills \
+                             starts empty. That node's backups copy it as files while the service \
+                             runs."))</p>
                         <div class="actions">
                             <button class="btn btn-secondary" type="submit">(t("Keep it"))</button>
                         </div>

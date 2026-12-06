@@ -2,6 +2,7 @@ use wabot::sqlite::SqliteDatabase;
 
 use crate::domain::entities::service::Service;
 use crate::domain::entities::volume::Volume;
+use crate::infra::network::errand::{keeps_volumes, VOLUMES_SINCE};
 use crate::infra::repositories::{replicas, volumes};
 
 pub struct AddServiceVolume<'a> {
@@ -14,20 +15,30 @@ impl AddServiceVolume<'_> {
         if self.service.kind.is_managed() {
             return Err("a database's storage is the node's to declare".into());
         }
-        // The errand that places a copy elsewhere carries no volumes, so
-        // that copy would start on an empty directory and look as if it
-        // had lost everything.
-        let elsewhere = replicas::of_service(database, &self.service.id)
+        // A copy elsewhere gets the volume through its errand, and a node
+        // too old to read it there would start that copy on nothing.
+        for replica in replicas::of_service(database, &self.service.id)
             .await
             .map_err(|error| error.to_string())?
             .iter()
-            .any(|replica| !replica.is_here() && !replica.evicted());
-        if elsewhere {
-            return Err(
-                "a volume is a directory on this machine, and a copy on another node \
-                 would start without it — bring the copies here first"
-                    .into(),
-            );
+            .filter(|replica| !replica.is_here() && !replica.evicted())
+        {
+            let Some(node) = replica.node_id.as_deref() else {
+                continue;
+            };
+            let found = crate::infra::network::find(database, node)
+                .await
+                .map_err(|error| error.to_string())?;
+            if !found
+                .as_ref()
+                .is_some_and(|row| keeps_volumes(row.version.as_deref()))
+            {
+                return Err(format!(
+                    "{} would start #{} without the volume: it keeps one from {VOLUMES_SINCE} on",
+                    found.map_or_else(|| node.to_string(), |row| row.name),
+                    replica.slot
+                ));
+            }
         }
 
         let name = match self.asked.name.trim() {
