@@ -160,9 +160,6 @@ impl ProjectUiController {
                 .find(|replica| replica.is_here() && !replica.evicted())
                 .cloned();
             let where_it_runs = where_it_runs(&placements);
-            // The same value the stream sends, so the first paint and
-            // every update after it cannot disagree about which action
-            // applies or what the badge says.
             let cell = state_cell(
                 &observed,
                 deploying.contains(&service.id),
@@ -179,6 +176,7 @@ impl ProjectUiController {
         let path = format!("/projects/{}", project.slug);
 
         layout::head(&project.name);
+        layout::live();
         let frame = Frame::load(&self.state.database, &account, Section::Projects, path).await;
         // The account's language, around the render and no wider:
         // the strings are read here, and nothing awaits inside.

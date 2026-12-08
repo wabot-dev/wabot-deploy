@@ -88,6 +88,7 @@ impl UpdateUiController {
         let available = crate::infra::update::availability(&self.state.catalogue).await;
 
         layout::head(&me.name);
+        layout::live();
         let frame = Frame::load(
             &self.state.database,
             &account,

@@ -12,10 +12,9 @@
 //! view then decides, and a view that needs somebody returns a
 //! redirect, which `ViewOutcome` can express and a `RestError` cannot.
 //!
-//! ## Plain forms, no JavaScript
+//! ## Plain forms
 //!
-//! A POST and a 303. It works with scripting off, and the CSRF story
-//! is the origin check on both routers (`refuse_cross_origin`) with
+//! A POST and a 303. The CSRF story is the origin check on both routers (`refuse_cross_origin`) with
 //! `SameSite=Lax` behind it, rather than a token to thread through every
 //! form: `SameSite` alone lets a page under the node's own domain in.
 //!

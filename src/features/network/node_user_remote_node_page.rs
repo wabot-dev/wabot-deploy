@@ -22,7 +22,6 @@ pub struct RemoteNode<'a> {
 pub fn render<'a>(page: &'a RemoteNode<'a>) -> impl Renderable + 'a {
     let node = page.node;
     rsx! {
-        (layout::style_tag())
         (node_header(node, NodePlace::Overview))
         @if let Some(message) = page.error {
             (layout::error_note(message))
@@ -30,6 +29,6 @@ pub fn render<'a>(page: &'a RemoteNode<'a>) -> impl Renderable + 'a {
         (node_usage_component::usage_card(node, node.last_seen_at.map(layout::when)))
         // The record of every instruction, including the ones a
         // service's page sends.
-        (node_errands_component::errands_card(&node.id, page.orders))
+        (node_errands_component::errands_card(page.orders))
     }
 }

@@ -22,6 +22,7 @@ pub struct Running<'a> {
     pub project_slug: &'a str,
     pub service_slug: &'a str,
     pub used: &'a std::collections::BTreeMap<String, u64>,
+    pub busy: Option<&'a crate::infra::node::cpu::Busy>,
     pub disk: &'a std::collections::BTreeMap<String, Option<u64>>,
     /// The copies this node's edge has taken out of the rotation, by
     /// replica id. Empty when this node routes nothing for the service,
@@ -84,7 +85,7 @@ pub fn running_card<'a>(
                             <tr>
                                 <td class="mono">("#")(replica.slot)</td>
                                 <td class="mono">(crate::features::services::service_placement_component::node_name(replica, nodes))</td>
-                                <td data-replica=(&replica.id)>
+                                <td>
                                     (crate::features::services::service_placement_component::placement_state(
                                         replica,
                                         stopped,
@@ -96,28 +97,18 @@ pub fn running_card<'a>(
                                 </td>
                                 // A copy here is read from its cgroup; one
                                 // elsewhere is whatever its own node last
-                                // reported, which is the only way that
-                                // figure can exist on this machine. Still
-                                // "—" when neither has one, because a
-                                // database using no memory is not a
-                                // reading anybody should believe.
-                                // For a copy here the stream writes this,
-                                // because it has the two readings a rate
-                                // needs; for one elsewhere the server
-                                // renders what that node worked out and
-                                // sent, and the stream leaves it alone.
-                                //
-                                // The two are measured over different
-                                // windows — two seconds against a report
-                                // interval — which the card below says
-                                // rather than letting somebody read the
-                                // remote copy as the calmer one.
-                                <td class="mono" data-cpu=(&replica.id)>(
-                                    replica
-                                        .cpu_millicores
-                                        .filter(|_| !replica.is_here())
-                                        .map(|milli| format!("{milli}m"))
-                                        .unwrap_or_default()
+                                // reported. A dash when neither has one: a
+                                // database using nothing is a reading
+                                // somebody would believe.
+                                <td class="mono">(
+                                    match replica.is_here() {
+                                        true => at.busy.and_then(|busy| busy.containers
+                                            .get(&replica.container_id(at.project_slug, at.service_slug))
+                                            .copied()),
+                                        false => replica.cpu_millicores,
+                                    }
+                                    .map(|milli| format!("{milli}m"))
+                                    .unwrap_or_else(|| "—".into())
                                 )</td>
                                 <td class="mono">(
                                     at.used.get(&replica.container_id(at.project_slug, at.service_slug))

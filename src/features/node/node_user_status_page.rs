@@ -28,7 +28,6 @@ pub struct Status<'a> {
 
 pub fn render<'a>(page: &'a Status<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <h1>(t("Status"))</h1>
         @if let Some(message) = page.error {
             (layout::error_note(message))

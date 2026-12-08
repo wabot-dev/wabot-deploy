@@ -148,6 +148,11 @@ impl NetworkUiController {
         let reviewing = self.reviewing(query.review.as_deref());
 
         layout::head("Nodes");
+        // The terms are shown once: a page that asked for itself again
+        // would take them off the screen while somebody read them.
+        if query.review.is_none() {
+            layout::live();
+        }
         let frame = Frame::load(&self.state.database, &account, Section::Nodes, "/nodes").await;
         let page = crate::features::network::node_user_nodes_page::Nodes {
             nodes: &nodes,
@@ -263,6 +268,7 @@ impl NetworkUiController {
         let path = format!("/nodes/{}", node.id);
 
         layout::head(&node.name);
+        layout::live();
         let frame = Frame::load(&self.state.database, &account, Section::Nodes, path).await;
 
         // A node that is not this one has no memory reading and no
@@ -290,14 +296,14 @@ impl NetworkUiController {
             crate::infra::node::settings::memory_reserve(&self.state.database).await,
             crate::infra::node::settings::cpu_reserve(&self.state.database).await,
         );
-        // Every part of it, which is three directory walks — so once per
-        // render and never on the stream beside it: the memory tick is
-        // every two seconds, and walking containerd's tree that often
-        // would put this node at the top of its own CPU column.
-        let disk = crate::infra::node::disk::breakdown(
-            &self.state.config.node.data_dir,
-            std::path::Path::new(crate::infra::node::disk::CONTAINERD_ROOT),
-        );
+        let data_dir = &self.state.config.node.data_dir;
+        let disk = self.state.disk.or_walk(data_dir, || {
+            crate::infra::node::disk::breakdown(
+                data_dir,
+                std::path::Path::new(crate::infra::node::disk::CONTAINERD_ROOT),
+            )
+        });
+        let busy = self.state.busy().await;
         let guard = crate::infra::runtime::guard::read();
 
         let page = crate::features::network::node_user_this_node_page::ThisNode {
@@ -307,6 +313,7 @@ impl NetworkUiController {
             snapshot: &snapshot,
             reserves,
             guard: guard.as_ref(),
+            busy: busy.as_ref(),
             error: query.error.as_deref(),
         };
         let body = crate::shell::texts::language::scoped(account.language, || {
@@ -334,6 +341,7 @@ impl NetworkUiController {
         let paths = network::tunnel::paths(&self.state.database).await;
 
         layout::head(&node.name);
+        layout::live();
         let frame = Frame::load(
             &self.state.database,
             &account,
@@ -406,6 +414,7 @@ impl NetworkUiController {
         };
 
         layout::head(&node.name);
+        layout::live();
         let frame = Frame::load(
             &self.state.database,
             &account,

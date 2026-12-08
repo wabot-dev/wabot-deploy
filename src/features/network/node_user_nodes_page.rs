@@ -32,7 +32,6 @@ impl Nodes<'_> {
 
 pub fn render<'a>(page: &'a Nodes<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <h1>(t("Nodes"))</h1>
             // The two things that change what is on this list, beside

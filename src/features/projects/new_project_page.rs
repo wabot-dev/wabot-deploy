@@ -10,7 +10,6 @@ pub struct NewProject<'a> {
 
 pub fn render<'a>(page: &'a NewProject<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <h1>(t("Create project"))</h1>
         @if let Some(message) = &page.query_error {
             (layout::error_note(message))

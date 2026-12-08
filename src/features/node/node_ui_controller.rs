@@ -66,6 +66,7 @@ impl NodeUiController {
         let domain = crate::infra::node::settings::domain(&self.state.database).await;
 
         layout::head("Status");
+        layout::live();
         let frame = Frame::load(&self.state.database, &account, Section::Status, "/status").await;
         let page = crate::features::node::node_user_status_page::Status {
             node: nodes.iter().find(|node| node.is_self),
@@ -189,7 +190,6 @@ impl NodeUiController {
                     None => false,
                 };
                 Panel::Domain {
-                    self_id,
                     cells,
                     state,
                     policy,
@@ -254,8 +254,6 @@ impl NodeUiController {
                 }
             }
             NodeTab::Resources => Panel::Resources {
-                // The reading, not a stream: this page does not host the
-                // meters.
                 snapshot: self.state.deployer.memory().await,
                 reserves: (
                     crate::infra::node::settings::memory_reserve(&self.state.database).await,
@@ -296,6 +294,10 @@ impl NodeUiController {
         };
 
         layout::head(&me.name);
+        // A certificate arrives, and a backup ends, on their own.
+        if matches!(tab, NodeTab::Domain | NodeTab::Backup) {
+            layout::live();
+        }
         let frame = Frame::load(&self.state.database, &account, Section::Nodes, tab.path()).await;
         let page = crate::features::node::node_user_node_settings_page::NodeSettings {
             node: me,

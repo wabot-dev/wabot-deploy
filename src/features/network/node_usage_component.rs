@@ -156,6 +156,7 @@ pub fn memory_card<'a>(
     // figure, which is the whole point of the setting being editable.
     reserves: (Option<u64>, Option<u32>),
     guard: Option<&'a crate::infra::runtime::guard::Reading>,
+    busy: Option<&'a crate::infra::node::cpu::Busy>,
 ) -> impl Renderable + 'a {
     let containers = snapshot.containers_total();
     let allocatable =
@@ -169,21 +170,20 @@ pub fn memory_card<'a>(
         <section class="card stack">
             <div class="split">
                 <p class="card-label">(t("Memory"))</p>
-                <span class="mono" data-cell="summary">
+                <span class="mono">
                     (memory::human(snapshot.used()))(t(" of "))(memory::human(snapshot.total))
                 </span>
             </div>
 
-            <div class="meter" data-meter>
+            <div class="meter">
                 <span class="meter-part meter-node"
-                      style=(width(snapshot, snapshot.node)) data-bar="node"></span>
+                      style=(width(snapshot, snapshot.node))></span>
                 <span class="meter-part meter-runtime"
-                      style=(width(snapshot, snapshot.containerd + snapshot.shims))
-                      data-bar="runtime"></span>
+                      style=(width(snapshot, snapshot.containerd + snapshot.shims))></span>
                 <span class="meter-part meter-containers"
-                      style=(width(snapshot, containers)) data-bar="containers"></span>
+                      style=(width(snapshot, containers))></span>
                 <span class="meter-part meter-rest"
-                      style=(width(snapshot, snapshot.rest())) data-bar="rest"></span>
+                      style=(width(snapshot, snapshot.rest()))></span>
             </div>
 
             <table class="mem">
@@ -194,16 +194,16 @@ pub fn memory_card<'a>(
                     // in English inside a console that was otherwise in
                     // Spanish, because they reach `row` as values and
                     // never went through `t`.
-                    (row("node", "wabot-deploy", "meter-node", snapshot.node,
+                    (row("wabot-deploy", "meter-node", snapshot.node,
                          t("The console, the edge and the deploy path — this process.")))
-                    (row("containerd", "containerd", "meter-runtime", snapshot.containerd,
+                    (row("containerd", "meter-runtime", snapshot.containerd,
                          t("The container runtime, shared by every service.")))
-                    (row("shims", &format!("shims ({})", snapshot.shim_count), "meter-runtime",
+                    (row(&format!("shims ({})", snapshot.shim_count), "meter-runtime",
                          snapshot.shims,
                          t("One per running container. The runtime's overhead, not the image's.")))
-                    (row("containers", "containers", "meter-containers", containers,
+                    (row("containers", "meter-containers", containers,
                          t("What the images themselves are using, from their cgroups.")))
-                    (row("rest", t("everything else"), "meter-rest", snapshot.rest(),
+                    (row(t("everything else"), "meter-rest", snapshot.rest(),
                          t("The kernel, the distribution, and anything else on this machine.")))
                 </tbody>
             </table>
@@ -213,16 +213,21 @@ pub fn memory_card<'a>(
                  that maps them. \"Everything else\" is what is left over rather than a \
                  measurement of its own."))</p>
 
-            // CPU arrives on the stream and only from the second tick —
-            // a rate is the difference between two readings — so the
-            // server renders the dash it will replace rather than
-            // nothing, which would be a row that appears two seconds
-            // after the page. The disk is a card of its own below: it
-            // has parts, and a line saying how full a filesystem is
-            // answers none of the questions somebody has when it is.
+            // The disk is a card of its own below: it has parts, and a line
+            // saying how full a filesystem is answers none of the questions
+            // somebody has when it is.
             <dl class="kv">
                 <dt>(t("CPU"))</dt>
-                <dd data-cell="cpu">("—")</dd>
+                // Millicores, against what the machine has: a thousand is one
+                // core. A dash and not a nought while there are no two
+                // readings to subtract, which somebody would believe.
+                <dd>
+                    @if let Some(busy) = busy {
+                        (busy.node)("m")(t(" of "))(busy.capacity)("m")
+                    } @else {
+                        ("—")
+                    }
+                </dd>
                 <dt>(t("Promised"))</dt>
                 <dd>
                     (memory::human(committed.memory))(t(" of "))
@@ -297,7 +302,7 @@ pub fn memory_card<'a>(
             @if snapshot.swap_total > 0 {
                 <dl class="kv">
                     <dt>(t("Swap"))</dt>
-                    <dd data-cell="swap">
+                    <dd>
                         (memory::human(snapshot.swap_used))(t(" of "))
                         (memory::human(snapshot.swap_total))
                     </dd>
@@ -314,11 +319,6 @@ pub fn memory_card<'a>(
 /// got back. So it is the memory card's shape — a bar in parts and a
 /// table with the same colours — and the parts are the three directories
 /// this node can name.
-///
-/// Read once, when the page is drawn. The memory beside it ticks every
-/// two seconds and this must not: each part is a directory walk, and
-/// walking containerd's tree every two seconds would put this node at
-/// the top of its own CPU column.
 pub fn disk_card(disk: &crate::infra::node::disk::Breakdown) -> impl Renderable + '_ {
     // Through `bar_width`, which is the only thing that writes one of
     // these. This card had its own closure emitting a bare `7.0000%` —
@@ -327,12 +327,6 @@ pub fn disk_card(disk: &crate::infra::node::disk::Breakdown) -> impl Renderable 
     // flat and empty while the numbers under it were right, which is what
     // makes this kind of fault survive: nothing looks broken, it just
     // looks like nothing is using the disk. Reported by Jorge.
-    //
-    // The exact mirror of the memory meter's bug, one page over: there a
-    // *declaration* was assigned where the CSSOM wanted a value
-    // (`style.width = "width:12%"`), here a value was written where the
-    // attribute wanted a declaration. One helper now, so the two cannot
-    // disagree again.
     let width = |bytes: u64| bar_width(disk.percent_of_total(bytes));
 
     rsx! {
@@ -360,16 +354,16 @@ pub fn disk_card(disk: &crate::infra::node::disk::Breakdown) -> impl Renderable 
 
             <table class="mem">
                 <tbody>
-                    (row("volumes", t("persistent disks"), "meter-containers", disk.volumes.bytes,
+                    (row(t("persistent disks"), "meter-containers", disk.volumes.bytes,
                          t("What services keep. One disk per copy — two copies of a database \
                             on one machine are two databases.")))
-                    (row("images", "containerd", "meter-runtime", disk.images.bytes,
+                    (row("containerd", "meter-runtime", disk.images.bytes,
                          t("The images pulled to this node and the snapshots unpacked from \
                             them. Nothing collects these yet.")))
-                    (row("node", "wabot-deploy", "meter-node", disk.node.bytes,
+                    (row("wabot-deploy", "meter-node", disk.node.bytes,
                          t("This node's own: its database, its certificates and the logs it \
                             keeps for each container.")))
-                    (row("rest", t("everything else"), "meter-rest", disk.rest(),
+                    (row(t("everything else"), "meter-rest", disk.rest(),
                          t("The kernel, the distribution, and anything else on this machine.")))
                 </tbody>
             </table>
@@ -384,7 +378,6 @@ pub fn disk_card(disk: &crate::infra::node::disk::Breakdown) -> impl Renderable 
 }
 
 pub fn row<'a>(
-    key: &'a str,
     label: &'a str,
     swatch: &'a str,
     bytes: u64,
@@ -396,25 +389,13 @@ pub fn row<'a>(
                 <span class=(format!("swatch {swatch}"))></span>
                 (label)
             </td>
-            <td class="mono" data-cell=(key)>(memory::human(bytes))</td>
+            <td class="mono">(memory::human(bytes))</td>
             <td class="tile-detail">(detail)</td>
         </tr>
     }
 }
 
-/// One part's share, as a value the CSSOM will take.
-///
-/// A bare percentage, not a declaration. It used to be `width:12.34%`,
-/// which is right as an attribute and **inert** as an assignment: the
-/// stream does `bar.style.width = value`, the CSSOM refuses a value it
-/// cannot parse, and it refuses silently. So the meter froze at whatever
-/// the first paint drew while the figures beside it went on changing —
-/// visible only as a page where the numbers moved and the bar did not.
-pub fn percent(snapshot: &Snapshot, bytes: u64) -> String {
-    format!("{:.2}%", snapshot.percent_of_total(bytes))
-}
-
-/// The same share as a declaration, for the attribute in the first paint.
+/// One part's share of the machine's memory.
 pub fn width(snapshot: &Snapshot, bytes: u64) -> String {
     bar_width(snapshot.percent_of_total(bytes))
 }
@@ -429,29 +410,4 @@ pub fn width(snapshot: &Snapshot, bytes: u64) -> String {
 /// not.
 pub fn bar_width(percent: f64) -> String {
     format!("width:{percent:.4}%")
-}
-
-pub fn live_cards<'a>(
-    node_id: &'a str,
-    disk: &'a crate::infra::node::disk::Breakdown,
-    committed: &'a crate::infra::deploy::Committed,
-    snapshot: &'a Snapshot,
-    reserves: (Option<u64>, Option<u32>),
-    guard: Option<&'a crate::infra::runtime::guard::Reading>,
-) -> impl Renderable + 'a {
-    let inner = rsx! {
-        (memory_card(snapshot, committed, reserves, guard))
-        (disk_card(disk))
-    }
-    .render()
-    .into_inner();
-
-    // Rendered first, then wrapped: `rsx!` expands to a closure that
-    // captures by move, and nesting one inside the island's would have
-    // both wanting the same borrows. Same reason as `Frame::render`.
-    wabot::ui::hypertext::island(
-        "node-live",
-        &serde_json::json!({ "node": node_id }),
-        hypertext::Raw::dangerously_create(&inner),
-    )
 }

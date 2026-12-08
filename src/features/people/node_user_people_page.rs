@@ -80,7 +80,6 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
     .into_inner();
     let invite = prompt.around(invite).render().into_inner();
     rsx! {
-    (layout::style_tag())
     <h1>(t("People"))</h1>
     @if let Some(message) = &page.query_error {
         (layout::error_note(message))

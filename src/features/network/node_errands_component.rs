@@ -4,21 +4,9 @@ use crate::features::network::texts::t;
 use crate::infra::network;
 use hypertext::prelude::*;
 
-/// One instruction, and what became of it.
-///
-/// A failure is an *answer*, and it says what it was — the state worth
-/// worrying about is the one that never came back, which is why "asked
-/// for and never settled" is its own word rather than an absence.
 /// What this node has asked that one to do, and how far it has got.
-///
-/// Its own island host because the errand table is on a *joined* node's
-/// page, and the live cards are on this node's own — two pages, so two
-/// hosts, both talking to the same stream.
-pub fn errands_card<'a>(
-    node_id: &'a str,
-    orders: &'a [network::errand::Record],
-) -> impl Renderable + 'a {
-    let inner = rsx! {
+pub fn errands_card(orders: &[network::errand::Record]) -> impl Renderable + '_ {
+    rsx! {
         @if !orders.is_empty() {
             <table>
                 <thead>
@@ -34,16 +22,13 @@ pub fn errands_card<'a>(
             </table>
         }
     }
-    .render()
-    .into_inner();
-
-    wabot::ui::hypertext::island(
-        "node-live",
-        &serde_json::json!({ "node": node_id }),
-        hypertext::Raw::dangerously_create(&inner),
-    )
 }
 
+/// One instruction, and what became of it.
+///
+/// A failure is an *answer*, and it says what it was — the state worth
+/// worrying about is the one that never came back, which is why "asked
+/// for and never settled" is its own word rather than an absence.
 pub fn errand_row(order: &network::errand::Record) -> impl Renderable + '_ {
     rsx! {
         <tr>
@@ -54,7 +39,7 @@ pub fn errand_row(order: &network::errand::Record) -> impl Renderable + '_ {
                 // what precedes it, so this read as `hostnd-BuhSasl…`.
                 <p class="tile-detail">(&order.id)</p>
             </td>
-            <td data-errand=(&order.id)>
+            <td>
                 @if let Some(reason) = &order.error {
                     <span class="badge badge-danger">
                         <span class="dot dot-danger"></span>(t("Refused"))

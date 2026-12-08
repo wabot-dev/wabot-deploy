@@ -52,7 +52,6 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
     let left = page.disk.map(|disk| disk.saturating_sub(page.reserved));
     let endpoint = page.endpoint.unwrap_or("https://…");
     rsx! {
-    (layout::style_tag())
         (service_tabs(&page.project.slug, page.service, page.may_deploy, ServicePlace::Buckets))
         @if let Some(message) = &page.error {
             (layout::error_note(message))

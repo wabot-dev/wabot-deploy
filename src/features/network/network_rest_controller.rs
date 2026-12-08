@@ -1,24 +1,15 @@
-//! What the network's pages post to, and the stream they feed.
-//!
-//! The live cells live here because the stream is what sends them: the
-//! pages paint from the same numbers once, through the components, and
-//! nothing else reads these.
+//! What the network's pages post to.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use wabot::prelude::*;
-use wabot::rest::axum::body::Body;
 use wabot::rest::axum::extract::Request;
-use wabot::rest::axum::http::{header, StatusCode};
 use wabot::rest::axum::response::Response;
 use wabot::rest::RestResult;
 
 use crate::infra::network::{self};
-use crate::infra::node::memory::{self, Snapshot};
 
 use crate::shell::auth::{signed_in, SessionMiddleware};
-use crate::shell::components::node_certificate::{CertificateCells, CertificateState};
 use crate::shell::state::ConsoleState;
 
 #[injectable]
@@ -440,280 +431,6 @@ impl NetworkRestController {
             Err(reason) => Ok(crate::shell::auth::back_with_error(&here, &reason)),
         }
     }
-
-    /// The node's live state, as server-sent events.
-    ///
-    /// One stream for both halves of this page rather than two. Memory
-    /// wants a tick; a certificate wants to be told. Merging them keeps
-    /// the console to a single `EventSource` — see the module docs —
-    /// and means the certificate answer lands the moment the loop has
-    /// it instead of up to two seconds later.
-    ///
-    /// `#[raw]`, because the body is a stream that never ends and the
-    /// JSON path buffers a value. The stream stops when the browser
-    /// disconnects — the send fails, and the task ends with it.
-    #[get("/nodes/:node/live")]
-    #[raw]
-    #[middleware(SessionMiddleware)]
-    async fn live_stream(&self, request: Request) -> RestResult<Response> {
-        if !signed_in(&self.auth)
-            .is_some_and(|account| crate::domain::authz::node_user::manages_the_machine(&account))
-        {
-            // A stream is not a page, so this is a status rather than a
-            // redirect: an EventSource cannot follow one usefully.
-            return Ok(Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .body(Body::empty())
-                .expect("a constant response is well-formed"));
-        }
-
-        let path = request.uri().path().to_string();
-        let id = crate::shell::auth::segments(&path)
-            .get(1)
-            .map(|id| id.to_string())
-            .unwrap_or_default();
-        // Only this node's own page has a stream. What it carries — a
-        // memory reading and a certificate — are answers only the
-        // machine itself can give, so a stream for a joined node would
-        // be this one reporting its own figures under somebody else's
-        // name.
-        let mine = network::me(&self.state.database)
-            .await
-            .unwrap_or_default()
-            .is_some_and(|me| me.id == id);
-        // A joined node's page has a stream too now, and carries only
-        // what this node can honestly say about it: the errands it was
-        // sent, and how far each has got. Memory and certificates stay
-        // behind `mine` — those are answers only that machine can give,
-        // and streaming this one's figures under its name would be the
-        // page inventing them.
-        if !mine
-            && network::find(&self.state.database, &id)
-                .await
-                .unwrap_or_default()
-                .is_none()
-        {
-            return Ok(Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .expect("a constant response is well-formed"));
-        }
-
-        let state = self.state.clone();
-        let mut phase = state.certificates.watch();
-        let stream = async_stream::stream! {
-            // The previous CPU reading, which is the whole of why this
-            // figure can exist here and nowhere else: a percentage is the
-            // difference between two samples, and a stream is the one
-            // place that naturally has both. The first tick carries none —
-            // there is nothing to subtract from — and the page shows a
-            // dash rather than a number that would mean "since boot".
-            let mut before: Option<crate::infra::node::cpu::Sample> = None;
-            loop {
-                let snapshot = state.deployer.memory().await;
-                let now = crate::infra::node::cpu::sample(&state.deployer.cgroups().await);
-                let busy = before
-                    .as_ref()
-                    .and_then(|before| crate::infra::node::cpu::between(before, &now));
-                before = Some(now);
-                let facts = crate::shell::state::certificate_facts(&state).await;
-                let domain =
-                    crate::infra::node::settings::domain(&state.database).await;
-                let certificate = CertificateState::read(
-                    &facts,
-                    domain.as_deref(),
-                    crate::infra::edge::policy::for_name(
-                        &state.database,
-                        domain.as_deref().unwrap_or(crate::infra::edge::certs::FALLBACK_NAME))
-                    .await
-                    .last_error
-                    .or(crate::infra::node::settings::acme_error(&state.database).await),
-                    state.certificates.phase(),
-                    !crate::infra::node::settings::acme_enabled(&state.database).await,
-                );
-                let payload = serde_json::to_string(&Live {
-                    inner: cells(&snapshot, busy.as_ref()),
-                    certificate: crate::shell::components::node_certificate::certificate_cells(&certificate, &facts, domain.as_deref()),
-                    errands: errand_cells(&state.database, &id).await,
-                })
-                .unwrap_or_else(|_| "{}".into());
-                yield Ok::<_, std::convert::Infallible>(
-                    wabot::rest::axum::body::Bytes::from(format!("data: {payload}\n\n")),
-                );
-
-                // Whichever comes first. The tick is for memory, which
-                // nothing announces; the watch is for the certificate,
-                // which does.
-                tokio::select! {
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
-                    changed = phase.changed() => {
-                        // The sender lives in the shared state, so this
-                        // only ends if the whole node is going down.
-                        if changed.is_err() { break; }
-                    }
-                }
-            }
-        };
-
-        Ok(Response::builder()
-            .header(header::CONTENT_TYPE, "text/event-stream")
-            // Every hop in between has to be told, or a proxy holds the
-            // stream until it has "enough" and the page never updates.
-            .header(header::CACHE_CONTROL, "no-cache")
-            .header("x-accel-buffering", "no")
-            .body(Body::from_stream(stream))
-            .expect("a constant response is well-formed"))
-    }
-}
-
-/// The whole payload: the memory reading, and the certificate beside
-/// it. Flattened so the script reads `data.cells` exactly as it did
-/// when memory was all this stream carried.
-#[derive(serde::Serialize)]
-struct Live {
-    #[serde(flatten)]
-    inner: Cells,
-    certificate: CertificateCells,
-    /// One per errand this node sent that one, keyed by id.
-    ///
-    /// Empty on this node's own page — it sends itself none — and the
-    /// only thing on a joined node's, where the memory and certificate
-    /// figures would be this machine's own under somebody else's name.
-    errands: BTreeMap<String, ErrandCell>,
-}
-
-/// One errand row, as its badge reads.
-#[derive(serde::Serialize)]
-struct ErrandCell {
-    badge: &'static str,
-    dot: &'static str,
-    word: &'static str,
-    /// The reason, when it was refused. Empty otherwise.
-    failure: String,
-}
-
-/// How far each errand sent to `node_id` has got.
-///
-/// A node collects on a fifteen-second timer and reports when it is
-/// done, so "waiting to be collected" is precisely the state somebody
-/// stares at after pressing the button — and it used to stay on screen
-/// long after the far node had finished.
-async fn errand_cells(
-    database: &wabot::sqlite::SqliteDatabase,
-    node_id: &str,
-) -> BTreeMap<String, ErrandCell> {
-    let mut cells = BTreeMap::new();
-    let Ok(orders) = network::errand::all(database).await else {
-        return cells;
-    };
-
-    for order in orders
-        .into_iter()
-        .filter(|record| record.node_id == node_id)
-    {
-        let cell = if let Some(reason) = &order.error {
-            ErrandCell {
-                badge: "badge badge-danger",
-                dot: "dot dot-danger",
-                word: "Refused",
-                failure: reason.clone(),
-            }
-        } else if order.done() {
-            ErrandCell {
-                badge: "badge badge-success",
-                dot: "dot dot-success",
-                word: "Done",
-                failure: String::new(),
-            }
-        } else if order.taken_at.is_some() {
-            ErrandCell {
-                badge: "badge badge-info",
-                dot: "dot dot-info dot-pulse",
-                word: "Collected",
-                failure: String::new(),
-            }
-        } else {
-            ErrandCell {
-                badge: "badge badge-info",
-                dot: "dot dot-info",
-                word: "Waiting to be collected",
-                failure: String::new(),
-            }
-        };
-        cells.insert(order.id.clone(), cell);
-    }
-    cells
-}
-
-/// What the script writes where.
-///
-/// Built here rather than in the browser so the two halves cannot
-/// disagree about formatting: the same `human()` renders the first
-/// paint and every update after it.
-#[derive(serde::Serialize)]
-pub(crate) struct Cells {
-    pub cells: BTreeMap<String, String>,
-    pub bars: BTreeMap<String, String>,
-}
-
-fn cells(snapshot: &Snapshot, busy: Option<&crate::infra::node::cpu::Busy>) -> Cells {
-    let containers = snapshot.containers_total();
-    let runtime = snapshot.containerd + snapshot.shims;
-
-    let cells = BTreeMap::from([
-        (
-            "summary".to_string(),
-            format!(
-                "{} of {}",
-                memory::human(snapshot.used()),
-                memory::human(snapshot.total)
-            ),
-        ),
-        ("node".to_string(), memory::human(snapshot.node)),
-        ("containerd".to_string(), memory::human(snapshot.containerd)),
-        ("shims".to_string(), memory::human(snapshot.shims)),
-        ("containers".to_string(), memory::human(containers)),
-        ("rest".to_string(), memory::human(snapshot.rest())),
-        (
-            "swap".to_string(),
-            format!(
-                "{} of {}",
-                memory::human(snapshot.swap_used),
-                memory::human(snapshot.swap_total)
-            ),
-        ),
-        // A dash until there are two readings to subtract. Not "0 %": a
-        // machine at nought is a machine somebody would believe.
-        // Millicores, against what the machine has: a thousand is one
-        // core, and the capacity is what makes the first number mean
-        // something without knowing the box.
-        (
-            "cpu".to_string(),
-            busy.map(|busy| format!("{}m of {}m", busy.node, busy.capacity))
-                .unwrap_or_else(|| "—".into()),
-        ),
-    ]);
-
-    let bars = BTreeMap::from([
-        (
-            "node".to_string(),
-            crate::features::network::node_usage_component::percent(snapshot, snapshot.node),
-        ),
-        (
-            "runtime".to_string(),
-            crate::features::network::node_usage_component::percent(snapshot, runtime),
-        ),
-        (
-            "containers".to_string(),
-            crate::features::network::node_usage_component::percent(snapshot, containers),
-        ),
-        (
-            "rest".to_string(),
-            crate::features::network::node_usage_component::percent(snapshot, snapshot.rest()),
-        ),
-    ]);
-
-    Cells { cells, bars }
 }
 
 #[cfg(test)]
@@ -721,8 +438,10 @@ mod tests {
     use super::*;
     use crate::infra::config::Config;
     use crate::infra::network::Kind;
+    use crate::infra::node::memory::Snapshot;
     use crate::web::console::tests::Console;
     use hypertext::Renderable;
+    use std::collections::BTreeMap;
     use wabot::rest::axum::http::StatusCode;
 
     fn snapshot() -> Snapshot {
@@ -736,73 +455,6 @@ mod tests {
             containers: BTreeMap::from([("demo.web".into(), 13 * 1024 * 1024)]),
             ..Default::default()
         }
-    }
-
-    /// The contract between the two halves: every cell the script
-    /// writes has to exist in the page it writes into, or the first
-    /// update silently does nothing.
-    #[test]
-    fn every_streamed_cell_has_a_place_on_the_page() {
-        let snapshot = snapshot();
-        let rendered = crate::features::network::node_usage_component::memory_card(
-            &snapshot,
-            &Default::default(),
-            (None, None),
-            None,
-        )
-        .render()
-        .into_inner();
-        let payload = cells(&snapshot, None);
-
-        for key in payload.cells.keys() {
-            // Swap is only rendered when the machine has some.
-            if key == "swap" {
-                continue;
-            }
-            assert!(
-                rendered.contains(&format!(r#"data-cell="{key}""#)),
-                "nothing on the page shows {key}:\n{rendered}"
-            );
-        }
-        for key in payload.bars.keys() {
-            assert!(
-                rendered.contains(&format!(r#"data-bar="{key}""#)),
-                "no bar for {key}"
-            );
-        }
-    }
-
-    /// A bar the browser will actually take.
-    ///
-    /// The stream assigns these to `style.width`, which refuses anything
-    /// it cannot parse and refuses it silently — so `width:12.34%`, right
-    /// as an attribute, was a meter that never moved after the first
-    /// paint while the numbers beside it changed every second. The
-    /// attribute and the assignment want different strings, and only one
-    /// of them says so out loud.
-    #[test]
-    fn a_streamed_bar_is_a_value_and_the_attribute_is_a_declaration() {
-        let snapshot = snapshot();
-
-        for (key, value) in &cells(&snapshot, None).bars {
-            assert!(
-                !value.contains("width"),
-                "{key} carries a declaration where a value belongs: {value}"
-            );
-            assert!(value.ends_with('%'), "{key} is not a percentage: {value}");
-        }
-
-        // And the first paint still needs the whole declaration, because
-        // there it is the attribute.
-        assert!(crate::features::network::node_usage_component::memory_card(
-            &snapshot,
-            &Default::default(),
-            (None, None),
-            None
-        )
-        .render()
-        .into_inner()
-        .contains("style=\"width:"));
     }
 
     /// Every meter's width goes through `bar_width`.
@@ -879,31 +531,6 @@ mod tests {
         );
     }
 
-    /// The figures are formatted once, on the server, so the first
-    /// paint and every update after it read the same.
-    #[test]
-    fn the_first_paint_and_the_stream_agree() {
-        let snapshot = snapshot();
-        let rendered = crate::features::network::node_usage_component::memory_card(
-            &snapshot,
-            &Default::default(),
-            (None, None),
-            None,
-        )
-        .render()
-        .into_inner();
-
-        for value in cells(&snapshot, None).cells.values() {
-            if value.contains("of 0 B") {
-                continue; // swap, which this machine does not have
-            }
-            assert!(
-                rendered.contains(value.as_str()),
-                "the page does not show {value}"
-            );
-        }
-    }
-
     /// A node whose services ran without ceilings is promised past what it
     /// has the moment they are given one — node-0 will be — and its page
     /// says by how much instead of repeating the rule it is past.
@@ -919,6 +546,7 @@ mod tests {
                     ..Default::default()
                 },
                 (None, None),
+                None,
                 None,
             )
             .render()
@@ -1112,47 +740,6 @@ mod tests {
             .await;
         response.assert_status(StatusCode::FOUND);
         assert_eq!(response.header("location"), Some("/nodes"));
-    }
-
-    /// The bug this island replaced: an inline `<script>` in the view
-    /// body never runs when a boosted navigation swaps it in with
-    /// `innerHTML`, so arriving here by clicking a link left a page
-    /// that looked live and was a snapshot. An island host is data the
-    /// runtime re-hydrates after every swap.
-    #[tokio::test]
-    async fn the_node_page_still_comes_alive_when_it_is_navigated_to() {
-        let console = Console::new().await;
-        let cookie = console.signed_in().await;
-
-        let fragment = console
-            .ui
-            .with_header("cookie", cookie)
-            .navigate(&console.node_path)
-            .await;
-
-        let html = fragment.html();
-        assert!(
-            html.contains("data-island=\"node-live\""),
-            "the fragment carries the host: {html}"
-        );
-        assert!(
-            !html.contains("<script"),
-            "and nothing that a swap would silently not run: {html}"
-        );
-    }
-
-    /// The stream is as private as the page it feeds.
-    #[tokio::test]
-    async fn the_stream_needs_a_session() {
-        let console = Console::new().await;
-        console.signed_in().await;
-
-        let response = console
-            .harness
-            .get(&format!("{}/live", console.node_path))
-            .send()
-            .await;
-        response.assert_status(StatusCode::UNAUTHORIZED);
     }
 
     /// A node with nowhere to be called back on cannot enrol anybody,
@@ -1389,7 +976,7 @@ mod tests {
 
         let overview = page!("/nodes/nd-elsewhere1");
         assert!(
-            !overview.contains("Save domain") && !overview.contains("data-cell=\"summary\""),
+            !overview.contains("Save domain") && !overview.contains("Services together"),
             "it rendered this node's own cards: {overview}"
         );
         // The same four tabs this machine has, each under its own id:
@@ -1405,24 +992,6 @@ mod tests {
             );
         }
         assert!(!tabs.contains("href=\"/node/"), "{tabs}");
-
-        // It has a stream, and only the errands are in it: a node
-        // collects on a fifteen-second timer, so "waiting to be
-        // collected" is exactly the badge somebody watches after
-        // pressing the button. Memory and certificates stay behind
-        // `mine` — those are answers only that machine can give, and
-        // streaming this one's under its name would be invention.
-        //
-        // Asserted from the page rather than by calling `/live`: a
-        // successful stream never ends, and a test that asks for one
-        // waits for a body that will not come. That is what this test
-        // did for an hour when the endpoint stopped answering 404 —
-        // see `errands_are_reported_for_the_node_they_were_sent_to`
-        // for the contents, which is the part worth pinning anyway.
-        assert!(
-            overview.contains("data-island=\"node-live\""),
-            "a joined node's page follows its errands: {overview}"
-        );
 
         let connections = page!("/nodes/nd-elsewhere1/connections");
         assert!(
@@ -1511,14 +1080,15 @@ mod tests {
         }
     }
 
-    /// What the joined node's page shows about each instruction, and
-    /// the reason it is tested here rather than through the stream: a
-    /// stream that works never ends, so asking for one in a test is
-    /// asking for a body that never arrives.
+    /// Pressing a button here is an instruction another node collects when
+    /// it next asks, so its page says where the instruction has got to —
+    /// and keeps saying it as that changes.
     #[tokio::test]
     async fn errands_are_reported_for_the_node_they_were_sent_to() {
         let console = Console::new().await;
+        let cookie = console.signed_in().await;
         joined(&console, "nd-elsewhere1").await;
+        joined_at(&console, "nd-elsewhere2", "10.42.0.10").await;
 
         network::errand::queue(
             &console.database,
@@ -1529,15 +1099,40 @@ mod tests {
         .await
         .expect("queued");
 
-        let cells = errand_cells(&console.database, "nd-elsewhere1").await;
-        let (_, cell) = cells.iter().next().expect("one errand");
-        assert_eq!(cell.word, "Waiting to be collected");
-
+        let drawn = |id: &'static str| {
+            console
+                .harness
+                .get(&format!("/nodes/{id}"))
+                .header("cookie", &cookie)
+                .send()
+        };
+        assert!(drawn("nd-elsewhere1")
+            .await
+            .body
+            .contains("Waiting to be collected"));
         assert!(
-            errand_cells(&console.database, "nd-somebody-else")
+            !drawn("nd-elsewhere2")
                 .await
-                .is_empty(),
+                .body
+                .contains("Waiting to be collected"),
             "an errand belongs to the node it was sent to"
+        );
+        assert!(console.keeps_up("/nodes/nd-elsewhere1", &cookie).await);
+    }
+
+    /// The terms of a token are shown once, so the page showing them does
+    /// not ask for itself again: the second answer has none.
+    #[tokio::test]
+    async fn the_terms_of_a_token_stay_on_the_screen() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+
+        assert!(console.keeps_up("/nodes", &cookie).await);
+        assert!(!console.keeps_up("/nodes?review=anything", &cookie).await);
+        assert!(
+            !console
+                .keeps_up("/nodes/join?review=anything", &cookie)
+                .await
         );
     }
 
@@ -1753,6 +1348,10 @@ mod tests {
 
     /// A node that arrived through a join, as the API writes it.
     async fn joined(console: &Console, id: &str) {
+        joined_at(console, id, "10.42.0.9").await;
+    }
+
+    async fn joined_at(console: &Console, id: &str, overlay: &str) {
         crate::infra::network::save(
             &console.database,
             &crate::infra::network::Node {
@@ -1767,7 +1366,7 @@ mod tests {
                 kind: Kind::Private,
                 endpoint: None,
                 public_key: Some("0hEr0DzTvMDTRfPPmYFCVCQ1cA0nnUnP+2fFqZBBBGQ=".into()),
-                overlay_ip: Some("10.42.0.9".into()),
+                overlay_ip: Some(overlay.into()),
                 is_self: false,
                 last_seen_at: Some(crate::shell::state::now_ms()),
                 allows: Vec::new(),

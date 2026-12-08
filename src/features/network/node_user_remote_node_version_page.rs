@@ -23,7 +23,6 @@ pub struct RemoteNodeVersion<'a> {
 pub fn render<'a>(page: &'a RemoteNodeVersion<'a>) -> impl Renderable + 'a {
     let node = page.node;
     rsx! {
-        (layout::style_tag())
         (node_header(node, NodePlace::Version))
         @if let Some(message) = page.error {
             (layout::error_note(message))
@@ -32,6 +31,6 @@ pub fn render<'a>(page: &'a RemoteNodeVersion<'a>) -> impl Renderable + 'a {
         // Under the form that sends them: a release that node refuses
         // says why on its instruction, and the form's own hint points
         // here.
-        (node_errands_component::errands_card(&node.id, page.orders))
+        (node_errands_component::errands_card(page.orders))
     }
 }

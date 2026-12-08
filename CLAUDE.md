@@ -69,7 +69,7 @@ network and the databases" below.
    reloads or scrolls. **It never changes size** — the mark is drawn
    over the label, not after it — and an **icon-only button gets no
    mark at all**, because it has no label for one to replace.
-   Enhancement only — see "The console works without JavaScript".
+   See "The framework's client runtime does the updating".
 9. **A use case takes a request and hands back a response.** Both sit
    beside it in its feature, named for their files —
    `CreateDatabaseRequest` in `create_database_request.rs` — and the
@@ -225,31 +225,44 @@ the journal is a failure nobody sees: put the reason where the person
 looking for it will be (the run row, the service row, `doctor`, the
 page).
 
-**The console works without JavaScript.** That is the rule; "no
-JavaScript" was the proxy for it, and the proxy started costing more
-than it bought. Somebody opens this console when the node is unhealthy,
-so every page must render complete and every form must submit with
-scripting off. Rule 8 is enhancement on top of that, never instead of
-it.
+**The server draws every page, and a form may need JavaScript.** Decided
+by Jorge on 2026-12-07. "The console works without JavaScript" was the
+rule until then, because somebody opens this console when the node is
+unhealthy — but the same node serves the page and the script, so a node
+that can send one can send the other, and every form paid for it by
+showing every field whatever had been chosen. Four things still work with
+scripting off, because they are the way back in: signing in, `/status`, a
+log, and starting or stopping a service.
 
-**The framework's client runtime is already there.** `/_wabot/client.js`
-comes with the `ui-hypertext` feature, every page loads it, and it
-**boosts both links and form submissions**: a click swaps the view with
-`innerHTML` instead of loading a page, and a submit posts over `fetch`
-and swaps the result without scrolling. Two consequences, both of which
-shipped as bugs before anyone noticed:
+**The framework's client runtime does the updating.** `/_wabot/client.js`
+comes with the `ui-hypertext` feature and every page loads it. A click, a
+submit and a page that keeps itself up to date are one thing to it: it
+asks for the page and changes in place **what differs between the
+server's last answer and this one**. What the browser changed on its own
+stays — a field half typed, an open panel, what an island added.
 
-- A `<script>` inside swapped HTML **never runs**. Inline scripts in a
-  view are dead on arrival for anyone who clicked a link.
-- A listener attached once at load belongs to a form the next swap
-  discards.
+- **A page about something that changes on its own calls
+  `layout::live()`**, and is drawn again every two seconds while somebody
+  looks at it. There is no stream, no cell with an id to write into, and
+  no element rendered empty so that a script has somewhere to write. Three
+  of those existed, each a second spelling of a page, and a state that
+  needed new markup never arrived.
+- **A page that shows something once never calls it** — a secret, the
+  terms of a token: the second drawing has none.
+- **What a live page reads has to be cheap.** A directory walk goes
+  through `disk::Lately`, how busy the machine is through
+  `ConsoleState::busy`, and anything asked of the internet through
+  something that keeps its refusals too.
+- A stream is for what is not a page: a log that grows, and the dot on
+  the account's icon.
+- A `<script>` inside a view **never runs**, and a listener attached once
+  at load belongs to an element an update may replace.
 
 So client behaviour goes through `wabot.island(id, mount)` and a
-`<wabot-island>` host, which the runtime re-hydrates after every swap
-and tears down when the host leaves. `assets/console.js` registers
-eleven: `go`, `fields`, `copy`, `passkey`, `project-live`, `updates-live`,
-`node-live`, `logs-live`, `stability`, `countdown` and `account-live`.
-Prefer declarative — the markup carries `data-when` /
+`<wabot-island>` host, which the runtime mounts when the host arrives and
+tears down when it leaves. `assets/console.js` registers eight: `go`,
+`fields`, `copy`, `logs-live`, `stability`, `passkey`, `countdown` and
+`account-live`. Prefer declarative — the markup carries `data-when` /
 `data-required-when`, so a new dependent field is an attribute rather
 than another script.
 
@@ -259,9 +272,8 @@ builds *on* a one-core node. Reach for it when something needs real
 component state — nothing here does yet.
 
 An island may **hide what is irrelevant** and **add a constraint the
-server already imposes**. It may not be needed to submit a form, fetch
-data the page did not have, or build a field. A rule the browser
-enforces is a courtesy; the check that counts is on the POST.
+server already imposes**. It redraws nothing: the server does. A rule the
+browser enforces is a courtesy; the check that counts is on the POST.
 
 ## Two languages
 
@@ -324,9 +336,8 @@ hundred lines from the cause.
 So: what a token **is** goes in `assets/wabot.css`, beside the value it
 replaces, under a `CORRECTED` comment saying what was wrong and what it
 measured. Page CSS — the shell, the meter, the cards, the button states
-rule 8 defines, anything this console invented — stays in
-`src/shell/layouts/layout.rs`. The split is the thing, not the file's
-provenance.
+rule 8 defines, anything this console invented — goes in
+`assets/console.css`. The split is the thing, not the file's provenance.
 
 Three tests read the stylesheet directly rather than a copy of it:
 `the_two_dark_palettes_agree`, because dark is written twice and CSS

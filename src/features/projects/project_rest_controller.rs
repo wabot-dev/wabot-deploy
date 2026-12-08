@@ -1,19 +1,14 @@
 //! What a project's forms post to.
 
-use crate::features::projects::live_component::{edge_cells, name_cells, replica_cells, Live};
 use std::sync::Arc;
 
-use crate::features::services::service_state_component::{elsewhere_of, state_cell, where_it_runs};
 use wabot::prelude::*;
-use wabot::rest::axum::body::Body;
 use wabot::rest::axum::extract::Request;
-use wabot::rest::axum::http::{header, StatusCode};
 use wabot::rest::axum::response::Response;
 use wabot::rest::RestResult;
 
 use crate::domain::values::roles::ProjectRole;
 use crate::infra::repositories::access;
-use crate::infra::repositories::services;
 
 use crate::shell::auth::{
     back_with_error, field, read_form, see_other, signed_in, SessionMiddleware,
@@ -120,124 +115,6 @@ impl ProjectRestController {
     }
 
     /// Put somebody who already has an account into this project.
-    /// What each service is doing, as server-sent events.
-    ///
-    /// A tick rather than a signal: a deployment's progress lives in
-    /// the job store and containerd, and neither announces itself. Two
-    /// seconds is the same cadence the node page uses for memory.
-    ///
-    /// `#[raw]`, because the body is a stream that never ends and the
-    /// JSON path buffers a value.
-    #[get("/projects/:project/live")]
-    #[raw]
-    #[middleware(SessionMiddleware)]
-    async fn live(&self, request: Request) -> RestResult<Response> {
-        let path = request.uri().path().to_string();
-        let Some(account) = signed_in(&self.auth) else {
-            // A status, not a redirect: an EventSource cannot follow
-            // one usefully.
-            return Ok(Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .body(Body::empty())
-                .expect("a constant response is well-formed"));
-        };
-        let Some(slug) = crate::shell::auth::segments(&path)
-            .get(1)
-            .map(|s| s.to_string())
-        else {
-            return Ok(Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .expect("a constant response is well-formed"));
-        };
-        // The same check the page makes: a stream is as private as
-        // what it streams.
-        let Some((project, _)) =
-            access::find_project(&self.state.database, &account, &slug).await?
-        else {
-            return Ok(Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .expect("a constant response is well-formed"));
-        };
-
-        let state = self.state.clone();
-        let stream = async_stream::stream! {
-            // The previous CPU reading. A percentage is the difference
-            // between two, and a stream is the one place that has both —
-            // which is why this figure is on the table and not on the page
-            // render beside memory and disk.
-            let mut before: Option<crate::infra::node::cpu::Sample> = None;
-            loop {
-                let mut cells = std::collections::BTreeMap::new();
-                if let Ok(services) =
-                    services::all(&state.database, Some(&project.id)).await
-                {
-                    let deploying =
-                        crate::infra::deploy::jobs::deploying(&state.container).await;
-                    for service in services {
-                        let observed = state.deployer.observe_service(&project, &service).await;
-                        let busy = deploying.contains(&service.id);
-                        let placements = crate::infra::repositories::replicas::of_service(
-                            &state.database,
-                            &service.id,
-                        )
-                        .await
-                        .unwrap_or_default();
-                        cells.insert(
-                            service.id.clone(),
-                            state_cell(
-                                &observed,
-                                busy,
-                                where_it_runs(&placements),
-                                elsewhere_of(service.desired_state, &placements),
-                            ),
-                        );
-                    }
-                }
-                let now = crate::infra::node::cpu::sample(&state.deployer.cgroups().await);
-                let busy = before
-                    .as_ref()
-                    .and_then(|before| crate::infra::node::cpu::between(before, &now));
-                before = Some(now);
-
-                let mut live = Live {
-                    services: cells,
-                    replicas: replica_cells(&state, &project, busy.as_ref()).await,
-                    names: name_cells(&state, &project).await,
-                    edges: edge_cells(&state, &project).await,
-                };
-                // Into the reader's language, after the reads and before
-                // the write — the same shape a view uses, and for the same
-                // reason: the scope is a thread-local around a stretch with
-                // no `await` in it.
-                //
-                // Without this the badge a page rendered in Spanish turned
-                // back to English two seconds later, which is the same
-                // "decided in two places" failure as the words themselves,
-                // one layer down.
-                crate::shell::texts::language::scoped(account.language, || {
-                    live.translate();
-                    String::new()
-                });
-                let payload = serde_json::to_string(&live).unwrap_or_else(|_| "{}".into());
-                yield Ok::<_, std::convert::Infallible>(
-                    wabot::rest::axum::body::Bytes::from(format!("data: {payload}\n\n")),
-                );
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-        };
-
-        Ok(Response::builder()
-            .header(header::CONTENT_TYPE, "text/event-stream")
-            // Every hop has to be told, or a proxy holds the stream
-            // until it has "enough" and the page never updates.
-            .header(header::CACHE_CONTROL, "no-cache")
-            .header("x-accel-buffering", "no")
-            .body(Body::from_stream(stream))
-            .expect("a constant response is well-formed"))
-    }
-
     #[post("/projects/:project/people")]
     #[raw]
     #[middleware(SessionMiddleware)]
@@ -673,6 +550,7 @@ impl ProjectRestController {
 mod tests {
     use super::*;
     use crate::infra::repositories::projects;
+    use crate::infra::repositories::services;
     use crate::web::console::tests::Console;
     use wabot::rest::axum::http::StatusCode;
 
@@ -974,11 +852,10 @@ mod tests {
         );
     }
 
-    /// The state updates in place, so the page has to declare the
-    /// island and a hook per service — a stream with nothing to write
-    /// into is a connection held open for nothing.
+    /// A state changes without anybody pressing anything, so the page has
+    /// to keep up with it.
     #[tokio::test]
-    async fn the_services_table_is_a_live_island() {
+    async fn a_project_and_its_services_keep_up() {
         let console = Console::new().await;
         let cookie = console.signed_in().await;
         console
@@ -996,48 +873,22 @@ mod tests {
             .send()
             .await;
 
-        let page = console
-            .ui
-            .with_header("cookie", cookie.clone())
-            .get("/projects/shipping")
-            .await;
-        assert!(page.has_island("project-live"), "{}", page.html());
-        assert_eq!(
-            page.island_props("project-live"),
-            Some(serde_json::json!({ "project": "shipping" })),
-            "the client needs the slug to open the stream"
-        );
-
-        let service = services::all(&console.database, None)
-            .await
-            .expect("query")
-            .pop()
-            .expect("one service");
-        assert!(
-            page.html()
-                .contains(&format!("data-state=\"{}\"", service.id)),
-            "and a hook to write into: {}",
-            page.html()
-        );
-    }
-
-    /// The stream is as private as the table it feeds.
-    #[tokio::test]
-    async fn the_project_stream_needs_a_session() {
-        let console = Console::new().await;
-        console.signed_in().await;
-
-        let response = console.harness.get("/projects/shipping/live").send().await;
-        response.assert_status(StatusCode::UNAUTHORIZED);
+        for path in [
+            "/projects/shipping",
+            "/projects/shipping/services/web",
+            "/projects/shipping/services/web/settings/replicas",
+            "/projects/shipping/services/web/settings/network",
+        ] {
+            assert!(console.keeps_up(path, &cookie).await, "{path}");
+        }
     }
 
     /// `hidden` and `disabled` are boolean *by presence*: rendering
     /// `hidden="false"` hides just as thoroughly. Both controls were
-    /// hidden on first paint and only appeared once the stream's first
-    /// message set the DOM property, so a reload showed a row with
-    /// nothing to press for a second.
+    /// hidden on first paint, so a reload showed a row with nothing to
+    /// press.
     #[tokio::test]
-    async fn a_control_that_applies_is_visible_before_any_script_runs() {
+    async fn a_row_has_one_control_to_press() {
         let console = Console::new().await;
         let cookie = console.signed_in().await;
         console
@@ -1067,16 +918,17 @@ mod tests {
             !body.contains("hidden=\"false\"") && !body.contains("disabled=\"false\""),
             "an attribute the browser reads as true: {body}"
         );
-        // Which control applies depends on whether the deployment this
-        // page just queued has finished, which is a race — CI lost it
-        // where this machine won. The invariant is the point: exactly
-        // one of the two is hidden, so the row always has something to
-        // press and never has two.
-        assert_eq!(
-            body.matches(r#"class="is-hidden""#).count(),
-            1,
-            "exactly one control is hidden: {body}"
-        );
+        // Which one depends on whether the deployment this page just
+        // queued has finished, which is a race.
+        let controls = ["deploy", "stop"]
+            .iter()
+            .filter(|action| {
+                body.contains(&format!(
+                    r#"action="/projects/shipping/services/web/{action}""#
+                ))
+            })
+            .count();
+        assert_eq!(controls, 1, "{body}");
     }
 
     /// One page, one subject. The overview used to carry the services,

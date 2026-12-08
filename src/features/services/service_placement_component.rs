@@ -76,7 +76,7 @@ pub fn placement_card<'a>(
                                         </select>
                                     }
                                 </td>
-                                <td data-replica=(&replica.id)>
+                                <td>
                                     (placement_state(
                                         replica,
                                         service.desired_state == crate::domain::entities::service::DesiredState::Stopped,
@@ -239,25 +239,12 @@ pub fn served_by_form<'a>(
                     // claimed, a certificate was ordered, and none of
                     // it came back here — so the only honest reading of
                     // a ticked box was "somebody asked for this once".
-                    // **Computed, not assumed.** This wrote `Asked`
-                    // whenever a box was ticked and left the stream to
-                    // replace it — so a page the stream does not reach
-                    // said `Asked` for ever, and Jorge's node said it
-                    // about a name it was already serving with a
-                    // certificate. Its errand table was empty: with
-                    // nothing pending the answer was always "serving",
-                    // and nothing worked that out.
-                    //
-                    // The same function the stream uses, so the first
-                    // paint and every update after it read the same.
                     @let cell = crate::features::services::project_cells_component::edge_cell(latest_for(orders, hostname, &node.id));
-                    <span class=(match chosen.contains(&node.id.as_str()) {
-                              true => cell.badge,
-                              false => "badge badge-info is-hidden",
-                          })
-                          data-edge=(format!("{}|{}", hostname, node.id))>
-                        <span class=(cell.dot)></span>(crate::features::services::texts::word(&cell.word))
-                    </span>
+                    @if chosen.contains(&node.id.as_str()) {
+                        <span class=(cell.badge)>
+                            <span class=(cell.dot)></span>(crate::features::services::texts::word(&cell.word))
+                        </span>
+                    }
                 </label>
             }
             <div class="actions">
@@ -267,13 +254,7 @@ pub fn served_by_form<'a>(
     }
 }
 
-/// What a replica is doing, rendered from the one decision.
-///
-/// The words and the classes come from `projects::replica_cell`, which the
-/// stream sends as data — so the first paint and every update after it
-/// cannot disagree. They did: a stopped service's remote copy read "not
-/// running" on load and "waiting for that node" two seconds later, because
-/// the decision had been made twice and only one copy was corrected.
+/// What a replica is doing.
 pub fn placement_state<'a>(
     replica: &'a crate::domain::entities::replica::Replica,
     stopped: bool,
@@ -294,26 +275,12 @@ pub fn placement_state<'a>(
                 <span class=(cell.dot)></span>(crate::features::services::texts::word(&cell.word))
             </span>
         }
-        // The line under it: an address while it is up, a reason while it
-        // is not. `failure` is the class the stream writes a reason into,
-        // and it is what the page has always used for one.
-        // **Always rendered, even empty.** The stream can only write into
-        // an element the server already put there — `console.js` looks the
-        // line up and does nothing when it is missing — so a row that had
-        // nothing to say when the page loaded could never gain a reason.
-        // A deployment that failed a second later flipped the badge to
-        // `Failed` live and dropped the *why* on the floor, and it took a
-        // manual refresh to see it. Reported by Jorge, mistyping an image
-        // name.
-        //
-        // `:empty` hides it, so an empty line costs no space. The class
-        // carries the severity and the island rewrites it from the badge,
-        // because a line that starts grey and becomes a failure has to
-        // turn red with it.
-        @if cell.badge.contains("danger") {
-            <p class="failure detail-line" data-detail>(&cell.detail)</p>
-        } @else {
-            <p class="tile-detail detail-line" data-detail>(&cell.detail)</p>
+        @if !cell.detail.is_empty() {
+            @if cell.badge.contains("danger") {
+                <p class="failure detail-line">(&cell.detail)</p>
+            } @else {
+                <p class="tile-detail detail-line">(&cell.detail)</p>
+            }
         }
     }
 }
@@ -352,7 +319,7 @@ pub fn from_elsewhere_card<'a>(
                     @for replica in mine {
                         <tr>
                             <td class="mono">("#")(replica.slot)</td>
-                            <td data-replica=(&replica.id)>
+                            <td>
                                 (placement_state(
                                     replica,
                                     service.desired_state == crate::domain::entities::service::DesiredState::Stopped,

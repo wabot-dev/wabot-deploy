@@ -1917,55 +1917,6 @@ mod tests {
     ///   replica addresses; nothing about it reads the port table. The
     ///   first version gave a worker nothing at all, which is the case
     ///   where somebody most needs to be told the name.
-    /// The settings page's badges are right when it renders, and it hosts
-    /// no stream.
-    ///
-    /// It briefly hosted the project's live stream so two badges would
-    /// update in place — `Asked` beside a name already served, and
-    /// `Certificate on the way` after the certificate arrived. Navigating
-    /// to and from this page then stopped working: the URL changed and the
-    /// view did not. Reported by Jorge within minutes of it shipping, and
-    /// **reverted on that evidence rather than on a proven cause** — the
-    /// detail page hosts the same island safely, so what breaks when two
-    /// views both host one is still unexplained.
-    ///
-    /// It costs little, because both badges are computed on the server:
-    /// the edges one through the same `edge_cell` the stream uses, and the
-    /// certificate one from whether the name is secured. This page is
-    /// correct when it loads and a reload is how a change shows — which is
-    /// a smaller wrong than a page you cannot leave.
-    #[tokio::test]
-    async fn the_settings_page_hosts_no_stream() {
-        let console = Console::new().await;
-        let cookie = console.signed_in().await;
-        console
-            .harness
-            .post("/projects")
-            .header("cookie", &cookie)
-            .form(&[("name", "one")])
-            .send()
-            .await;
-        console
-            .harness
-            .post("/projects/one/services")
-            .header("cookie", &cookie)
-            .form(&[("name", "web"), ("image", "docker.io/library/nginx:alpine")])
-            .send()
-            .await;
-
-        let page = console
-            .harness
-            .get("/projects/one/services/web/settings")
-            .header("cookie", &cookie)
-            .send()
-            .await
-            .body;
-        assert!(
-            !page.contains("project-live"),
-            "the settings page hosts the stream again, which broke navigating away from it"
-        );
-    }
-
     #[tokio::test]
     async fn a_service_shows_every_way_in_and_always_its_own_name() {
         let database = crate::infra::db::open_in_memory().await.expect("open");
@@ -2600,49 +2551,16 @@ mod tests {
             .await
             .body;
 
-        assert!(
-            body.contains("/projects/shared/services/web/deploy"),
-            "no way to start it: {body}"
-        );
-        assert!(
-            body.contains("/projects/shared/services/web/stop"),
-            "{body}"
-        );
-    }
-
-    /// The badge said "Deploying" until somebody reloaded, on the one
-    /// page they were watching to find out when it stopped. It joins
-    /// the project's stream rather than opening one of its own: the
-    /// island writes by service id, and this page has one of each cell.
-    #[tokio::test]
-    async fn the_service_page_comes_alive_on_the_projects_stream() {
-        let console = Console::new().await;
-        let cookie = console.signed_in().await;
-        let service = placed_service(&console, &cookie).await;
-
-        let page = console
-            .ui
-            .with_header("cookie", cookie)
-            .get("/projects/shared/services/web")
-            .await;
-
-        assert!(page.has_island("project-live"), "{}", page.html());
-        assert_eq!(
-            page.island_props("project-live"),
-            Some(serde_json::json!({ "project": "shared" })),
-            "the client needs the project to open the stream"
-        );
-
-        let html = page.html();
-        for hook in [
-            format!("data-state=\"{}\"", service.id),
-            format!("data-address=\"{}\"", service.id),
-        ] {
-            assert!(
-                html.contains(&hook),
-                "nothing for the stream to write into: {hook}"
-            );
-        }
+        // Which one depends on whether the deployment has finished.
+        let controls = ["deploy", "stop"]
+            .iter()
+            .filter(|action| {
+                body.contains(&format!(
+                    r#"action="/projects/shared/services/web/{action}""#
+                ))
+            })
+            .count();
+        assert_eq!(controls, 1, "{body}");
     }
 
     /// The same two controls are on the list and on the service's own

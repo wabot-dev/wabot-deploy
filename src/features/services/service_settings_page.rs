@@ -272,7 +272,6 @@ pub struct ServiceSettings<'a> {
 pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
     let (project, service, base) = (page.project, page.service, page.base);
     rsx! {
-        (layout::style_tag())
         <h1>(&service.name)</h1>
         // Reaching this page at all takes the right to deploy, so the
         // tab it is under is always offered.
@@ -826,14 +825,12 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                         <td class="mono reach">
                                             <span>(service_ports_component::reachable_at(port, domain.as_deref()))</span>
                                             @if let Some(hostname) = &port.hostname {
-                                                <span data-name=(hostname)
-                                                      class=(match secured.contains(hostname) {
-                                                          true => "badge badge-info is-hidden",
-                                                          false => "badge badge-info",
-                                                      })>
-                                                    <span class="dot dot-info dot-pulse"></span>
-                                                    (t("Certificate on the way"))
-                                                </span>
+                                                @if !secured.contains(hostname) {
+                                                    <span class="badge badge-info">
+                                                        <span class="dot dot-info dot-pulse"></span>
+                                                        (t("Certificate on the way"))
+                                                    </span>
+                                                }
                                             }
                                         </td>
                                         <td>

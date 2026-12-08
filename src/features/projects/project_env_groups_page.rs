@@ -21,7 +21,6 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
     let project = page.project;
     let base = format!("/projects/{}/env-groups", project.slug);
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <div class="stack-sm">
                 <h1>(&project.name)</h1>

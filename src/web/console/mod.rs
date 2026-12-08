@@ -1,9 +1,10 @@
 //! The console.
 //!
-//! Server-rendered with hypertext's `rsx!`. No JavaScript, no build
-//! step, no client payload: the page is HTML the node produced, which
-//! is the right shape for something that has to work on a box with no
-//! internet access and under a gigabyte of RAM.
+//! Server-rendered with hypertext's `rsx!`, with no build step: every
+//! page is HTML the node produced, which is the right shape for something
+//! that has to work on a box with no internet access and under a gigabyte
+//! of RAM. The framework's runtime in the browser changes what differs
+//! from one drawing to the next.
 //!
 //! ## Why hypertext and not Maud
 //!
@@ -438,6 +439,19 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("the block never closes on {location}"))
         }
 
+        /// Whether the page at `path` keeps itself up to date.
+        pub async fn keeps_up(&self, path: &str, cookie: &str) -> bool {
+            let body = self
+                .harness
+                .get(path)
+                .header("cookie", cookie)
+                .send()
+                .await
+                .body;
+            assert!(body.contains("window.__wabotApp="), "{path} is no page");
+            body.contains(r#""live":2000"#)
+        }
+
         pub async fn signed_in(&self) -> String {
             let response = self
                 .harness
@@ -769,13 +783,10 @@ pub(crate) mod tests {
     /// found it by opening it.
     ///
     /// **Two halves, and the first version of this guard only caught
-    /// one.** `wabot.css` is the design system's tokens and arrives on a
-    /// `<link>`; the shell, the cards and every layout this console
-    /// invented are two `<style>` elements each view emits into its own
-    /// body through `layout::style_tag`. Adding the `<link>` and not the
-    /// `<style>` fixed the fonts and left the page in one column with an
-    /// unstyled topbar — which is how Jorge saw it the *second* time,
-    /// after this test had already been written and passed.
+    /// one.** `wabot.css` is the design system's tokens; the shell, the
+    /// cards and every layout this console invented are `console.css`. A
+    /// page with the first and not the second had the right fonts in one
+    /// column under an unstyled topbar.
     ///
     /// A list rather than a crawl, because the routes are declared by a
     /// macro and there is nothing to enumerate them from — so it is the
@@ -820,21 +831,16 @@ pub(crate) mod tests {
                 "{path} is on the list of pages and answered nothing — it moved, and the \
                  list has to follow it"
             );
-            assert!(
-                body.contains(&format!(
-                    r#"<link rel="stylesheet" href="{}/wabot.css">"#,
-                    assets::MOUNT
-                )),
-                "{path} renders without a stylesheet — its view is missing `layout::head`"
-            );
+            for sheet in ["wabot.css", "console.css"] {
+                assert!(
+                    body.contains(&format!(
+                        r#"<link rel="stylesheet" href="{}">"#,
+                        assets::href(sheet)
+                    )),
+                    "{path} renders without {sheet} — its view is missing `layout::head`"
+                );
+            }
             assert!(body.contains("<title>"), "{path} has no title");
-            // And the console's own CSS, which is the other half and the
-            // one that actually lays the page out.
-            assert!(
-                body.contains("<style>"),
-                "{path} renders without the console's own CSS — its view is missing \
-                 `layout::style_tag`"
-            );
         }
     }
 
@@ -848,8 +854,8 @@ pub(crate) mod tests {
         assert!(body.contains("<title>"), "{body}");
         assert!(
             body.contains(&format!(
-                r#"<link rel="stylesheet" href="{}/wabot.css">"#,
-                assets::MOUNT
+                r#"<link rel="stylesheet" href="{}">"#,
+                assets::href("wabot.css")
             )),
             "the stylesheet is linked"
         );
@@ -1026,33 +1032,38 @@ pub(crate) mod tests {
         let ui = console.ui.with_header("cookie", cookie);
 
         let node = ui.get(&console.node_path).await;
-        assert!(node.has_island("node-live"), "{}", node.html());
-        assert_eq!(
-            node.island_props("node-live"),
-            Some(serde_json::json!({
-                "node": console.node_path.trim_start_matches("/nodes/"),
-            })),
-            "the client needs the id to open the stream"
-        );
-        // The certificate form went to `/node` with the rest of what is
-        // editable, and its island with it. The meters stayed here, which
-        // is why the stream host is on both — the runtime skips a cell it
-        // cannot find, so each page carries only its half.
         let settings = ui.get("/node/domain").await;
         assert!(
             settings.has_island("fields"),
             "the certificate form: {}",
             settings.html()
         );
-        assert!(
-            settings.has_island("node-live"),
-            "and its cells still stream: {}",
-            settings.html()
-        );
         // The frame's own: the field that goes to a thing by name is on
         // every page, and the keyboard's way to it with it.
         assert!(node.has_island("go"), "{}", node.html());
         assert!(settings.has_island("go"), "{}", settings.html());
+    }
+
+    /// What changes on its own is on a page that asks again: a container
+    /// that stopped, a node that went quiet, a certificate that arrived.
+    #[tokio::test]
+    async fn a_page_about_the_machine_keeps_up_with_it() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        for path in [
+            "/status",
+            "/nodes",
+            &console.node_path,
+            &format!("{}/connections", console.node_path),
+            "/node/domain",
+            "/node/backup",
+            "/node/version",
+        ] {
+            assert!(console.keeps_up(path, &cookie).await, "{path}");
+        }
+        for path in ["/node/access", "/people", "/account"] {
+            assert!(!console.keeps_up(path, &cookie).await, "{path}");
+        }
     }
 
     /// Every stream a page opens is one the router answers.
@@ -1101,7 +1112,7 @@ pub(crate) mod tests {
             asked += 1;
         }
         assert!(
-            asked >= 4,
+            asked >= 2,
             "the scan found {asked} streams, so it is reading the script wrong"
         );
     }

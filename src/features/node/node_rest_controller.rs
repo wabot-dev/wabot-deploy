@@ -827,13 +827,11 @@ mod tests {
         }
         for body in &bodies {
             // The meter's own markup, not the word: `Memory` is a label a
-            // future card could reuse, while `data-meter` and `data-bar`
-            // are what a bar *is*.
+            // future card could reuse.
             assert!(
-                !body.contains("data-meter"),
+                !body.contains(r#"class="meter""#),
                 "a meter is on the settings page: {body}"
             );
-            assert!(!body.contains(r#"data-bar="#), "and so is a bar: {body}");
         }
         // What it is for is still here, each on its own tab.
         assert!(
@@ -857,7 +855,7 @@ mod tests {
             .await
             .body;
         assert!(
-            node.contains("data-meter"),
+            node.contains(r#"class="meter""#),
             "the readings went nowhere: {node}"
         );
     }
@@ -945,9 +943,6 @@ mod tests {
         );
     }
 
-    /// Each state is one badge word, so the stream can replace it by
-    /// assigning text. A state that rendered differently from the way
-    /// it streams would be right until the first update.
     #[test]
     fn every_state_has_a_word_and_a_colour() {
         let states = [

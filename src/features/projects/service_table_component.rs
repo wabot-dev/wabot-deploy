@@ -8,32 +8,19 @@ use hypertext::prelude::*;
 use crate::features::projects::texts::t;
 use crate::features::services::service_state_component::StateCell;
 
-/// What a service is doing, from containerd rather than from a column.
-///
-/// The distinction the badge exists to make: "Running" is a task with a
-/// pid, and everything else says which kind of not-running it is. A
-/// runtime that cannot be reached is its own answer, because
-/// redeploying is the wrong response to it.
-/// The services table, as an island host.
-///
-/// Its own function for the reason `Frame::render` gives: an `rsx!`
-/// expands to a closure that captures by move, so nesting one inside
-/// the page's would have both wanting the same `project` and `rows`.
-/// A reference moves freely — it is `Copy` — and the markup is
-/// rendered before the host wraps it.
-pub fn service_table(
-    project: &crate::domain::entities::project::Project,
+pub fn service_table<'a>(
+    project: &'a crate::domain::entities::project::Project,
     // The third is why the copy running here is not, when it is not.
     // Carried alongside rather than read off the service: it belongs to
     // a replica now, and a service is several of them.
-    rows: &[(
+    rows: &'a [(
         crate::domain::entities::service::Service,
         StateCell,
         Option<String>,
     )],
     allowed: crate::domain::values::roles::Access,
-) -> impl Renderable {
-    let inner = rsx! {
+) -> impl Renderable + 'a {
+    rsx! {
                     <table>
                         <thead>
                             <tr>
@@ -63,10 +50,10 @@ pub fn service_table(
                                             project.slug, service.slug
                                         ))>(&service.name)</a>
                                     </td>
-                                    <td class="mono address" data-address=(&service.id)>
+                                    <td class="mono address">
                                         (cell.whereabouts.say())
                                     </td>
-                                    <td class="state" data-state=(&service.id)>
+                                    <td class="state">
                                         (crate::features::services::service_state_component::state_badge(cell))
                                     </td>
                                     <td class="row">
@@ -89,12 +76,4 @@ pub fn service_table(
                         </tbody>
                     </table>
     }
-    .render()
-    .into_inner();
-
-    wabot::ui::hypertext::island(
-        "project-live",
-        &serde_json::json!({ "project": &project.slug }),
-        hypertext::Raw::dangerously_create(&inner),
-    )
 }

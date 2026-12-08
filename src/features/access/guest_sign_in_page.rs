@@ -74,7 +74,6 @@ pub fn render<'a>(page: &'a SignIn<'a>) -> impl Renderable + 'a {
     .into_inner();
     let has_passkey = page.passkey.is_some();
     rsx! {
-    (layout::style_tag())
     <main class="shell narrow guest">
         (mark(t("Sign in")))
         <p class="guest-host">(page.host)</p>

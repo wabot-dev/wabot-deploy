@@ -16,7 +16,6 @@ pub struct InviteNode<'a> {
 
 pub fn render<'a>(page: &'a InviteNode<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <h1>(t("Invite a node"))</h1>
         @if let Some(message) = page.error {
             (layout::error_note(message))

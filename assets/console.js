@@ -1,27 +1,11 @@
 // The console's islands, registered with the framework runtime.
 //
-// The console renders complete and works with this file absent: every
-// form submits, every rule it enforces is enforced again on the
-// server, and the node page shows a correct snapshot. What this adds
-// is the noise removed — no certificate path asked of somebody who
-// chose Let's Encrypt — and figures that keep up without a reload.
-//
-// ## Why `wabot.island` and not a loop over the document
-//
-// The framework's client runtime is loaded on every page and boosted
-// navigation is on: an in-scope link swaps the view with
-// `target.innerHTML = html` instead of loading a page. Two things
-// follow, and both were bugs here before this file registered
-// anything.
-//
-// A `<script>` that arrives inside swapped HTML **never executes** —
-// that is what `innerHTML` does — so the node page's stream only ever
-// started on a hard reload. And a listener attached once at module
-// load is attached to forms that the next swap throws away.
-//
-// A registered island is re-hydrated after every swap and torn down
-// when its host leaves the DOM, which is exactly the lifetime both of
-// these want.
+// The server draws every page, and the runtime on every one of them
+// changes only what differs from what it drew last: a click, a submit and
+// a page that keeps itself up to date are all the same thing. So nothing
+// here redraws anything. An island is for what the server cannot do — a
+// key, the clipboard, a passkey, a log that grows — and it is mounted on
+// its host when the host arrives and torn down when it leaves.
 
 (function () {
   'use strict';
@@ -37,6 +21,19 @@
       document.cookie = 'tz=' + zone + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
     }
   } catch (ignored) {}
+
+  // ---- when the node cannot be asked -----------------------------------
+  //
+  // Read when it is said and not now: the page may have changed language.
+  var said = function (name) {
+    var shell = document.querySelector('.app-shell');
+    return (shell && shell.dataset[name]) || undefined;
+  };
+  wabot.boost = wabot.boost || {};
+  wabot.boost.messages = {
+    get offline() { return said('unanswered'); },
+    get failed() { return said('failed'); }
+  };
 
   // ---- conditional fields ---------------------------------------------
   //
@@ -113,14 +110,21 @@
     var apply = function () {
       applyTo(form);
     };
+    // A form that was accepted goes back to how it was drawn, and the
+    // event comes before the fields do.
+    var afterReset = function () {
+      window.setTimeout(apply, 0);
+    };
     form.addEventListener('input', apply);
     form.addEventListener('change', apply);
+    form.addEventListener('reset', afterReset);
     // Once before any interaction: the server rendered every field,
     // for a state the operator may not have chosen yet.
     apply();
     return function () {
       form.removeEventListener('input', apply);
       form.removeEventListener('change', apply);
+      form.removeEventListener('reset', afterReset);
     };
   });
 
@@ -130,10 +134,6 @@
   // puts one on each block it can copy. With scripting off there is no
   // button, which is the honest state — the string is selectable text
   // either way, and a button that cannot copy is a control that lies.
-  //
-  // An island rather than a listener at load, like everything else here: a
-  // boosted navigation swaps the view and a listener attached once belongs
-  // to markup that is gone.
 
   // The glyph, and the glyph that says it worked. Two overlapping sheets
   // and a tick — the same shape, stroke width and `currentColor` as every
@@ -212,353 +212,6 @@
     selection.removeAllRanges();
     selection.addRange(range);
   };
-
-  // ---- a project's service states ---------------------------------------
-  //
-  // Every badge in the table, replaced in place. Without this the row
-  // still shows what the server rendered, which is correct and stale —
-  // and a deployment finishing while somebody watches is exactly when
-  // stale is worst.
-
-  // Written only when it differs.
-  //
-  // Assigning the same text replaces the node's text anyway, and a page
-  // doing that to seven cells a second reads as a page fidgeting —
-  // reported from the memory view as "nothing changes but something
-  // moves". Nothing here decides *what* to show; it only declines to
-  // repaint what is already right.
-  //
-  // **Module scope, because two islands use it.** It was declared inside
-  // `node-live` and called from `project-live`, which is a ReferenceError
-  // the moment a message arrives — and one that takes the whole handler
-  // with it, so a page kept its first paint and looked merely stale. A
-  // helper shared by two islands belongs to neither.
-  var set = function (node, value) {
-    if (node && node.textContent !== value) node.textContent = value;
-  };
-
-  // A hostname carries dots, and a dot in a selector is a class. The
-  // built-in is not everywhere yet, so this is the fallback rather than
-  // the plan.
-  var cssEscape = function (value) {
-    if (window.CSS && window.CSS.escape) return window.CSS.escape(value);
-    return String(value).replace(/[^a-zA-Z0-9_-]/g, function (ch) {
-      return '\\' + ch;
-    });
-  };
-
-  wabot.island('project-live', function (host, props) {
-    if (!props || !props.project) return null;
-    var source = new EventSource(
-      '/projects/' + encodeURIComponent(props.project) + '/live'
-    );
-
-    source.onmessage = function (event) {
-      var live;
-      try {
-        live = JSON.parse(event.data);
-      } catch (e) {
-        return;
-      }
-
-      // Every copy of every service, wherever it runs. A replica placed
-      // on another node reports back seconds or minutes later, and this
-      // row used to be true only at the instant the page rendered — so
-      // "Waiting for that node" stayed on screen long after the node
-      // had answered.
-      var replicas = live.replicas || {};
-      Object.keys(replicas).forEach(function (id) {
-        var cell = host.querySelector('[data-replica="' + id + '"]');
-        if (!cell) return;
-        var state = replicas[id];
-        var badge = cell.querySelector('.badge');
-        if (badge) {
-          badge.className = state.badge;
-          var text = badge.lastChild;
-          if (text) text.textContent = state.word;
-          var dot = badge.querySelector('.dot');
-          // The dot is markup the server may not have rendered — a
-          // badge with no dot is a state that has none — so this only
-          // ever restyles one that is there.
-          if (dot) dot.className = state.dot;
-        }
-        // The line under the badge. Looked up by attribute rather than by
-        // class, because the class is what changes: a copy that was fine
-        // and then failed goes from `tile-detail` to `failure`, and
-        // matching on the class would stop finding the element exactly
-        // when it matters. The server renders it empty rather than
-        // omitting it, or there would be nothing here to find.
-        // The same reason, wherever else the page shows it. The service's
-        // own card carries a copy of the copy-here's failure, and reading
-        // it from this payload rather than adding a second field is what
-        // keeps the two from disagreeing.
-        // The service card's copy, which wants the *failure* only.
-        //
-        // `detail` is overloaded — its own doc says "an address while it
-        // is up, a reason while it is not" — so writing it here put a
-        // running container's address into an element styled as a
-        // failure: a healthy service with a red band under it reading
-        // `10.42.1.13`. Introduced by the fix that made this element
-        // always present, and reported the same day.
-        //
-        // The table below can show either, because there the class
-        // follows the badge. This one is red by definition, so it takes
-        // the reason or nothing.
-        var elsewhere = host.querySelector('[data-replica-detail="' + id + '"]');
-        if (elsewhere) {
-          var failing = state.badge && state.badge.indexOf('danger') !== -1;
-          set(elsewhere, failing ? state.detail : '');
-        }
-
-        var detail = cell.querySelector('[data-detail]');
-        if (detail) {
-          set(detail, state.detail);
-          var danger = state.badge && state.badge.indexOf('danger') !== -1;
-          detail.className = (danger ? 'failure' : 'tile-detail') + ' detail-line';
-        }
-
-        // Its share of the machine, in its own cell rather than inside the
-        // state one: the state is a badge and this is a number, and a
-        // stream that wrote both into one place would make the badge's
-        // markup this script's business.
-        //
-        // Only when the payload carries one. A copy on another node has
-        // none, and the first tick of any stream has none — writing an
-        // empty string over a figure would blank the column every time
-        // somebody opened a second page.
-        if (state.cpu) {
-          var cpu = host.querySelector('[data-cpu="' + id + '"]');
-          set(cpu, state.cpu);
-        }
-      });
-
-      // A certificate arrives minutes after the hostname is saved, and
-      // the badge saying so never changed on its own.
-      var names = live.names || {};
-      Object.keys(names).forEach(function (hostname) {
-        var badge = host.querySelector('[data-name="' + cssEscape(hostname) + '"]');
-        if (badge) badge.classList.toggle('is-hidden', !names[hostname].waiting);
-      });
-
-      // How far each edge instruction has got. A tick used to be the
-      // end of what the page said: an errand went out, a name was
-      // claimed and a certificate ordered, and none of it came back.
-      var edges = live.edges || {};
-      host.querySelectorAll('[data-edge]').forEach(function (badge) {
-        var state = edges[badge.getAttribute('data-edge')];
-        if (!state) {
-          // Not chosen: the box is unticked and there is nothing to
-          // report about it.
-          badge.classList.add('is-hidden');
-          return;
-        }
-        badge.className = state.badge;
-        var dot = badge.querySelector('.dot');
-        if (dot) dot.className = state.dot;
-        var text = badge.lastChild;
-        if (text) text.textContent = state.word;
-      });
-
-      var states = live.services || {};
-      Object.keys(states).forEach(function (id) {
-        var cell = host.querySelector('[data-state="' + id + '"]');
-        if (!cell) return;
-        var badge = cell.querySelector('.badge');
-        var dot = cell.querySelector('.dot');
-        if (!badge || !dot) return;
-        // The word is the badge's last text node, after the dot.
-        badge.className = states[id].badge;
-        dot.className = states[id].dot;
-        var text = badge.lastChild;
-        if (text) text.textContent = states[id].word;
-
-        // Both controls are in the markup; this shows the one that
-        // applies. A row saying "Running" beside a Deploy button is the
-        // page contradicting itself.
-        //
-        // The one that applies is always shown — disabled while a
-        // deployment is in flight, never hidden. A control that
-        // disappears takes the column's width with it, and leaves
-        // nothing to read.
-        // The address is assigned by the same message: a deployment
-        // ends by giving the container one, and a row that showed the
-        // new state beside the old address would be half-updated.
-        var where = host.querySelector('[data-address="' + id + '"]');
-        if (where) where.textContent = states[id].address;
-
-        var row = cell.parentNode;
-        ['deploy', 'stop'].forEach(function (name) {
-          var form = row.querySelector('[data-action="' + name + '"]');
-          if (!form) return;
-          // The class, not the attribute — the server cannot spell
-          // "no `hidden`" and this keeps both halves on one mechanism.
-          form.classList.toggle('is-hidden', states[id].action !== name);
-          var button = form.querySelector('button');
-          if (button) button.disabled = !!states[id].busy;
-        });
-      });
-    };
-
-    return function () {
-      source.close();
-    };
-  });
-
-  // ---- an update, across the restart it performs -----------------------
-  //
-  // The only island here whose *disconnection* is part of the message.
-  // Installing replaces this binary and restarts the node, so the socket
-  // dies mid-install; `EventSource` reconnects on its own, and the first
-  // payload after it comes back carries the version that answered.
-  //
-  // So the page says "the node is restarting" while it is gone and fills
-  // the new version in when it returns — which is exactly what the note
-  // telling somebody to reload was asking them to do by hand.
-  wabot.island('updates-live', function (host) {
-    var source = new EventSource('/updates/live');
-    var waiting = host.querySelector('[data-run="waiting"]');
-    var badge = host.querySelector('[data-run="badge"] .badge');
-    var restarting = false;
-
-    var put = function (key, value) {
-      var node = host.querySelector('[data-run="' + key + '"]');
-      if (node) node.textContent = value;
-    };
-
-    source.onerror = function () {
-      // Every disconnection, not only the one an install causes — a
-      // laptop that slept says the same thing and is equally true: this
-      // page is not in touch with the node.
-      restarting = true;
-      if (badge) {
-        badge.className = 'badge badge-info';
-        var dot = badge.querySelector('.dot');
-        if (dot) dot.className = 'dot dot-info dot-pulse';
-        var text = badge.lastChild;
-        if (text) text.textContent = 'Restarting';
-      }
-      if (waiting) {
-        waiting.classList.remove('is-hidden');
-        waiting.textContent = 'The node is not answering. This page reconnects on its own.';
-      }
-    };
-
-    source.onmessage = function (event) {
-      var run;
-      try {
-        run = JSON.parse(event.data);
-      } catch (e) {
-        return;
-      }
-
-      // The version always, because coming back with a new one is the
-      // outcome the whole page is about.
-      put('version', 'wabot-deploy ' + run.version);
-      if (restarting && waiting) {
-        waiting.textContent =
-          'The node restarted and is answering as ' + run.version + '.';
-      }
-      restarting = false;
-      if (run.none) return;
-
-      if (badge) {
-        badge.className = run.badge;
-        var dot = badge.querySelector('.dot');
-        if (dot) dot.className = run.dot;
-        var text = badge.lastChild;
-        if (text) text.textContent = run.word;
-      }
-      put('step', run.step);
-
-      ['step-label', 'step'].forEach(function (key) {
-        var node = host.querySelector('[data-run="' + key + '"]');
-        if (node) node.classList.toggle('is-hidden', !run.in_flight || !run.step);
-      });
-      if (waiting && !restarting) {
-        waiting.classList.toggle('is-hidden', !run.in_flight);
-      }
-    };
-
-    return function () {
-      source.close();
-    };
-  });
-
-  // ---- the node's live figures ----------------------------------------
-  //
-  // Memory changes every second and a certificate request finishes
-  // minutes after it starts. The server formats both — the same values
-  // render the first paint and every update after it — so this only
-  // assigns text and classes that are already on the page.
-
-  wabot.island('node-live', function (host, props) {
-    if (!props || !props.node) return null;
-    var source = new EventSource('/nodes/' + encodeURIComponent(props.node) + '/live');
-
-    var put = function (key, value) {
-      set(host.querySelector('[data-cert="' + key + '"]'), value);
-    };
-
-    source.onmessage = function (event) {
-      var data;
-      try {
-        data = JSON.parse(event.data);
-      } catch (e) {
-        return;
-      }
-      Object.keys(data.cells || {}).forEach(function (key) {
-        set(host.querySelector('[data-cell="' + key + '"]'), data.cells[key]);
-      });
-      Object.keys(data.bars || {}).forEach(function (key) {
-        var bar = host.querySelector('[data-bar="' + key + '"]');
-        // A bare percentage, and only when it moved: the part carries a
-        // width transition, so writing the same figure again would start
-        // an animation from a value to itself.
-        if (bar && bar.style.width !== data.bars[key]) {
-          bar.style.width = data.bars[key];
-        }
-      });
-
-      // What this node asked that one to do. A collection happens on a
-      // fifteen-second timer and the answer comes back later still, so
-      // "waiting to be collected" is exactly the badge somebody watches
-      // after pressing the button.
-      var errands = data.errands || {};
-      Object.keys(errands).forEach(function (id) {
-        var cell = host.querySelector('[data-errand="' + id + '"]');
-        if (!cell) return;
-        var state = errands[id];
-        var badge = cell.querySelector('.badge');
-        if (badge) {
-          if (badge.className !== state.badge) badge.className = state.badge;
-          set(badge.lastChild, state.word);
-          var dot = badge.querySelector('.dot');
-          if (dot && dot.className !== state.dot) dot.className = state.dot;
-        }
-        // A refusal is a paragraph the server renders only when there
-        // is one, so this fills it when it exists and never invents it:
-        // a reload brings the full row.
-        set(cell.querySelector('.failure'), state.failure);
-      });
-
-      var cert = data.certificate;
-      if (!cert) return;
-      ['domain', 'issuer', 'renews', 'word', 'note', 'failure'].forEach(function (key) {
-        put(key, cert[key]);
-      });
-      var badge = host.querySelector('[data-cert="badge"]');
-      if (badge) badge.className = cert.badge;
-      var dot = host.querySelector('[data-cert="dot"]');
-      if (dot) dot.className = cert.dot;
-    };
-
-    // Closed when the host leaves the DOM. Without this, navigating
-    // away from the node page would leave the stream open — and coming
-    // back would open a second one.
-    return function () {
-      source.close();
-    };
-  });
 
   // What a container is saying, appended as it says it.
   //

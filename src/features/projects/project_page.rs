@@ -28,7 +28,6 @@ pub fn render<'a>(page: &'a ProjectView<'a>) -> impl Renderable + 'a {
     let new_service = page.new_service;
     let new_database = page.new_database;
     rsx! {
-            (layout::style_tag())
             <div class="split">
                 <div class="stack-sm">
                     <h1>(&project.name)</h1>

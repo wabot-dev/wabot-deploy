@@ -6,7 +6,6 @@ use crate::features::network::node_connections_component::{
 use crate::features::network::node_usage_component;
 use crate::infra::network::Node;
 use crate::shell::components::node_header::{node_header, NodePlace};
-use crate::shell::layouts::layout;
 
 /// A node's place on the network.
 ///
@@ -20,7 +19,6 @@ pub struct NodeConnections<'a> {
 
 pub fn render<'a>(page: &'a NodeConnections<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         (node_header(page.node, NodePlace::Connections))
         @if page.node.is_self {
             (connections_card(&page.links))

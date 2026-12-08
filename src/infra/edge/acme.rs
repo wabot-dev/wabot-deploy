@@ -1452,15 +1452,14 @@ async fn pass(
 /// that issued inline would either block for the round trip to the
 /// authority or invent a second retry policy beside this one.
 ///
-/// The channel is the other direction, and it is why this is more than
-/// a `Notify` now. Nothing used to record that an attempt was
-/// *running* — only that one had failed — so the console could say
-/// "asked for" and "failed" but never "asking", and the page that set
-/// a domain had to tell the operator to reload in a few seconds.
-#[derive(Debug)]
+/// The flag is the other direction, and it is why this is more than a
+/// `Notify`. Nothing used to record that an attempt was *running* — only
+/// that one had failed — so the console could say "asked for" and
+/// "failed" but never "asking".
+#[derive(Debug, Default)]
 pub struct Wake {
     notify: tokio::sync::Notify,
-    phase: tokio::sync::watch::Sender<Phase>,
+    working: std::sync::atomic::AtomicBool,
 }
 
 /// Whether the loop is in the middle of an attempt.
@@ -1474,15 +1473,6 @@ pub enum Phase {
     Working,
 }
 
-impl Default for Wake {
-    fn default() -> Self {
-        Self {
-            notify: tokio::sync::Notify::default(),
-            phase: tokio::sync::watch::channel(Phase::Idle).0,
-        }
-    }
-}
-
 impl Wake {
     /// Ask the loop to look now. Never blocks; a wake with nothing to
     /// do costs one cheap pass over the stored certificates.
@@ -1494,13 +1484,11 @@ impl Wake {
         self.notify.notified().await
     }
 
-    /// A signal every time the loop starts or stops working.
-    pub fn watch(&self) -> tokio::sync::watch::Receiver<Phase> {
-        self.phase.subscribe()
-    }
-
     pub fn phase(&self) -> Phase {
-        *self.phase.borrow()
+        match self.working.load(std::sync::atomic::Ordering::Relaxed) {
+            true => Phase::Working,
+            false => Phase::Idle,
+        }
     }
 
     /// Mark an attempt as running until the returned guard is dropped.
@@ -1510,10 +1498,8 @@ impl Wake {
     /// rest of the process's life, and that is a lie no restart-free
     /// path could correct.
     fn begin(&self) -> Attempt<'_> {
-        // `send_replace`, not `send`: with no page open there are no
-        // receivers, and `send` reports that as an error rather than
-        // storing the value the next subscriber should see.
-        self.phase.send_replace(Phase::Working);
+        self.working
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         Attempt(self)
     }
 }
@@ -1522,7 +1508,9 @@ struct Attempt<'a>(&'a Wake);
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        self.0.phase.send_replace(Phase::Idle);
+        self.0
+            .working
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

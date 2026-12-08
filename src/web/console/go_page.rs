@@ -1,6 +1,5 @@
 use hypertext::prelude::*;
 
-use crate::shell::layouts::layout;
 use crate::shell::texts::language::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +58,6 @@ pub struct Results<'a> {
 
 pub fn render<'a>(page: &'a Results<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <h1>(t("Go to"))</h1>
         <form method="get" action="/go" class="card stack">
             <label for="q">(t("Name"))</label>

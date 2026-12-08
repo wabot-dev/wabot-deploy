@@ -147,11 +147,6 @@ impl CertificateState {
     }
 }
 /// Everything the card shows, formatted.
-///
-/// Built here rather than in the browser so the two halves cannot
-/// disagree: the same values render the first paint and every update
-/// after it. Same reason as [`Cells`].
-#[derive(serde::Serialize)]
 pub struct CertificateCells {
     pub domain: String,
     pub issuer: String,
@@ -172,9 +167,6 @@ pub fn certificate_cells(
     CertificateCells {
         domain: domain.unwrap_or("not set").to_string(),
         issuer: facts.issuer.clone(),
-        // Always a row, even when nothing renews: the script only
-        // replaces text that is already on the page, so a row that
-        // appears only sometimes is a row that can never update.
         renews: match facts.renews_in_days() {
             Some(days) => format!("{days} days"),
             None => "—".into(),
@@ -215,25 +207,25 @@ pub fn certificate_card<'a>(
         <section class="card stack">
             <div class="split">
                 <p class="card-label">(t("Certificate"))</p>
-                <span class=(cells.badge) data-cert="badge">
-                    <span class=(cells.dot) data-cert="dot"></span>
-                    <span data-cert="word">(cells.word)</span>
+                <span class=(cells.badge)>
+                    <span class=(cells.dot)></span>
+                    <span>(cells.word)</span>
                 </span>
             </div>
 
             <dl class="kv">
                 <dt>(t("Domain"))</dt>
-                <dd data-cert="domain">(&cells.domain)</dd>
+                <dd>(&cells.domain)</dd>
                 <dt>(t("Issuer"))</dt>
-                <dd data-cert="issuer">(&cells.issuer)</dd>
+                <dd>(&cells.issuer)</dd>
                 <dt>(t("Renews in"))</dt>
-                <dd data-cert="renews">(&cells.renews)</dd>
+                <dd>(&cells.renews)</dd>
             </dl>
 
-            <p class="note" data-cert="note">(cells.note)</p>
-            // Always present, empty when there is nothing to say: the
-            // script assigns into it, and `.failure:empty` hides it.
-            <p class="failure" data-cert="failure">(&cells.failure)</p>
+            <p class="note">(cells.note)</p>
+            @if !cells.failure.is_empty() {
+                <p class="failure">(&cells.failure)</p>
+            }
 
             @if let Some(message) = checked {
                 <p class="note">(message)</p>
@@ -397,46 +389,6 @@ pub fn certificate_source_form(
                 </div>
             </form>
         },
-    )
-}
-
-/// The two cards that update themselves, in one island host.
-///
-/// Props carry the node id, because the client needs it to open the
-/// stream and reading it out of the URL would be the browser deriving
-/// something the server already knew.
-#[allow(clippy::too_many_arguments)]
-/// The certificate, on the page that can change it.
-///
-/// Its own island since the meters left for the node's status page: the
-/// three used to share one host because they were on one page. The
-/// runtime tolerates a host that carries only part of the payload's
-/// markup — `set(host.querySelector(…))` skips what it cannot find — so
-/// splitting them costs nothing but this function.
-pub fn certificate_island<'a>(
-    node_id: &'a str,
-    cells: &'a CertificateCells,
-    state: &'a CertificateState,
-    policy: &'a crate::infra::edge::policy::Policy,
-    domain: Option<&'a str>,
-    // What the DNS check said, which belongs beside the form that asked
-    // for it. **Not the page's error** — that is shown once at the top,
-    // and this card used to show it a second time.
-    checked: Option<&'a str>,
-) -> impl Renderable + 'a {
-    let inner = rsx! {
-        (certificate_card(cells, state, policy, domain, checked))
-    }
-    .render()
-    .into_inner();
-
-    wabot::ui::hypertext::island(
-        "node-live",
-        // Asked for by id rather than by a word meaning "this one": the
-        // endpoint takes an id, and a second spelling for the same thing
-        // is how a stream ends up answering about the wrong machine.
-        &serde_json::json!({ "node": node_id }),
-        hypertext::Raw::dangerously_create(&inner),
     )
 }
 

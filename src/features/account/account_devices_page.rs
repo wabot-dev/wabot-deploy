@@ -38,7 +38,6 @@ pub fn render<'a>(page: &'a DevicesPage<'a>) -> impl Renderable + 'a {
     let add = prompt.around(add).render().into_inner();
     let count = sentences::trusted_devices(page.devices.len());
     rsx! {
-    (layout::style_tag())
     (tabs("devices", page.username))
     <div class="reading stack">
         @if let Some(message) = &page.error {

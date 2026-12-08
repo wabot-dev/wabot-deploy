@@ -22,20 +22,25 @@ pub fn render<'a>(page: &'a Updates<'a>) -> impl Renderable + 'a {
     let latest = page.latest;
     let available = page.available;
     rsx! {
-    (layout::style_tag())
     (node_header(page.node, NodePlace::Version))
     <p class="tagline">(t("This node installs a release when you ask it to, and never \
          on its own. Installing one restarts the node; the containers \
          on it keep running."))</p>
 
-    @if let Some(message) = &page.query_started {
-        <p class="note">(message)</p>
+    // Until the run it started is the card below.
+    @if let Some(tag) = page.query_started.filter(|tag| {
+        !latest.is_some_and(|run| crate::infra::update::is_release(tag, &run.to_version))
+    }) {
+        <p class="note">(t("Installing"))(" ")(tag)("…")</p>
     }
     @if let Some(message) = &page.query_error {
         (layout::error_note(message))
     }
 
-    (live_region(available, latest))
+    (running_card(available))
+    @if let Some(run) = latest {
+        (run_card(run))
+    }
 
     @if let Ok(available) = &available {
         <h2>(t("Releases"))</h2>
@@ -180,28 +185,16 @@ fn ahead_of_every_release(available: &crate::infra::update::Availability) -> boo
     })
 }
 
-/// The parts of this page that change without anybody clicking.
-///
-/// One island around both cards, because an update changes both: the
-/// badge while it runs, and the **running version** when it is over.
-///
-/// This is the one page where a stream earns its keep twice. An update
-/// ends by replacing this process, so the socket does not merely go
-/// quiet — it dies, and an `EventSource` reconnects on its own when the
-/// new binary is listening. The page can then say "the node is
-/// restarting" while it is gone and fill in the version that came back,
-/// which is exactly what "reload this page in a few seconds" was asking
-/// a person to do by hand.
-pub(crate) fn live_region<'a>(
-    available: &'a crate::infra::update::UpdateResult<crate::infra::update::Availability>,
-    latest: Option<&'a Run>,
-) -> impl Renderable + 'a {
-    let inner = rsx! {
+/// What is running, and what could be.
+fn running_card(
+    available: &crate::infra::update::UpdateResult<crate::infra::update::Availability>,
+) -> impl Renderable + '_ {
+    rsx! {
         <section class="card stack">
             <div class="split">
                 <div class="stack-sm">
                     <p class="card-label">(t("Running"))</p>
-                    <p class="mono" data-run="version">
+                    <p class="mono">
                         ("wabot-deploy ")(crate::infra::update::VERSION)
                     </p>
                 </div>
@@ -232,30 +225,6 @@ pub(crate) fn live_region<'a>(
                 }
             }
         </section>
-
-        @if let Some(run) = latest {
-            (run_card(run))
-        }
-    }
-    .render()
-    .into_inner();
-
-    wabot::ui::hypertext::island(
-        "updates-live",
-        &serde_json::json!({}),
-        hypertext::Raw::dangerously_create(&inner),
-    )
-}
-
-/// `is-hidden`, or nothing.
-///
-/// The server renders both halves and a class decides, so the stream
-/// never has to build markup — the island rule the whole console
-/// follows.
-pub(crate) fn hidden_unless(shown: bool) -> &'static str {
-    match shown {
-        true => "",
-        false => "is-hidden",
     }
 }
 
@@ -265,7 +234,7 @@ pub(crate) fn run_card(run: &Run) -> impl Renderable + '_ {
         <section class="card card-sunken stack-sm">
             <div class="split">
                 <p class="card-label">(t("Last update"))</p>
-                <span data-run="badge">(status_badge(run.status))</span>
+                (status_badge(run.status))
             </div>
             <dl class="kv">
                 <dt>(t("Version"))</dt>
@@ -276,16 +245,10 @@ pub(crate) fn run_card(run: &Run) -> impl Renderable + '_ {
                     <dt>(t("Finished"))</dt>
                     <dd>(layout::when(finished))</dd>
                 }
-                // Always rendered, so the stream has somewhere to
-                // write. Hidden while there is nothing to say rather
-                // than absent — markup that appears is markup the
-                // client would have to build.
-                <dt data-run="step-label"
-                    class=(hidden_unless(run.status.in_flight()))>(t("Now"))</dt>
-                <dd data-run="step"
-                    class=(hidden_unless(run.status.in_flight()))>(
-                    run.step.as_deref().unwrap_or_default()
-                )</dd>
+                @if let Some(step) = run.step.as_deref().filter(|_| run.status.in_flight()) {
+                    <dt>(t("Now"))</dt>
+                    <dd>(step)</dd>
+                }
                 @if let Some(backup) = &run.backup_path {
                     <dt>(t("Backup"))</dt>
                     <dd>(backup)</dd>
@@ -298,9 +261,10 @@ pub(crate) fn run_card(run: &Run) -> impl Renderable + '_ {
                     <p class="note">(detail)</p>
                 }
             }
-            <p data-run="waiting"
-               class=(format!("note {}", hidden_unless(run.status.in_flight())))>(t("The node restarts on its own when the new binary is in place. \
-                 This page follows along — there is nothing to reload."))</p>
+            @if run.status.in_flight() {
+                <p class="note">(t("The node restarts on its own when the new binary is in place. \
+                     This page follows along — there is nothing to reload."))</p>
+            }
         </section>
     }
 }

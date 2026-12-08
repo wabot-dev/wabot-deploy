@@ -31,6 +31,12 @@ pub struct ConsoleState {
     /// singleton would have to hold a container that holds it — so the
     /// container is what a caller needs. It is a cheap clonable handle.
     pub(crate) container: Container,
+    cpu: crate::infra::node::cpu::Meter,
+    /// What each copy's volumes hold, and where the machine's disk went:
+    /// both are walks, and both are on pages that keep themselves up to
+    /// date.
+    pub(crate) volumes: crate::infra::node::disk::Lately<Option<u64>>,
+    pub(crate) disk: crate::infra::node::disk::Lately<crate::infra::node::disk::Breakdown>,
 }
 
 /// A secret handed from a POST to the GET that follows it.
@@ -130,7 +136,16 @@ impl ConsoleState {
             reveals: Reveals::default(),
             certificates,
             container,
+            cpu: Default::default(),
+            volumes: Default::default(),
+            disk: Default::default(),
         }
+    }
+
+    /// How busy the machine and each container on it are, or `None` while
+    /// nobody has looked twice.
+    pub(crate) async fn busy(&self) -> Option<crate::infra::node::cpu::Busy> {
+        self.cpu.read(self.deployer.cgroups()).await
     }
 }
 

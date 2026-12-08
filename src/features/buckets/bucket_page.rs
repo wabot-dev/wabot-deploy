@@ -82,7 +82,6 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
     .into_inner();
     let key_form = prompt.around(key_form).render().into_inner();
     rsx! {
-    (layout::style_tag())
         (service_tabs(&page.project.slug, page.service, page.may_deploy, ServicePlace::Buckets))
         @if let Some(message) = &page.error {
             (layout::error_note(message))

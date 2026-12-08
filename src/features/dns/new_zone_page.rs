@@ -14,7 +14,6 @@ pub struct NewZonePage<'a> {
 
 pub fn render<'a>(page: &'a NewZonePage<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(t("Add zone"))</h1>
         </div>

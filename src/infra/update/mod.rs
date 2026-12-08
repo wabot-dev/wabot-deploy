@@ -78,10 +78,16 @@ pub enum UpdateError {
 /// address. Fifteen minutes is well inside that with room for every
 /// other thing on the machine that might talk to GitHub.
 pub struct Catalogue {
-    cached: Mutex<Option<(Instant, Vec<Release>)>>,
+    cached: Mutex<Option<(Instant, Answer)>>,
 }
 
+type Answer = Result<Vec<Release>, String>;
+
 const CACHE_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// A refusal is kept too, or the page that shows the list asks again every
+/// time it redraws itself and spends the hour's sixty on being refused.
+const REFUSED_FOR: Duration = Duration::from_secs(60);
 
 impl Default for Catalogue {
     fn default() -> Self {
@@ -95,15 +101,25 @@ impl Catalogue {
     /// The releases, from cache when it is fresh.
     pub async fn releases(&self) -> UpdateResult<Vec<Release>> {
         let mut cached = self.cached.lock().await;
-        if let Some((read_at, releases)) = cached.as_ref() {
-            if read_at.elapsed() < CACHE_FOR {
+        match cached.as_ref() {
+            Some((read_at, Ok(releases))) if read_at.elapsed() < CACHE_FOR => {
                 return Ok(releases.clone());
             }
+            Some((read_at, Err(reason))) if read_at.elapsed() < REFUSED_FOR => {
+                return Err(UpdateError::Io(reason.clone()));
+            }
+            _ => {}
         }
 
-        let releases = github::releases().await?;
-        *cached = Some((Instant::now(), releases.clone()));
-        Ok(releases)
+        let answer = github::releases().await;
+        *cached = Some((
+            Instant::now(),
+            answer
+                .as_ref()
+                .map(Vec::clone)
+                .map_err(|error| error.to_string()),
+        ));
+        Ok(answer?)
     }
 
     /// Forget what was read, so the next look asks GitHub.
@@ -479,6 +495,20 @@ pub async fn settle_after_restart(database: &SqliteDatabase) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page that shows the list asks for it every time it is drawn, and
+    /// it draws itself every couple of seconds. Sixty an hour is what
+    /// GitHub allows, and being refused spends them as well as an answer.
+    #[tokio::test]
+    async fn a_refusal_is_not_asked_for_again_at_once() {
+        let catalogue = Catalogue::default();
+        *catalogue.cached.lock().await = Some((Instant::now(), Err("rate limited".into())));
+
+        assert_eq!(
+            catalogue.releases().await.expect_err("kept").to_string(),
+            "rate limited"
+        );
+    }
 
     #[test]
     fn a_checksum_file_is_read_the_way_sha256sum_writes_it() {

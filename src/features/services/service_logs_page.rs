@@ -71,7 +71,6 @@ impl Logs<'_> {
 pub fn render<'a>(page: &'a Logs<'a>) -> impl Renderable + 'a {
     let path = page.logs_path();
     rsx! {
-            (layout::style_tag())
             <h1>(&page.service.name)</h1>
             (service_tabs(page.project_slug, page.service, page.may_deploy, ServicePlace::Logs))
             // What this is and which copy on one line: the copies select

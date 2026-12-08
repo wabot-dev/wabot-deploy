@@ -14,7 +14,6 @@ use crate::features::stability::stability_day_component::day;
 use crate::features::stability::stability_events_component::events;
 use crate::features::stability::stability_strip_component::strip;
 use crate::features::stability::texts::{self, t};
-use crate::shell::layouts::layout;
 
 pub struct StabilityPage<'a> {
     pub project_slug: &'a str,
@@ -84,7 +83,6 @@ pub fn render<'a>(page: &'a StabilityPage<'a>, plots: &'a [Plot]) -> impl Render
         .map(|(node, reason)| texts::not_asked(node, reason))
         .collect();
     rsx! {
-        (layout::style_tag())
         <h1>(&page.service.name)</h1>
         (service_tabs(page.project_slug, page.service, page.may_deploy, ServicePlace::Stability))
         <nav class="st-seg" aria-label=(t("Period"))>

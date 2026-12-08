@@ -12,7 +12,6 @@ pub struct NewRedirectPage<'a> {
 
 pub fn render<'a>(page: &'a NewRedirectPage<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(t("Add redirect"))</h1>
         </div>

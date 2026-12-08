@@ -34,7 +34,6 @@ fn icon(event: &Event) -> &'static str {
 
 pub fn render<'a>(page: &'a ActivityPage<'a>) -> impl Renderable + 'a {
     rsx! {
-    (layout::style_tag())
     (tabs("activity", page.username))
     <div class="reading stack">
         @if page.events.is_empty() {

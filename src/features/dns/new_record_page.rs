@@ -13,7 +13,6 @@ pub struct NewRecordPage<'a> {
 
 pub fn render<'a>(page: &'a NewRecordPage<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(t("Add record"))</h1>
             <p class="tile-detail"><code>(page.zone)</code></p>

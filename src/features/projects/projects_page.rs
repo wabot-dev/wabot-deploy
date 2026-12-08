@@ -14,7 +14,6 @@ pub fn render<'a>(page: &'a Projects<'a>) -> impl Renderable + 'a {
     let projects = page.projects;
     let owns = page.owns;
     rsx! {
-            (layout::style_tag())
             <div class="split">
                 <h1>(t("Projects"))</h1>
                 // Hidden rather than disabled, and the POST

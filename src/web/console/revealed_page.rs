@@ -1,6 +1,5 @@
 use hypertext::prelude::*;
 
-use crate::shell::layouts::layout;
 use crate::shell::texts::language::t;
 use crate::shell::texts::sentences;
 
@@ -55,7 +54,6 @@ impl What<'_> {
 
 pub fn render<'a>(page: &'a Revealed<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(page.what.heading())</h1>
         </div>

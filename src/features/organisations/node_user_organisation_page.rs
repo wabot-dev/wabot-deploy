@@ -31,7 +31,6 @@ pub struct Organisation<'a> {
 pub fn render<'a>(page: &'a Organisation<'a>) -> impl Renderable + 'a {
     let tenant = page.tenant;
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(&tenant.name)</h1>
             <p class="slug-preview">(&tenant.slug)</p>

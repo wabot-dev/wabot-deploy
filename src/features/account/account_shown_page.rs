@@ -4,7 +4,6 @@ use hypertext::prelude::*;
 
 use crate::features::account::texts::t;
 use crate::shell::components::countdown::countdown;
-use crate::shell::layouts::layout;
 use crate::shell::texts::sentences;
 
 pub enum Shown<'a> {
@@ -47,7 +46,6 @@ fn grouped(code: &str) -> String {
 
 pub fn render<'a>(shown: &'a Shown<'a>) -> impl Renderable + 'a {
     rsx! {
-    (layout::style_tag())
     @match shown {
         Shown::Code { code, name, left } => {
             <div class="reading stack">

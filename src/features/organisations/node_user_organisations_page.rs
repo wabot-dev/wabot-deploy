@@ -25,7 +25,6 @@ pub struct Card {
 
 pub fn render<'a>(page: &'a Organisations<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <div class="stack-sm">
                 <h1>(t("Organisations"))</h1>

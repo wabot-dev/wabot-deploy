@@ -7,10 +7,6 @@ use hypertext::prelude::*;
 
 use crate::features::services::texts::t;
 
-/// Rendered from the same [`StateCell`] the stream sends, so the first
-/// paint and every update after it come from one place. They used to be
-/// two functions that had to be kept in step, which is the kind of pair
-/// that drifts.
 pub fn state_badge(cell: &StateCell) -> impl Renderable + '_ {
     rsx! {
         <span class=(cell.badge)>
@@ -19,54 +15,36 @@ pub fn state_badge(cell: &StateCell) -> impl Renderable + '_ {
     }
 }
 
-/// One control, disabled or not.
-///
-/// Written twice rather than `disabled=(busy)`, for the same reason:
-/// `disabled="false"` disables. There is no way to spell "no attribute"
-/// in an `rsx!` attribute value, so the branch is on the element.
-/// The play and the stop, for whichever page is showing a service.
+/// The play or the stop, for whichever page is showing a service.
 ///
 /// One definition, because the project's list and the service's own
 /// page must not disagree about which control applies — and they had
 /// no way not to, since the detail page simply had neither. A service
 /// you can see the state of and cannot start is a page that shows a
 /// problem and withholds the fix.
-///
-/// Both actions are rendered and one is hidden, so the stream can swap
-/// them by toggling: an island may hide what does not apply, not build
-/// what does. The check that counts is on the POST; this is so the page
-/// does not offer what it will refuse.
 pub fn deploy_controls<'a>(
     project_slug: &'a str,
     service_slug: &'a str,
     cell: &'a StateCell,
     // Where to go afterwards. The form carries it because only the form
-    // knows which page it is on — the same two controls live on the
-    // list and on the service's own page.
+    // knows which page it is on — the same control lives on the list and
+    // on the service's own page.
     from: &'a str,
 ) -> impl Renderable + 'a {
+    let (label, icon) = match cell.action {
+        "stop" => ("Stop", crate::shell::components::action_button::STOP),
+        _ => ("Deploy", crate::shell::components::action_button::PLAY),
+    };
     rsx! {
-        <form method="post" data-action="deploy"
-              class=(crate::shell::components::action_button::shown(cell.action == "deploy"))
-              action=(format!("/projects/{project_slug}/services/{service_slug}/deploy"))>
+        <form method="post"
+              action=(format!("/projects/{project_slug}/services/{service_slug}/{}", cell.action))>
             <input type="hidden" name="from" value=(from)>
-            (crate::shell::components::action_button::action_button("Deploy", crate::shell::components::action_button::PLAY, cell.busy))
-        </form>
-        <form method="post" data-action="stop"
-              class=(crate::shell::components::action_button::shown(cell.action == "stop"))
-              action=(format!("/projects/{project_slug}/services/{service_slug}/stop"))>
-            <input type="hidden" name="from" value=(from)>
-            (crate::shell::components::action_button::action_button("Stop", crate::shell::components::action_button::STOP, cell.busy))
+            (crate::shell::components::action_button::action_button(label, icon, cell.busy))
         </form>
     }
 }
 
-/// One service's state, as the three things the badge shows.
-///
-/// Formatted here so the first paint and every update after it come
-/// from one place. The stream only assigns text and classes that the
-/// server already rendered — see the island rules in CLAUDE.md.
-#[derive(serde::Serialize)]
+/// One service's state, as the badge and the control beside it show it.
 pub struct StateCell {
     pub word: String,
     pub badge: &'static str,
@@ -79,21 +57,12 @@ pub struct StateCell {
     /// disabled: that is where it is heading, and saying so is more
     /// use than an empty cell.
     pub busy: bool,
-    /// Where it runs, in the reader's language.
-    ///
-    /// Written by [`LiveState::translate`], which is the only thing that
-    /// reads it: the page composes the same sentence from
-    /// [`StateCell::whereabouts`] inside its own render scope. Two
-    /// callers of one function rather than one value passed through two
-    /// places that would each have to remember to translate it.
-    pub address: String,
-    /// The parts of that sentence, before it is one.
+    /// How many copies, before it is a sentence.
     ///
     /// A count and a language are decided in different places — the
     /// count in a handler, which awaits, and the language around a
     /// render, which cannot. So the handler carries the count and the
     /// render says it.
-    #[serde(skip)]
     pub whereabouts: Whereabouts,
 }
 
@@ -117,11 +86,8 @@ impl Whereabouts {
     ///
     /// The number is a number in both languages and the nouns are not,
     /// so the nouns go through `t` and the sentence is composed around
-    /// them. It was composed whole in the handler and reached neither
-    /// door — `t` takes a literal and this is not one, and the stream's
-    /// `translate` looks a whole value up in a table, which no sentence
-    /// with a count in it can ever be found in. So a Spanish console
-    /// read "3 replicas · 2 elsewhere".
+    /// them. It was composed whole in the handler, where no language is in
+    /// scope, so a Spanish console read "3 replicas · 2 elsewhere".
     pub fn say(&self) -> String {
         match (self.total, self.away) {
             (0, _) => t("nowhere").to_string(),
@@ -176,10 +142,8 @@ pub enum Elsewhere {
 /// What the copies on other nodes amount to, when none of them is here.
 ///
 /// `None` the moment a copy runs on this node: `observed` is the answer
-/// then, and this is not. One definition because three places ask —
-/// the project's list, its stream, and the service's own page — and a
-/// badge that disagreed with itself between a first paint and the swap
-/// that followed is the failure `StateCell` exists to prevent.
+/// then, and this is not. One definition because two places ask — the
+/// project's list and the service's own page.
 pub fn elsewhere_of(
     desired: crate::domain::entities::service::DesiredState,
     placements: &[crate::domain::entities::replica::Replica],
@@ -207,9 +171,6 @@ pub fn state_cell(
     // the one `observed` already answers for.
     elsewhere: Option<Elsewhere>,
 ) -> StateCell {
-    // Empty until something says it: the sentence needs a language, and
-    // this runs in a handler, which has none around it.
-    let address = String::new();
     if deploying {
         return StateCell {
             word: "Deploying".into(),
@@ -217,7 +178,6 @@ pub fn state_cell(
             dot: "dot dot-info dot-pulse",
             action: "stop",
             busy: true,
-            address,
             whereabouts,
         };
     }
@@ -228,7 +188,6 @@ pub fn state_cell(
             dot: "dot dot-success",
             action: "stop",
             busy: false,
-            address,
             whereabouts,
         },
         crate::infra::deploy::Observed::Stopped { exit_code } => StateCell {
@@ -237,8 +196,7 @@ pub fn state_cell(
             dot: "dot dot-danger",
             action: "deploy",
             busy: false,
-            address: address.clone(),
-            whereabouts: whereabouts.clone(),
+            whereabouts,
         },
         // Nothing here. Which is not the same as nothing anywhere, and
         // the difference is the whole of what this argument is for — the
@@ -252,8 +210,7 @@ pub fn state_cell(
                 dot: "dot dot-success",
                 action: "stop",
                 busy: false,
-                address: address.clone(),
-                whereabouts: whereabouts.clone(),
+                whereabouts,
             },
             Some(Elsewhere::Silent) => StateCell {
                 word: "Waiting for that node".into(),
@@ -261,8 +218,7 @@ pub fn state_cell(
                 dot: "dot dot-info dot-pulse",
                 action: "stop",
                 busy: false,
-                address: address.clone(),
-                whereabouts: whereabouts.clone(),
+                whereabouts,
             },
             Some(Elsewhere::Lingering) => StateCell {
                 word: "Still running on that node".into(),
@@ -270,8 +226,7 @@ pub fn state_cell(
                 dot: "dot dot-warning",
                 action: "deploy",
                 busy: false,
-                address: address.clone(),
-                whereabouts: whereabouts.clone(),
+                whereabouts,
             },
             Some(Elsewhere::Stopped) => StateCell {
                 word: "Not running".into(),
@@ -279,8 +234,7 @@ pub fn state_cell(
                 dot: "",
                 action: "deploy",
                 busy: false,
-                address: address.clone(),
-                whereabouts: whereabouts.clone(),
+                whereabouts,
             },
             None => StateCell {
                 word: "Not deployed".into(),
@@ -288,8 +242,7 @@ pub fn state_cell(
                 dot: "dot dot-warning",
                 action: "deploy",
                 busy: false,
-                address: address.clone(),
-                whereabouts: whereabouts.clone(),
+                whereabouts,
             },
         },
         crate::infra::deploy::Observed::Unknown(_) => StateCell {
@@ -298,8 +251,7 @@ pub fn state_cell(
             dot: "dot dot-info",
             action: "deploy",
             busy: false,
-            address: address.clone(),
-            whereabouts: whereabouts.clone(),
+            whereabouts,
         },
     }
 }

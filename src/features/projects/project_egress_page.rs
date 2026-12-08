@@ -34,7 +34,6 @@ pub fn render<'a>(page: &'a ProjectEgress<'a>) -> impl Renderable + 'a {
     let destinations = page.destinations;
     let editable = page.allowed.may_administer() && project.is_ours();
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <div class="stack-sm">
                 <h1>(&project.name)</h1>

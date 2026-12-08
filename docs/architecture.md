@@ -524,16 +524,16 @@ Basic, que es lo que `docker login` y `ctr push` saben mandar.
 
 ## 7. La consola
 
-Server-rendered con `rsx!` de hypertext. Sin JavaScript, sin build step,
-sin payload de cliente — la forma correcta para algo que tiene que
-funcionar en una caja de menos de un giga.
+Server-rendered con `rsx!` de hypertext, sin build step — la forma
+correcta para algo que tiene que funcionar en una caja de menos de un
+giga. El navegador lleva un runtime pequeño, el del framework, que pide
+la página y cambia en su sitio lo que difiere de la respuesta anterior.
 
 **hypertext y no Maud** por una razón: valida nombres de elemento *y* de
 atributo en tiempo de compilación. Maud compila `<dvi klass="x">` y emite
 el HTML malformado.
 
-- **Formularios planos: POST y 303.** Funciona con el scripting apagado,
-  y la defensa CSRF es `SameSite=Lax` en la cookie en vez de un token que
+- **Formularios planos: POST y 303.** La defensa CSRF es `SameSite=Lax` en la cookie en vez de un token que
   enhebrar por cada formulario. Los errores vuelven en un parámetro de
   query: un formulario rechazado no es secreto, y así no hay estado con
   tiempo de vida.
@@ -576,11 +576,11 @@ Se lee de `/proc` y del árbol de cgroups, sin crate intermedio, y el
 cgroup de un contenedor se encuentra por el pid de su tarea, no
 adivinando la ruta.
 
-**El único JavaScript del producto** es un `EventSource` que sustituye
-esas cifras cada dos segundos. La página renderiza completa y correcta
-sin él, así que la consola sigue sirviendo en la máquina donde el stream
-no se puede abrir — que es justo la máquina desde la que alguien mira
-esta página.
+**La página se pide a sí misma cada dos segundos** mientras alguien la
+mira (`layout::live`), y solo se toca la cifra que cambió. Las tres que
+tenían un stream propio dibujaban cada dato dos veces, una en el servidor
+y otra en el script, y un estado que necesitaba un elemento nuevo no
+llegaba nunca.
 
 ---
 

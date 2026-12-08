@@ -149,7 +149,6 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
     let tenant = page.tenant;
     let base = format!("/organisations/{}", tenant.id);
     rsx! {
-        (layout::style_tag())
         <div class="stack-sm">
             <h1>(&tenant.name)</h1>
             <p class="slug-preview">(&tenant.slug)</p>

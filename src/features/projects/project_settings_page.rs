@@ -45,7 +45,6 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
     .into_inner();
     let token_form = prompt.around(token_form).render().into_inner();
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <div class="stack-sm">
                 <h1>(&project.name)</h1>

@@ -24,7 +24,6 @@ pub struct NewStore<'a> {
 
 pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
     rsx! {
-    (layout::style_tag())
         <div class="stack-sm">
             <h1>(t("Create store"))</h1>
         </div>

@@ -15,7 +15,6 @@ pub fn render<'a>(page: &'a ReleaseView<'a>) -> impl Renderable + 'a {
     let release = page.release;
     let current = page.current;
     rsx! {
-        (layout::style_tag())
         <h1>(&release.name)</h1>
         <p class="tagline">
             (&release.tag)

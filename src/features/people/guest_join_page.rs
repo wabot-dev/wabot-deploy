@@ -37,7 +37,6 @@ pub fn render<'a>(page: &'a Join<'a>) -> impl Renderable + 'a {
     .render()
     .into_inner();
     rsx! {
-        (layout::style_tag())
         <main class="shell narrow guest">
             (mark(page.heading))
             @if let Some(message) = &page.error {

@@ -17,6 +17,12 @@ use wabot::ui::{EmbeddedAsset, EmbeddedAssets};
 /// might later route.
 pub const MOUNT: &str = "/_wabot/assets";
 
+/// Where a page asks for one of them, by version: a page open since before
+/// an update is told by this that what it loaded is not what is served.
+pub fn href(path: &str) -> String {
+    format!("{MOUNT}/{path}?v={}", env!("WABOT_ASSET_HASH"))
+}
+
 macro_rules! asset {
     ($path:literal, $type:literal) => {
         EmbeddedAsset {
@@ -71,6 +77,7 @@ pub const PRELOAD_FONTS: &[&str] = &[
 
 pub const ASSETS: EmbeddedAssets = &[
     asset!("wabot.css", "text/css; charset=utf-8"),
+    asset!("console.css", "text/css; charset=utf-8"),
     asset!("console.js", "text/javascript; charset=utf-8"),
     asset!("wabot-logo.png", "image/png"),
     asset!("favicon.png", "image/png"),
@@ -172,43 +179,6 @@ mod tests {
             "the version cannot be what identifies an asset: {tag}"
         );
         assert!(tag.contains(env!("WABOT_ASSET_HASH")), "{tag}");
-    }
-
-    /// A helper two islands call has to live where both can see it.
-    ///
-    /// `set` was declared inside `node-live` and called from
-    /// `project-live`, which is a ReferenceError the moment a message
-    /// arrives — and it takes the whole handler down with it, so the page
-    /// keeps its first paint and looks merely stale rather than broken.
-    /// CPU never appeared and nobody could tell that the state badges had
-    /// stopped updating too.
-    ///
-    /// Read out of the script rather than executed: this crate has no
-    /// JavaScript engine, and where a `var` sits relative to its callers
-    /// is a textual fact.
-    #[test]
-    fn a_helper_two_islands_share_is_declared_before_both() {
-        let script = ASSETS
-            .iter()
-            .find(|asset| asset.path == "console.js")
-            .expect("shipped");
-        let text = std::str::from_utf8(script.bytes).expect("utf-8");
-
-        let declared = text.find("var set = function").expect("`set` is declared");
-        assert_eq!(
-            text.matches("var set = function").count(),
-            1,
-            "one definition, or two islands can disagree about what it does"
-        );
-        for island in ["project-live", "node-live"] {
-            let at = text
-                .find(&format!("wabot.island('{island}'"))
-                .unwrap_or_else(|| panic!("{island} is registered"));
-            assert!(
-                declared < at,
-                "`set` is declared after {island}, which calls it"
-            );
-        }
     }
 
     #[test]

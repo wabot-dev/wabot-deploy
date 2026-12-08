@@ -18,7 +18,6 @@ pub fn render<'a>(page: &'a ZonePage<'a>) -> impl Renderable + 'a {
     let zone = page.zone;
     let here = format!("/projects/{}/zones/{}", page.project.slug, zone.name);
     rsx! {
-        (layout::style_tag())
         <div class="split">
             <h1>(&zone.name)</h1>
             @if zone.editable {

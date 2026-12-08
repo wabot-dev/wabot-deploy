@@ -97,7 +97,6 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
     let (project, service) = (page.project, page.service);
     let path = format!("/projects/{}/services/{}", project.slug, service.slug);
     rsx! {
-        (layout::style_tag())
         <h1>(&service.name)</h1>
         // Tabs where two buttons were: Logs and Settings are places this
         // service has, like the ones a node has, and one pattern learned
@@ -111,20 +110,14 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
         <section class="card stack">
             <div class="split">
                 <p class="card-label">(t("Container"))</p>
-                // `data-state` and `data-address` are what the project's
-                // island writes into, keyed by service id — so this page
-                // joins that stream instead of opening one of its own.
-                // The badge said "Deploying" until somebody reloaded, on
-                // the one page they were watching to find out when it
-                // stopped.
-                <div class="row" data-state=(&service.id)>
+                <div class="row">
                     (service_state_component::state_badge(page.cell))
                     // How many copies there are, beside the word for what
                     // they are doing — where a container's address used to
                     // be, under the label "Address". An address belongs to
                     // one copy, which the replicas table below names one by
                     // one.
-                    <span class="tile-detail" data-address=(&service.id)>
+                    <span class="tile-detail">
                         (page.cell.whereabouts.say())
                     </span>
                     // The page showed the state and withheld the control,
@@ -155,19 +148,8 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
             @if !service.kind.is_database() {
                 (service_ports_component::exposure_card(page.exposure, page.observed_running))
             }
-            // Always rendered, empty when there is nothing, and hooked to
-            // the copy here by its replica id — the stream already carries
-            // every replica's reason, so this reads the same value the
-            // table below does rather than a second copy of it.
-            //
-            // It was conditional, so a deployment that failed after the
-            // page loaded left this card silent until a refresh while the
-            // badge said `Failed`. Reported by Jorge. `:empty` hides it.
-            @if let Some(replica) = page.here {
-                <p class="failure detail-line"
-                   data-replica-detail=(&replica.id)>(
-                    replica.failure().unwrap_or_default()
-                )</p>
+            @if let Some(failure) = page.here.and_then(|replica| replica.failure()) {
+                <p class="failure detail-line">(failure)</p>
             }
             // The service's own and not a copy's: a start refused before
             // any copy was asked, which a copy on another node would have

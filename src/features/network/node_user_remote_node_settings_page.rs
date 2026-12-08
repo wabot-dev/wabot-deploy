@@ -22,7 +22,6 @@ pub struct RemoteNodeSettings<'a> {
 pub fn render<'a>(page: &'a RemoteNodeSettings<'a>) -> impl Renderable + 'a {
     let node = page.node;
     rsx! {
-        (layout::style_tag())
         (node_header(node, NodePlace::Settings))
         @if let Some(message) = page.error {
             (layout::error_note(message))

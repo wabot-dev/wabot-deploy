@@ -79,7 +79,6 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
     .into_inner();
     let invite = prompt.around(invite).render().into_inner();
     rsx! {
-        (layout::style_tag())
         <h1>(t("People"))</h1>
         <p class="tagline">(t("Everybody in this organisation. What they can reach is its \
              projects and nothing else on this machine."))</p>

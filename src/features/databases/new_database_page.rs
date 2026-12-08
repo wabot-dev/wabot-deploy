@@ -22,7 +22,6 @@ pub fn render<'a>(page: &'a NewDatabase<'a>) -> impl Renderable + 'a {
     let action = page.action;
     let back = page.back;
     rsx! {
-    (layout::style_tag())
         <div class="stack-sm">
             <h1>(t("Create database"))</h1>
         </div>

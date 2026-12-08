@@ -21,7 +21,10 @@
 //! percent, and the number somebody compares against a disk is the one
 //! that grows when rows are written.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// A directory bigger than this is reported as "at least", rather than
 /// walked to the end while somebody waits for a page.
@@ -97,6 +100,40 @@ pub fn used_besides(path: &Path, skip: &Path) -> Usage {
         }
     }
     usage
+}
+
+/// What a walk found, kept for a minute.
+///
+/// A page that keeps itself up to date is drawn every couple of seconds,
+/// and walking containerd's tree that often would put this node at the top
+/// of its own CPU column.
+pub struct Lately<T>(Mutex<BTreeMap<PathBuf, (Instant, T)>>);
+
+impl<T> Default for Lately<T> {
+    fn default() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+}
+
+impl<T: Copy> Lately<T> {
+    const KEPT: Duration = Duration::from_secs(60);
+
+    pub fn or_walk(&self, path: &Path, walk: impl FnOnce() -> T) -> T {
+        let kept = |found: &BTreeMap<PathBuf, (Instant, T)>| {
+            found
+                .get(path)
+                .filter(|(at, _)| at.elapsed() < Self::KEPT)
+                .map(|(_, value)| *value)
+        };
+        if let Some(value) = kept(&self.0.lock().expect("nothing panics holding this")) {
+            return value;
+        }
+        let value = walk();
+        let mut found = self.0.lock().expect("nothing panics holding this");
+        found.retain(|_, (at, _)| at.elapsed() < Self::KEPT);
+        found.insert(path.to_path_buf(), (Instant::now(), value));
+        value
+    }
 }
 
 /// Where containerd unpacks what it pulls.
@@ -218,6 +255,14 @@ pub fn filesystem(_path: &Path) -> Filesystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_is_not_walked_again_within_the_minute() {
+        let lately = Lately::default();
+        assert_eq!(lately.or_walk(Path::new("/one"), || 1), 1);
+        assert_eq!(lately.or_walk(Path::new("/one"), || 2), 1);
+        assert_eq!(lately.or_walk(Path::new("/two"), || 3), 3);
+    }
 
     /// The node's own figure must not count the volumes, and the way to
     /// get that wrong is to subtract one walk from another: a walk that

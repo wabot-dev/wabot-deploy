@@ -91,7 +91,6 @@ impl NodeTab {
 /// on a page somebody opens because their node is unwell.
 pub enum Panel {
     Domain {
-        self_id: String,
         cells: CertificateCells,
         state: CertificateState,
         policy: Policy,
@@ -169,7 +168,6 @@ pub struct NodeSettings<'a> {
 
 pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         (node_header(page.node, NodePlace::Settings))
 
         // The sections of its settings, under the tabs of the node
@@ -194,16 +192,12 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
             }
         }
         @match &page.panel {
-            Panel::Domain { self_id, cells, state, policy, domain, checked, passkeys_here } => {
+            Panel::Domain { cells, state, policy, domain, checked, passkeys_here } => {
                 @if *passkeys_here {
                     <p class="note">(t("Passkeys answer for this name only. A new name leaves them unusable, and their owners need a sign-in link."))</p>
                 }
-                // The certificate's own cells stream, so it keeps the
-                // island — with only its half of the markup, which the
-                // runtime tolerates: a cell it cannot find is skipped.
-                // The meters are on the node's status page.
-                (node_certificate::certificate_island(
-                    self_id, cells, state, policy, domain.as_deref(), checked.as_deref()))
+                (node_certificate::certificate_card(
+                    cells, state, policy, domain.as_deref(), checked.as_deref()))
             }
             Panel::Allows { provides, reachable, owns, owned, buckets } => {
                 (node_capabilities::capabilities_card(provides, *reachable, *owns, *owned))

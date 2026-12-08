@@ -17,7 +17,6 @@ pub struct Approval<'a> {
 
 pub fn render<'a>(page: &'a Approval<'a>) -> impl Renderable + 'a {
     rsx! {
-    (layout::style_tag())
     @if let Some((username, left)) = page.open {
         <main class="shell narrow guest">
             (mark(t("Confirm it from another device")))

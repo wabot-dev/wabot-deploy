@@ -39,7 +39,6 @@ pub fn render<'a>(page: &'a ApprovePage<'a>) -> impl Renderable + 'a {
         rendered
     });
     rsx! {
-    (layout::style_tag())
     <h1>(t("A device asking"))</h1>
     <div class="reading stack">
         @if let Some(message) = &page.error {

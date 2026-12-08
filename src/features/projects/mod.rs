@@ -12,7 +12,6 @@ pub mod delete_project_command;
 pub mod egress_rest_controller;
 pub mod env_group_rest_controller;
 pub mod env_group_saved_response;
-pub mod live_component;
 pub mod new_project_page;
 pub mod node_user_add_project_member;
 pub mod node_user_create_allowlist_set;

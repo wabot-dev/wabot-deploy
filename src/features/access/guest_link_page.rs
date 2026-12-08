@@ -49,7 +49,6 @@ pub fn render<'a>(page: &'a LinkPage<'a>) -> impl Renderable + 'a {
     .render()
     .into_inner();
     rsx! {
-    (layout::style_tag())
     <main class="shell narrow guest">
         (mark(t("Sign in")))
         @if let Some(message) = &page.error {

@@ -8,11 +8,12 @@
 //! answers "how busy has it been since it started" — which is not the
 //! question anybody looking at a console is asking.
 //!
-//! So this reads a [`Sample`] and the caller keeps the previous one: the
-//! percentage is the difference between two, over the wall-clock time
-//! between them. The node page has a two-second stream and gets it for
-//! free; anywhere without one gets `None`, and the page says nothing
-//! rather than showing a figure that means something else.
+//! So this reads a [`Sample`] and something keeps the previous one: the
+//! rate is the difference between two, over the wall-clock time between
+//! them. A page keeps nothing between one drawing of it and the next, so
+//! the console's is a [`Meter`]; with nothing to subtract from it answers
+//! `None`, and the page shows a dash rather than a figure that means
+//! something else.
 //!
 //! ## Millicores, not a percentage
 //!
@@ -114,6 +115,39 @@ pub fn between(before: &Sample, after: &Sample) -> Option<Busy> {
         capacity: cores() * 1000,
         containers,
     })
+}
+
+/// The last reading, kept for the next page that is drawn.
+///
+/// One for the node and not one per page: two people watching would be
+/// four readings of the same counters.
+#[derive(Default)]
+pub struct Meter(tokio::sync::Mutex<Option<(Sample, Option<Busy>)>>);
+
+impl Meter {
+    /// Two pages drawn at once read once.
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
+    /// Past this, what it was doing then is not what it is doing.
+    const STALE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub async fn read<F>(&self, cgroups: F) -> Option<Busy>
+    where
+        F: std::future::Future<Output = BTreeMap<String, String>>,
+    {
+        let mut last = self.0.lock().await;
+        if let Some((taken, busy)) = last.as_ref() {
+            if taken.at.elapsed() < Self::FRESH {
+                return busy.clone();
+            }
+        }
+        let now = sample(&cgroups.await);
+        let busy = last
+            .as_ref()
+            .filter(|(before, _)| before.at.elapsed() < Self::STALE)
+            .and_then(|(before, _)| between(before, &now));
+        *last = Some((now, busy.clone()));
+        busy
+    }
 }
 
 /// How many cores the machine has, for the figure the node's own is shown
@@ -265,6 +299,37 @@ mod tests {
         );
 
         assert!(between(&before, &after).is_none());
+    }
+
+    /// Pages are drawn when somebody looks, so the reading before can be
+    /// from this morning. Its rate would be the day's average under a
+    /// heading that says now.
+    #[tokio::test]
+    async fn a_reading_from_long_ago_makes_no_rate() {
+        let long_ago = Instant::now()
+            .checked_sub(Meter::STALE * 2)
+            .expect("the machine has been up for a minute");
+        let meter = Meter::default();
+        *meter.0.lock().await = Some((sample_of(long_ago, 0, 0, 0), None));
+
+        assert!(meter.read(async { BTreeMap::new() }).await.is_none());
+    }
+
+    /// And two people looking at once are one reading, or each would take
+    /// away the other's and both rates would be over no time at all.
+    #[tokio::test]
+    async fn two_pages_drawn_at_once_read_once() {
+        let meter = Meter::default();
+        *meter.0.lock().await = Some((sample_of(Instant::now(), 0, 0, 0), None));
+
+        let read = std::sync::atomic::AtomicBool::new(false);
+        meter
+            .read(async {
+                read.store(true, std::sync::atomic::Ordering::SeqCst);
+                BTreeMap::new()
+            })
+            .await;
+        assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// A container in the second reading and not the first has just

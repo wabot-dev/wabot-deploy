@@ -19,6 +19,7 @@ pub struct ThisNode<'a> {
     pub snapshot: &'a Snapshot,
     pub reserves: (Option<u64>, Option<u32>),
     pub guard: Option<&'a crate::infra::runtime::guard::Reading>,
+    pub busy: Option<&'a crate::infra::node::cpu::Busy>,
     /// **A refusal that reaches this page has to be readable on it.**
     /// It had no error at all, so anything redirected here with one
     /// showed a page that had simply moved and said nothing.
@@ -27,15 +28,13 @@ pub struct ThisNode<'a> {
 
 pub fn render<'a>(page: &'a ThisNode<'a>) -> impl Renderable + 'a {
     rsx! {
-        (layout::style_tag())
         (node_header(page.node, NodePlace::Overview))
         @if let Some(message) = page.error {
             (layout::error_note(message))
         }
 
-        // One island around both cards: the stream replaces figures in
-        // each, and the runtime tears it down when this host leaves the
-        // DOM.
-        (node_usage_component::live_cards(&page.node.id, page.disk, page.committed, page.snapshot, page.reserves, page.guard))
+        (node_usage_component::memory_card(
+            page.snapshot, page.committed, page.reserves, page.guard, page.busy))
+        (node_usage_component::disk_card(page.disk))
     }
 }

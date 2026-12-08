@@ -1,70 +1,26 @@
-//! One row of a project's live table, formatted.
-//!
-//! **Built here rather than in the browser** so the two halves cannot
-//! disagree: the same values render the first paint and every update
-//! after it. Same reason as [`super::service_state_component::StateCell`].
-//!
-//! They lived in `console/projects.rs` and were imported *out* of it by
-//! three view components — the dependency pointing the wrong way, which
-//! is what splitting that file into its two controllers made
-//! unavoidable to notice. Nothing here reads the database; what does is
-//! `projects::live_component`.
+//! What one copy's row says, and one edge's.
 
-/// One replica, as its row reads.
-#[derive(serde::Serialize)]
 pub struct ReplicaCell {
     pub(crate) badge: &'static str,
     pub(crate) dot: &'static str,
     pub(crate) word: String,
-    /// What this copy is using, in millicores — a thousand is one core.
-    ///
-    /// Only for the copies here, and only from the second tick: a rate is
-    /// the difference between two readings, which is why it lives on a
-    /// stream rather than on a page render. Empty is "no answer yet", and
-    /// the page leaves what it had rather than writing a dash over a
-    /// figure.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub(crate) cpu: String,
     /// The line under it: an address while it is up, a reason while it
     /// is not, empty when there is nothing to add.
     pub(crate) detail: String,
 }
 
-/// One hostname, as far as its certificate has got.
-#[derive(serde::Serialize)]
-pub struct NameCell {
-    /// Whether to show the "on the way" badge at all. The page renders
-    /// it either way and this hides it — the same mechanism the deploy
-    /// and stop controls use, so nothing has to be built client-side.
-    pub waiting: bool,
-}
-
 /// One node asked to serve one name, as far as the asking has got.
-#[derive(serde::Serialize)]
 pub struct EdgeCell {
     pub(crate) badge: &'static str,
     pub(crate) dot: &'static str,
-    /// Owned, because it is translated on the way out and the Spanish for
-    /// a constant is a different constant. One allocation per edge per
-    /// tick, against a second spelling of `language::word` for static
-    /// text — which is the kind of pair that drifts.
     pub(crate) word: String,
 }
 
-/// What every replica of every service in this project is doing.
 /// How far the instruction to one node has got.
 ///
-/// **Shared with the page's own render**, which is the point. The edges
-/// card wrote `Asked` into its markup whenever a box was ticked and left
-/// the stream to correct it — so a page the stream does not reach said
-/// `Asked` for ever. Jorge's node said it about a name it was already
-/// serving with a certificate, and its errand table was empty: with
-/// nothing pending, the answer was always "serving" and nothing computed
-/// it.
-///
-/// The server knows this when it renders.
-/// `the_first_paint_and_the_stream_agree` is a test on the node page for
-/// exactly this shape; this card did not have it.
+/// Read off the errand and not off the tick: with nothing pending the
+/// answer is that the node serves the name, and a card that wrote `Asked`
+/// for every ticked box said so for ever about one already serving it.
 pub fn edge_cell(latest: Option<&crate::infra::network::errand::Record>) -> EdgeCell {
     match latest {
         Some(order) if order.error.is_some() => EdgeCell {
@@ -93,20 +49,9 @@ pub fn edge_cell(latest: Option<&crate::infra::network::errand::Record>) -> Edge
     }
 }
 
-/// What one replica's row says — the **only** decision, read by the first
-/// paint and by every update after it.
-///
-/// The comment here used to say the words were "kept beside"
-/// `placement_state` deliberately, and name the failure that would cause:
-/// a page saying one thing on load and another two seconds later. It then
-/// happened exactly as described. A stopped service's remote copy was
-/// given its own word in `placement_state` and not here, so the first
-/// paint said "not running" and the stream put "waiting for that node"
-/// back over it — reported by Jorge with the two rows beside each other,
-/// the local copies right and the remote one wrong.
-///
-/// So `placement_state` renders *this*, and there is nothing left to keep
-/// in step.
+/// What one replica's row says — the **only** decision. It was made in two
+/// places once, and a stopped service's remote copy read "not running" in
+/// one and "waiting for that node" in the other.
 pub fn replica_cell(
     replica: &crate::domain::entities::replica::Replica,
     // Whether the service is meant to be running at all. Nobody waits for
@@ -126,7 +71,6 @@ pub fn replica_cell(
             badge: "badge badge-warning",
             dot: "",
             word: "Evicted there".into(),
-            cpu: String::new(),
             detail: String::new(),
         };
     }
@@ -135,7 +79,6 @@ pub fn replica_cell(
             badge: "badge badge-warning",
             dot: "dot dot-warning",
             word: "Started again".into(),
-            cpu: String::new(),
             detail: replica.last_error.clone().unwrap_or_default(),
         };
     }
@@ -144,7 +87,6 @@ pub fn replica_cell(
             badge: "badge badge-warning",
             dot: "dot dot-warning",
             word: "Running the image before".into(),
-            cpu: String::new(),
             detail: replica.last_error.clone().unwrap_or_default(),
         };
     }
@@ -153,7 +95,6 @@ pub fn replica_cell(
             badge: "badge badge-danger",
             dot: "dot dot-danger",
             word: "Failed".into(),
-            cpu: String::new(),
             detail: failure.to_string(),
         };
     }
@@ -172,7 +113,6 @@ pub fn replica_cell(
             badge: "badge badge-danger",
             dot: "dot dot-danger",
             word: "Not following".into(),
-            cpu: String::new(),
             detail: match replica.wal_held {
                 Some(held) if held > 0 => format!(
                     "{} of write-ahead log held for it",
@@ -194,7 +134,6 @@ pub fn replica_cell(
                 badge: "badge badge-warning",
                 dot: "dot dot-warning",
                 word: "Not answering".into(),
-                cpu: String::new(),
                 detail: address.clone(),
             };
         }
@@ -202,7 +141,6 @@ pub fn replica_cell(
             badge: "badge badge-success",
             dot: "dot dot-success",
             word: "Running".into(),
-            cpu: String::new(),
             detail: address.clone(),
         };
     }
@@ -211,7 +149,6 @@ pub fn replica_cell(
             badge: "badge",
             dot: "",
             word: "Not running".into(),
-            cpu: String::new(),
             detail: String::new(),
         };
     }
@@ -222,7 +159,6 @@ pub fn replica_cell(
             badge: "badge badge-info",
             dot: "dot dot-info dot-pulse",
             word: "Queued for that node".into(),
-            cpu: String::new(),
             detail: String::new(),
         },
         // Told, and nothing has come back. The node reports when it
@@ -231,7 +167,6 @@ pub fn replica_cell(
             badge: "badge badge-info",
             dot: "dot dot-info dot-pulse",
             word: "Waiting for that node".into(),
-            cpu: String::new(),
             detail: String::new(),
         },
     }

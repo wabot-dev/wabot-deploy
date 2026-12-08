@@ -213,7 +213,6 @@ pub fn render<'a>(page: &'a PasskeysPage<'a>) -> impl Renderable + 'a {
     let add = prompt.around(add).render().into_inner();
     let count = sentences::passkeys(page.passkeys.len());
     rsx! {
-    (layout::style_tag())
     (tabs("passkeys", page.username))
     <div class="reading stack">
         @if let Some(message) = &page.error {

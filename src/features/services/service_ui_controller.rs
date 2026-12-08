@@ -317,6 +317,7 @@ impl ServiceUiController {
         // cgroups, for the table below — a copy elsewhere is measured by
         // the node running it, and this map simply has no entry for it.
         let used = self.state.deployer.memory().await.containers;
+        let busy = self.state.busy().await;
         // Which copies the edge stopped sending to. One read of the
         // health map, for the whole table below.
         let silent = self.state.deployer.not_answering(&service).await;
@@ -400,30 +401,26 @@ impl ServiceUiController {
             crate::infra::repositories::volumes::of_service(&self.state.database, &service.id)
                 .await
                 .unwrap_or_default();
-        // And what each copy here holds. One walk per copy, on a page
-        // somebody opened — the alternative is a figure that is only ever
-        // as fresh as the last report, which for a volume on this very
-        // machine would be strange.
+        // And what each copy here holds.
         let disk: std::collections::BTreeMap<String, Option<u64>> = placements
             .iter()
             .filter(|replica| replica.is_here() && !replica.evicted())
             .map(|replica| {
-                (
-                    replica.id.clone(),
-                    crate::infra::repositories::volumes::used_by(
-                        &self.state.config.node.data_dir,
-                        &replica.container_id(&project.slug, &service.slug),
-                    ),
-                )
+                let data_dir = &self.state.config.node.data_dir;
+                let container = replica.container_id(&project.slug, &service.slug);
+                let held = self
+                    .state
+                    .volumes
+                    .or_walk(std::path::Path::new(&container), || {
+                        crate::infra::repositories::volumes::used_by(data_dir, &container)
+                    });
+                (replica.id.clone(), held)
             })
             .collect();
 
         let deploying = crate::infra::deploy::jobs::deploying(&self.state.container)
             .await
             .contains(&service.id);
-        // Taken before the markup moves it: the island below names the
-        // stream this page joins, and `rsx!` captures by move.
-        let project_slug = project.slug.clone();
         // Built once and shared by the badge and the control, so the
         // page cannot show "running" beside a play button.
         let cell = crate::features::services::service_state_component::state_cell(
@@ -463,10 +460,12 @@ impl ServiceUiController {
         .await;
 
         layout::head(&service.name);
+        layout::live();
         let running = crate::features::services::service_running_component::Running {
             project_slug: &project.slug,
             service_slug: &service.slug,
             used: &used,
+            busy: busy.as_ref(),
             disk: &disk,
             silent: &silent,
         };
@@ -509,22 +508,6 @@ impl ServiceUiController {
                 .render()
                 .into_inner()
         });
-
-        // The project's own island, on the project's own stream. It
-        // writes by service id into `data-state` and `data-address`,
-        // and this page has one of each — so a page showing one service
-        // costs no second endpoint and cannot drift from the list.
-        //
-        // Rendered first, then wrapped: `rsx!` expands to a closure
-        // that captures by move, and nesting one inside the island's
-        // would have both wanting the same borrows.
-        let body = wabot::ui::hypertext::island(
-            "project-live",
-            &serde_json::json!({ "project": project_slug }),
-            hypertext::Raw::dangerously_create(&body),
-        )
-        .render()
-        .into_inner();
 
         Ok(frame.render(body).into_view().into())
     }
@@ -1205,6 +1188,11 @@ impl ServiceUiController {
         .await;
 
         layout::head(&format!("{} settings", service.name));
+        // A copy starts on another node, and a certificate arrives, on
+        // their own.
+        if matches!(tab, Tab::Network | Tab::Replicas) {
+            layout::live();
+        }
         let page = crate::features::services::service_settings_page::ServiceSettings {
             project: &project,
             service: &service,

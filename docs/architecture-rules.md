@@ -465,24 +465,24 @@ a lost place in a list.
 
 ### Where it lives, and why not here
 
-In the framework. Boosted navigation already covered links, with
-`apply`, `swapContent`, `ensureStyles` and the scroll decision all
-written; a second copy of that in `assets/console.js` would have been
-the worse of two. `submit` is intercepted beside `click`, in the same
-file, and every wabot app inherits it.
+In the framework, in the one file that also draws a link somebody
+clicked and a page that keeps itself up to date, so every wabot app
+inherits it. All three are the same act: ask the server for the page, and
+change in place what differs from what it answered last time.
 
-### Four things that are invisible when wrong
+### Five things that are invisible when wrong
 
-- **It is enhancement, not a requirement.** With scripting off the form
-  posts exactly as before and the server sees the same request. This is
-  the console somebody opens when the node is unhealthy — see
-  `CLAUDE.md`, "The console works without JavaScript".
+- **A refusal keeps what was typed.** The page that comes back is the
+  form as the server draws it, which is empty; putting it on the screen
+  whole would cost somebody the twelve fields that were right.
+- **An accepted form goes back to how it was drawn**, and a panel it was
+  in closes. That is the one case where what was typed goes.
 - **Urlencoded, not multipart.** `FormData` over `fetch` sends
   multipart, and a server that parses one does not parse the other.
   Getting this wrong breaks every POST at once, silently. A multipart
   form is left to the browser, where upload progress belongs.
-- **No scroll on the result.** `apply(data, false)`. Jumping to the top
-  after every action is the whole complaint this answers.
+- **No scroll on the result.** Jumping to the top after every action is
+  the whole complaint this answers.
 - **A refusal arrives as a redirect, not as a status.** This console
   answers 303 whichever way an action went and says which by putting a
   message in the query. Reading the status alone puts a green check on
@@ -568,14 +568,11 @@ into the page you are leaving is not that.
 
 ### What it costs
 
-Nothing in either workspace executes `client.js`, so the behaviour is
-not covered by any suite. What the tests reach is the server contract it
-rests on — a redirect followed with the nav header has to answer with a
-fragment — and four assertions read off the runtime's source. **The rest
-is verified in a browser by somebody**, which is this project's standing
-rule for anything visual.
-
-
+The runtime's own suite runs it in a simulated browser, in
+`wabot-feature-ui-controller/tests/js`, and is skipped where Node is not
+installed. It draws nothing, so **what it looks like is verified in a
+browser by somebody**, which is this project's standing rule for anything
+visual.
 
 ## A secret shown once gets a page of its own
 
