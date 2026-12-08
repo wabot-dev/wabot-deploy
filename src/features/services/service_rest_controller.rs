@@ -2003,7 +2003,7 @@ mod tests {
         );
 
         // Every string on screen at once, which is the whole point.
-        let card = crate::features::services::service_ports_component::exposure_card(&open, true)
+        let card = crate::features::services::service_ports_component::exposure_card(&open)
             .render()
             .into_inner();
         for url in open.outside.iter().chain(open.inside.iter()) {
@@ -5737,7 +5737,7 @@ mod tests {
         };
         let before = tab().await;
         assert!(
-            before.contains("whatever this says") && before.contains("alpine.example"),
+            before.contains("Too old to read this") && before.contains("alpine.example"),
             "a node that has reported no version is not named: {before}"
         );
 
@@ -5753,7 +5753,7 @@ mod tests {
             .expect("updated");
         let after = tab().await;
         assert!(
-            !after.contains("whatever this says"),
+            !after.contains("Too old to read this"),
             "an updated node is still named: {after}"
         );
     }
@@ -6212,7 +6212,7 @@ mod tests {
             "it says what it runs: {body}"
         );
         assert!(
-            body.contains("lands on it all the same"),
+            body.contains("until something is pushed here"),
             "and that a push here still lands: {body}"
         );
         assert!(body.contains("watching :latest"), "{body}");
@@ -7229,10 +7229,7 @@ mod tests {
             .send()
             .await
             .body;
-        assert!(
-            body.contains("It answers inside the project only"),
-            "{body}"
-        );
+        assert!(body.contains("Only inside the project"), "{body}");
 
         let body = console
             .harness
@@ -7241,7 +7238,7 @@ mod tests {
             .send()
             .await
             .body;
-        assert!(body.contains("exposes nothing"), "{body}");
+        assert!(body.contains("exposes no port"), "{body}");
     }
 
     #[tokio::test]
@@ -7275,7 +7272,7 @@ mod tests {
             .send()
             .await
             .body;
-        assert!(body.contains("the project only"), "{body}");
+        assert!(body.contains("inside the project"), "{body}");
     }
 
     #[tokio::test]

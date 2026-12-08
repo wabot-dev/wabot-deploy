@@ -41,8 +41,8 @@ pub fn reach(node: &network::Node) -> String {
         // Where it lives on the overlay, which is how everything
         // reaches it: an errand over its control plane, a request from
         // an edge to a container it runs.
-        Some(address) => format!("on the overlay at {address}"),
-        None => "no address for it yet".to_string(),
+        Some(address) => format!("{}{address}", t("on the overlay at ")),
+        None => t("no address for it yet").to_string(),
     }
 }
 
@@ -94,10 +94,7 @@ pub fn usage_card<'a>(node: &'a network::Node, seen: Option<String>) -> impl Ren
                     <p class="field-hint">(t("As reported "))(seen)(".")</p>
                 }
             } @else {
-                <p class="field-hint">(t("Nothing yet. A node reports this every fifteen \
-                     seconds once it is running a version that sends it — until then this \
-                     says nothing rather than nought, which would read as an idle \
-                     machine."))</p>
+                <p class="field-hint">(t("Nothing reported yet."))</p>
             }
         </section>
     }
@@ -128,18 +125,6 @@ pub fn network_card(node: &network::Node) -> impl Renderable + '_ {
                 <dt>(t("Public key"))</dt>
                 <dd class="mono">(node.public_key.as_deref().unwrap_or("none yet"))</dd>
             </dl>
-
-            @if node.is_self {
-                <p class="note">(t("A key and an address appear the first time this node enrols \
-                     another one or joins one itself. The overlay is what carries \
-                     traffic between nodes — an edge here reaching a container that \
-                     runs somewhere else."))</p>
-            } @else {
-                <p class="note">(t("Recorded when this node joined — what it said about itself when it \
-                     arrived. Instructions do not travel over the overlay: that node \
-                     collects them over the same connection it enrolled through, which \
-                     is why nothing here has to be able to reach it."))</p>
-            }
         </section>
     }
 }
@@ -208,11 +193,6 @@ pub fn memory_card<'a>(
                 </tbody>
             </table>
 
-            <p class="note">(t("The parts overlap slightly: a container's page cache counts both in its \
-                 own reading and in the system's, and shared pages count for each process \
-                 that maps them. \"Everything else\" is what is left over rather than a \
-                 measurement of its own."))</p>
-
             // The disk is a card of its own below: it has parts, and a line
             // saying how full a filesystem is answers none of the questions
             // somebody has when it is.
@@ -265,37 +245,21 @@ pub fn memory_card<'a>(
             // support.
             @if committed.unbounded > 0 {
                 <p class="field-hint">
-                    (committed.unbounded)(t(" copies here have no memory ceiling, so what is \
-                         promised is a floor rather than a total — any of them may take what \
-                         services have left together."))
+                    (committed.unbounded)(t(" copies here have no memory ceiling, so more may be used."))
                 </p>
-            } @else if overpromised == 0 {
-                <p class="field-hint">(t("Memory a service may take is also reserved for it, and \
-                     this node refuses to promise more than it has. CPU may be promised beyond \
-                     it: services share the cores, and together never take what the node keeps \
-                     for itself — the console, the edge, containerd."))</p>
             }
             @if overpromised > 0 {
                 <p class="field-hint">
                     <span class="badge badge-danger"><span class="dot dot-danger"></span>(t("promised past what it has"))</span>
-                    (" ")(memory::human(overpromised))(t(" more than this node may promise. Services \
-                         that ran without a ceiling were given one from what they used, and what \
-                         is already running is not refused. The kernel still keeps them all inside \
-                         what services may take together; until a ceiling comes down, a copy \
-                         moves or a service is stopped, this node refuses the next promise of \
-                         memory."))
+                    (" ")(memory::human(overpromised))(t(" more than this node may promise. It takes no new memory until a ceiling comes down, a copy moves or a service stops."))
                 </p>
             }
             @if guard.is_none_or(|guard| guard.limits.memory.is_none()) {
-                <p class="field-hint">(t("Nothing in the kernel keeps services off this node's \
-                     memory: the cgroup that holds them is missing or has no ceiling. \
-                     wabot-deploy doctor says which."))</p>
+                <p class="field-hint">(t("The services' memory limit is missing. wabot-deploy doctor says why."))</p>
             }
             @if snapshot.unguarded > 0 {
                 <p class="field-hint">
-                    (snapshot.unguarded)(t(" running copies started before the guard and are \
-                         outside it. The node moves each one in by recreating it the next time \
-                         it starts."))
+                    (snapshot.unguarded)(t(" running copies are outside that limit until they next start."))
                 </p>
             }
 
@@ -355,23 +319,18 @@ pub fn disk_card(disk: &crate::infra::node::disk::Breakdown) -> impl Renderable 
             <table class="mem">
                 <tbody>
                     (row(t("persistent disks"), "meter-containers", disk.volumes.bytes,
-                         t("What services keep. One disk per copy — two copies of a database \
-                            on one machine are two databases.")))
+                         t("The services' volumes and databases.")))
                     (row("containerd", "meter-runtime", disk.images.bytes,
-                         t("The images pulled to this node and the snapshots unpacked from \
-                            them. Nothing collects these yet.")))
+                         t("Images.")))
                     (row("wabot-deploy", "meter-node", disk.node.bytes,
-                         t("This node's own: its database, its certificates and the logs it \
-                            keeps for each container.")))
+                         t("This node's database, certificates and logs.")))
                     (row(t("everything else"), "meter-rest", disk.rest(),
                          t("The kernel, the distribution, and anything else on this machine.")))
                 </tbody>
             </table>
 
             @if disk.partial() {
-                <p class="note">(t("One of these directories was too big to walk while a page \
-                     was waiting, so its figure is a floor and \"everything else\" is the \
-                     larger for it."))</p>
+                <p class="note">(t("One of these was too big to measure in full."))</p>
             }
         </section>
     }

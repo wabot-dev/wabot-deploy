@@ -48,17 +48,12 @@ pub fn reserves_card<'a>(
                 <label for="memory-reserve">(t("Memory"))</label>
                 <input id="memory-reserve" name="memory" type="text" autocomplete="off"
                        placeholder=(&default_memory_label) value=(&memory_value)>
-                <p class="field-hint">(t("Kept for the console, the edge, containerd and \
-                     everything else on this machine. Empty means the default, which is 15 % \
-                     with a floor of 256 MB. Services together can never take more than what is \
-                     left: the kernel holds them to it from the moment this is saved."))</p>
+                <p class="field-hint">(t("Kept from services. Empty is 15 %, at least 256 MB."))</p>
 
                 <label for="cpu-reserve">(t("CPU"))</label>
                 <input id="cpu-reserve" name="cpu" type="text" autocomplete="off"
                        placeholder=(&default_cpu) value=(&cpu_value)>
-                <p class="field-hint">(t("Cores, like 0.5, or millicores with an m. Empty means \
-                     the default of a quarter core. Services together never get more than what \
-                     is left, even while this node is idle."))</p>
+                <p class="field-hint">(t("Cores, like 0.5, or 500m. Empty is a quarter core."))</p>
 
                 // The consequence, in the units the rest of the console
                 // uses. A reserve is only meaningful as "what is left",
@@ -107,9 +102,7 @@ pub fn manage_card<'a>(
                     }
                 </dl>
                 @if node.version.is_none() {
-                    <p class="note">(t("It has not said. A node that has never reported a version is \
-                         either older than this or has not been heard from — asking \
-                         it to catch up is what finds out which."))</p>
+                    <p class="note">(t("Not reported yet."))</p>
                 }
                 // The failure that cannot travel on the errand: it is
                 // settled before the install starts, because the install
@@ -118,17 +111,13 @@ pub fn manage_card<'a>(
                     (layout::error_note(note))
                 }
                 @if behind {
-                    <p class="note">(t("It is not there yet. The instruction is collected on that \
-                         node's own schedule, and a node that is off collects it \
-                         when it comes back."))</p>
+                    <p class="note">(t("That node updates when it next asks for instructions."))</p>
                 }
             </div>
 
             @if !may_manage {
                 <div class="card stack">
-                    <p class="tile-detail">(t("That node has not agreed to be kept up to date from \
-                         here. It is granted on the node itself, from its own \
-                         console — a grant belongs to the machine it binds."))</p>
+                    <p class="tile-detail">(t("That node has not agreed to be updated from here. It is granted on its own console."))</p>
                 </div>
             } @else {
                 <form method="post" action=(format!("/network/{}/version", node.id))
@@ -147,13 +136,7 @@ pub fn manage_card<'a>(
                         </select>
                     </label>
                     @if catalogue_failed {
-                        <p class="field-hint">(t("The release list could not be read just now, so this \
-                             is empty. Nothing about that node has changed."))</p>
-                    } @else {
-                        <p class="field-hint">(t("It resolves the tag itself, against the same list its \
-                             own console reads — so a release with no build for that \
-                             machine is refused there, with the reason on the \
-                             instruction below."))</p>
+                        <p class="field-hint">(t("The release list could not be read."))</p>
                     }
                     <div class="actions">
                         <button type="submit">(t("Ask for this release"))</button>
@@ -163,9 +146,7 @@ pub fn manage_card<'a>(
                 <form method="post" action=(format!("/network/{}/command", node.id))
                       class="card stack">
                     <p class="card-label">(t("Once, now"))</p>
-                    <p class="field-hint">(t("Neither of these is a state it converges on: asked \
-                         twice, it happens twice. Restarting replaces the process \
-                         and leaves the containers running."))</p>
+                    <p class="field-hint">(t("Restarting leaves the containers running."))</p>
                     <div class="actions">
                         <button class="btn btn-ghost" type="submit" name="action" value="restart">
                             (t("Restart it"))

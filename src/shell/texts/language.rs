@@ -87,6 +87,7 @@ thread_local! {
 /// Restores rather than clears, so a nested render — a card inside a
 /// frame — leaves the outer one as it found it.
 pub fn scoped<T>(language: Language, render: impl FnOnce() -> T) -> T {
+    wabot::ui::set_lang(language.as_str());
     let previous = CURRENT.with(|current| current.replace(language));
     let out = render();
     CURRENT.with(|current| current.set(previous));

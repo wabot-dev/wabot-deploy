@@ -1124,6 +1124,69 @@ pub(crate) mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_browser_keeps_everything_a_page_loads() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let page = console
+            .harness
+            .get("/status")
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .body;
+        let loads = ["href=\"/_wabot/", "src=\"/_wabot/"]
+            .iter()
+            .flat_map(|start| {
+                page.match_indices(start).map(|(at, _)| {
+                    let rest = &page[at..];
+                    rest.split('"').nth(1).expect("an attribute").to_string()
+                })
+            });
+        let sheet =
+            std::str::from_utf8(include_bytes!("../../../assets/wabot.css")).expect("utf-8");
+        let faces = sheet
+            .split("url('")
+            .skip(1)
+            .filter_map(|rest| rest.split('\'').next())
+            .map(|face| format!("{}/{face}", assets::MOUNT));
+        let all: std::collections::BTreeSet<String> = loads.chain(faces).collect();
+        assert!(all.len() >= 10, "{all:?}");
+        for path in all {
+            let kept = console.harness.get(&path).send().await;
+            kept.assert_ok();
+            let cache = kept.header("cache-control").unwrap_or_default();
+            assert!(cache.contains("immutable"), "{path}: {cache}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_says_which_language_it_is_in() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        for language in ["es", "en"] {
+            console
+                .harness
+                .post("/language")
+                .header("cookie", &cookie)
+                .form(&[("language", language), ("from", "/projects")])
+                .send()
+                .await
+                .assert_status(StatusCode::SEE_OTHER);
+            let page = console
+                .harness
+                .get("/projects")
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .body;
+            assert!(
+                page.starts_with(&format!(r#"<!doctype html><html lang="{language}">"#)),
+                "{language}: {page:.60}"
+            );
+        }
+    }
+
     /// A stylesheet the browser cannot parse renders an unstyled page,
     /// which looks like a bug in the product rather than in a header.
     #[tokio::test]
@@ -1146,8 +1209,8 @@ pub(crate) mod tests {
 
     /// A node serving its own authority's certificate has to say so.
     /// The sentence outlived two homes — a splash page, then a summary
-    /// card — and what makes it worth keeping is that it names what to
-    /// do next, beside the form that does it.
+    /// card — and what makes it worth keeping is being beside the form
+    /// that does something about it.
     #[tokio::test]
     async fn a_self_signed_node_says_so_where_it_can_be_fixed() {
         let console = Console::new().await;
@@ -1161,7 +1224,7 @@ pub(crate) mod tests {
             .body;
 
         assert!(body.contains("self-signed"), "{body}");
-        assert!(body.contains("below"), "and points at the form: {body}");
+        assert!(body.contains("signs its own"), "{body}");
         assert!(
             body.contains("/node/certificate"),
             "which is on this page: {body}"

@@ -19,8 +19,7 @@ pub fn render<'a>(page: &'a RestoreStorePage<'a>) -> impl Renderable + 'a {
     rsx! {
         <div class="stack-sm">
             <h1>(t("Restore into a copy"))</h1>
-            <p class="tile-detail">(t("A new store beside this one, with its buckets and none of \
-                 its keys. No bucket of the copy is public."))</p>
+            <p class="tile-detail">(t("A new store beside this one, without its keys and with no public bucket."))</p>
         </div>
         @if let Some(message) = page.error {
             (layout::error_note(message))

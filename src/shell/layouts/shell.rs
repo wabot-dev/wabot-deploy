@@ -531,7 +531,7 @@ impl Frame {
             <header class="topbar">
                 <a class="brand" href=(self.home())>
                     <img
-                        src=(format!("{}/wabot-logo.png", assets::MOUNT))
+                        src=(assets::href("wabot-logo.png"))
                         alt="Wabot" width="20" height="20">
                     <span>("wabot-deploy")</span>
                 </a>

@@ -938,7 +938,7 @@ mod tests {
             .body;
         assert!(body.contains("Self-signed"), "the badge: {body}");
         assert!(
-            body.contains("no name an authority could"),
+            body.contains("signs its own until it has a domain"),
             "and what it means: {body}"
         );
     }

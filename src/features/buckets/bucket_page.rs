@@ -106,8 +106,7 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                 }
             </div>
             @if page.keys.is_empty() {
-                <p class="tile-detail">(t("None. A key opens this bucket and no other, and its secret \
-                     is shown once, when it is made."))</p>
+                <p class="tile-detail">(t("None. A key opens only this bucket."))</p>
             } @else {
                 <table>
                     <tbody>
@@ -147,10 +146,7 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                         <dd class="mono">(also)"/<key>"</dd>
                     }
                 </dl>
-                <p class="tile-detail">(t("Anyone reads an object by its key at the bucket's own \
-                     address, with no key of their own, as on Amazon: a request that is signed is \
-                     still the API's. It does not list what the bucket holds, and a path that ends in \
-                     / answers its index.html."))</p>
+                <p class="tile-detail">(t("Anyone can read its objects, but not list them. A path ending in / answers its index.html."))</p>
                 @if editable {
                     <form method="post" action=(format!("{here}/private"))>
                         <button class="btn btn-secondary" type="submit">(t("Make private"))</button>
@@ -163,11 +159,7 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                         <label for="public-name">(t("Also at a name of your own"))</label>
                         <input id="public-name" name="hostname" type="text" autocomplete="off"
                                class="mono" placeholder="cdn.example.com">
-                        <p class="field-hint">(t("Optional. A public bucket is read at its own address \
-                             already; this is a second name for the same objects, the way a CDN's \
-                             name is put in front of a bucket. It serves objects and nothing else — no \
-                             S3 client reaches the bucket there — it has to point at this node, and the \
-                             store's allowlist applies to it."))</p>
+                        <p class="field-hint">(t("A second, read-only address for the same objects. It has to point at this node."))</p>
                         <div class="actions">
                             <button class="btn btn-secondary" type="submit">(t("Make public"))</button>
                         </div>
@@ -183,15 +175,12 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                     <label for="max-size">(t("Holds up to"))</label>
                     <input id="max-size" name="max_size" type="text" autocomplete="off" required
                            value=(presets::size_field(bucket.max_size))>
-                    <p class="field-hint">(t("A write that would take it past this is refused with an \
-                         error the client reads. The store's buckets together have to fit its disk."))</p>
+                    <p class="field-hint">(t("Writes past it are refused. Together, buckets have to fit the store's disk."))</p>
 
                     <label for="cors">(t("Pages that may reach it from a browser"))</label>
                     <textarea id="cors" name="cors_origins" rows="3" class="mono" autocomplete="off"
                               placeholder="https://app.example.com">(origins)</textarea>
-                    <p class="field-hint">(t("One origin per line, like https://app.example.com; \
-                         https://*.example.com for every name under it, or * for any page at all. \
-                         Without one, an upload from a browser fails there and works in curl."))</p>
+                    <p class="field-hint">(t("Pages that use it from a browser, one per line: https://app.example.com, https://*.example.com or *."))</p>
 
                     <label for="expire">(t("Delete objects after, in days"))</label>
                     <input id="expire" name="expire_days" type="text" inputmode="numeric"
@@ -199,9 +188,7 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                     <label for="abort">(t("Abandon unfinished uploads after, in days"))</label>
                     <input id="abort" name="abort_uploads_days" type="text" inputmode="numeric"
                            autocomplete="off" value=(days(bucket.abort_uploads_days))>
-                    <p class="field-hint">(t("Empty is never. An upload in parts that nobody finished \
-                         holds disk and appears in no listing. The store looks once a day, at midnight \
-                         UTC, so an object goes within a day of its time, not at it."))</p>
+                    <p class="field-hint">(t("Empty is never. Checked once a day, at midnight UTC."))</p>
                     <div class="actions">
                         <button class="btn btn-secondary" type="submit">(t("Save"))</button>
                     </div>
@@ -210,9 +197,7 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
 
             <section class="card stack" id="delete">
                 <p class="card-label">(t("Danger zone"))</p>
-                <p class="tile-detail">(t("A bucket is deleted only when it is empty, and its keys stop \
-                     working with it. Emptying one is a client's job: the store refuses while anything \
-                     is in it."))</p>
+                <p class="tile-detail">(t("Only an empty bucket can be deleted. Its keys go with it."))</p>
                 <form method="post" action=(format!("{here}/delete")) class="stack">
                     <label for="confirm">(t("Type the name to confirm: "))(bucket.name.as_str())</label>
                     <input id="confirm" name="confirm" type="text" autocomplete="off"

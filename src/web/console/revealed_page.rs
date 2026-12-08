@@ -62,18 +62,7 @@ pub fn render<'a>(page: &'a Revealed<'a>) -> impl Renderable + 'a {
             // **The one moment it exists in clear.** Said above the
             // secret rather than under it: somebody who reads it after
             // copying has already decided whether to keep it.
-            // A bucket key is the one secret kept in clear: the node gives
-            // it back to a store that lost it, so the sentence about a hash
-            // would be false for it.
-            @if matches!(page.what, What::BucketKey) {
-                <p class="field-hint">(t("This is the only time it is shown. The node keeps it \
-                     only to give it back to the store if the store loses it, and no page shows \
-                     it again — copy it now, and make another if you lose it."))</p>
-            } @else {
-                <p class="field-hint">(t("This is the only time it is shown. What is stored is a \
-                     hash of it, so no page can show it again — copy it now, and make \
-                     another if you lose it."))</p>
-            }
+            <p class="field-hint">(t("Shown only this once. Copy it now."))</p>
             (copyable(page.secret))
             @match &page.what {
                 What::JoinToken => {
@@ -84,30 +73,24 @@ pub fn render<'a>(page: &'a Revealed<'a>) -> impl Renderable + 'a {
                     // command is named here for the terminal case, and
                     // not translated — a terminal does not speak
                     // Spanish.
-                    <p class="field-hint">(t("On the other node's console: Network, then Join a \
-                         network. Or on its terminal:"))</p>
+                    <p class="field-hint">(t("On the other node's console: Nodes, Join a network. Or on its terminal:"))</p>
                     <p class="field-hint mono">("wabot-deploy join <token>")</p>
-                    <p class="field-hint">(t("It works once and expires in 24 hours. That machine \
-                         has to be a node already: install it there first, then join."))</p>
+                    <p class="field-hint">(t("It works once, within 24 hours, on a machine with wabot-deploy installed."))</p>
                 }
                 What::InvitationInto(name) => {
                     <p class="field-hint">(sentences::invitation_into(name))</p>
                 }
                 What::Invitation => {
-                    <p class="field-hint">(t("It works once and expires in seven days. They choose their own username, and their device makes their passkey."))</p>
+                    <p class="field-hint">(t("It works once, within seven days."))</p>
                 }
                 What::SignInLink => {
-                    <p class="field-hint">(t("It signs them in once, within fifteen minutes, and makes a passkey on that device. They see who issued it."))</p>
+                    <p class="field-hint">(t("It works once, within fifteen minutes."))</p>
                 }
                 What::PushToken => {
-                    <p class="field-hint">(t("Use it as the password wherever this project's \
-                         images are pushed from. It is nobody's password: revoking it changes \
-                         nothing else."))</p>
+                    <p class="field-hint">(t("It is the password for docker login."))</p>
                 }
                 What::BucketKey => {
-                    <p class="field-hint">(t("Most S3 clients read these variables as they are. \
-                         The key opens this bucket and no other; revoking it on the bucket's page \
-                         stops it at once."))</p>
+                    <p class="field-hint">(t("S3 clients read these variables. The key opens only this bucket."))</p>
                 }
             }
         </section>

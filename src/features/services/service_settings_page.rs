@@ -328,9 +328,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <input id="service-image" name="image" type="text" autocomplete="off"
                                class="mono" value=(&service.image)
                                placeholder="docker.io/library/nginx:alpine">
-                        <p class="field-hint">(t("Saving redeploys the service with this image. \
-                             Empty makes it wait for a push to its own repository \
-                             instead."))</p>
+                        <p class="field-hint">(t("Empty waits for a push to its own repository."))</p>
                         <div class="actions">
                             <button type="submit">(t("Save image"))</button>
                         </div>
@@ -344,22 +342,15 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <input id="service-command" name="command" type="text" autocomplete="off"
                                class="mono" placeholder=(t("the image's own"))
                                value=(service.command.as_ref().map(ToString::to_string).unwrap_or_default())>
-                        <p class="field-hint">(t("Replaces the image's CMD and keeps its ENTRYPOINT, \
-                             the way docker run does with words after the image."))</p>
+                        <p class="field-hint">(t("Replaces the image's CMD."))</p>
                         <label for="service-entrypoint">(t("Entrypoint"))</label>
                         <input id="service-entrypoint" name="entrypoint" type="text" autocomplete="off"
                                class="mono" placeholder=(t("the image's own"))
                                value=(service.entrypoint.as_ref().map(ToString::to_string).unwrap_or_default())>
-                        <p class="field-hint">(t("Replaces the image's ENTRYPOINT, the way --entrypoint \
-                             does — and then the image's CMD does not run either, only the command \
-                             above."))</p>
-                        <p class="field-hint">(t("Quotes keep words together, and a list as a Dockerfile \
-                             writes it works too. No shell runs it, so a $VARIABLE reaches the program \
-                             as it is written: for a shell, write sh -c and the line in quotes."))</p>
+                        <p class="field-hint">(t("Replaces the image's ENTRYPOINT, and its CMD no longer runs."))</p>
+                        <p class="field-hint">(t("No shell runs it. For one: sh -c \"the line\"."))</p>
                         @if !ignored_by.is_empty() {
-                            <p class="note">(t("Copies on these nodes run the image's own command \
-                                 whatever this says, because their version does not read it. They \
-                                 follow it once updated to "))(crate::infra::network::errand::COMMANDS_SINCE)
+                            <p class="note">(t("Too old to read this, and running the image's own command until updated to "))(crate::infra::network::errand::COMMANDS_SINCE)
                                  (t(" or later: "))<span class="mono">(ignored_by.join(", "))</span></p>
                         }
                         <p class="field-hint">(t("Saving redeploys the service. Empty runs what the \
@@ -388,17 +379,14 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                             }
                             (t("Deploy a push automatically"))
                         </label>
-                        <p class="field-hint">(t("Without this, a push is recorded as a release and waits \
-                             for somebody to deploy it from the service page."))</p>
+                        <p class="field-hint">(t("Otherwise a push waits to be deployed by hand."))</p>
 
                         <div class="stack" data-when="auto_deploy">
                         <label for="track_tag">(t("Tag to watch"))</label>
                         <input id="track_tag" name="track_tag" type="text" autocomplete="off" class="mono"
                                value=(service.track_tag.clone().unwrap_or_default())
                                placeholder="latest">
-                        <p class="field-hint">(t("Pushing to this tag deploys the image \
-                             immediately. You can use * to deploy automatically whatever you \
-                             push."))</p>
+                        <p class="field-hint">(t("* is any tag."))</p>
                         </div>
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
@@ -423,8 +411,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                     // has some.
                     (allowlist_field::state(admitted))
                     @if sets.is_empty() {
-                        <p class="tile-detail">(t("Lines several services share — an office, a VPN — \
-                             are kept once in the project: "))
+                        <p class="tile-detail">(t("Lines several services share go in "))
                             <a href=(shared_at)>(t("shared lists"))</a>"."</p>
                     } @else {
                         <form method="post" action=(format!("{base}/allowlist-sets"))
@@ -446,9 +433,6 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                     )</span>
                                 </label>
                             }
-                            <p class="field-hint">(t("Its lines and those of every list ticked here, \
-                                 together. A list changed in the project changes here at once, with \
-                                 no deployment."))</p>
                             <div class="actions">
                                 <button type="submit">(t("Save lists"))</button>
                             </div>
@@ -458,27 +442,18 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         (allowlist_field::field("allowlist", "allowlist", t("Its own addresses and ranges"),
                             allowlist))
                         @if service.kind.is_database() {
-                            <p class="field-hint">(t("Who may connect to its published port. With its \
-                                 primary on another node the port is still opened here and carried \
-                                 there, so this is where the list applies. Services of its project \
-                                 reach it by name whatever this says."))</p>
+                            <p class="field-hint">(t("For its published port. Services of this project always reach it."))</p>
                         } @else {
-                            <p class="field-hint">(t("Every name of this service, on every node that \
-                                 serves it, and every port it publishes. Takes effect at once, with no \
-                                 deployment."))</p>
+                            <p class="field-hint">(t("For all its names and published ports, at once."))</p>
                         }
-                        <p class="field-hint">(t("On a published port it applies to new connections: \
-                             one already open stays open. And a refused one is dropped rather than \
-                             answered, so the client waits until it gives up."))</p>
+                        <p class="field-hint">(t("On a published port, connections already open stay open."))</p>
                         @if let Some(reason) = refused {
                             <p class="note">(t("The kernel's rules could not be written, so SSH and \
                                  published ports are not guarded: "))<span class="mono">(reason)</span></p>
                         }
                         (allowlist_field::always_let_in())
                         @if !withheld.is_empty() {
-                            <p class="note">(t("Its names are withheld from these nodes, which run \
-                                 a version that would ignore this list and let everyone in. They serve \
-                                 them again once they are updated:"))" "
+                            <p class="note">(t("These nodes are too old to read this list, so its names are not served there:"))" "
                                  <span class="mono">(withheld.join(", "))</span></p>
                         }
                         <div class="actions">
@@ -490,6 +465,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
             Panel::Logs => {
                 <section class="stack" id="logs">
                     <p class="card-label">(t("Logs"))</p>
+                    (wabot::ui::hypertext::island_bare("fields", rsx! {
                     <form method="post" action=(format!("{base}/log-timestamps")) class="card stack">
                         <label class="check">
                             @if service.log_timestamps {
@@ -499,29 +475,16 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                             }
                             (t("Timestamp every line, and mark which stream it came from"))
                         </label>
-                        // **The cost, in numbers measured on a node.** This
-                        // is a switch whose price is invisible until
-                        // somebody goes looking for history that is no
-                        // longer there, so the figures are on the form
-                        // rather than in a document.
-                        <p class="field-hint">(t("Without this, containerd appends the container's \
-                             bytes to a file and no process sits in between. With it, one \
-                             wabot-deploy process per copy reads the output and writes it \
-                             — which is what makes a timestamp possible, and what the \
-                             costs below buy."))</p>
-                        <ul class="field-hint">
-                            <li>(t("Memory: about 0.3 MB of private memory per copy. `top` will show nearer 8 MB, and almost all of that is this binary's own code shared with every other wabot-deploy process on the machine — including the node itself. Measured here, on a real service."))</li>
-                            <li>(t("Disk: 28 bytes on every line. On a real service here that is a fifth more, so the same retention budget holds about a sixth fewer lines — timestamps are paid for in history."))</li>
-                            <li>(t("Risk: the reader is between the container and its log. If it stops reading, the container blocks on its next write. It drops lines rather than stopping, which is the whole reason this is offered at all — but it is why the default is off."))</li>
+                        // The price of a switch is invisible until somebody
+                        // goes looking for history that is no longer there,
+                        // so the figures, measured on a node, are here.
+                        <ul class="field-hint" data-when="log_timestamps">
+                            <li>(t("Memory: 0.3 MB per copy. top shows 8 MB, nearly all of it shared."))</li>
+                            <li>(t("Disk: 28 bytes per line, so the same space keeps about a sixth fewer lines."))</li>
+                            <li>(t("Lines it cannot write are lost."))</li>
                         </ul>
-                        <p class="field-hint">(t("Takes effect at the next deployment: containerd cannot change a running container's output."))</p>
+                        <p class="field-hint">(t("Applies at the next deployment."))</p>
 
-                        // **Bytes, because the question is disk.** The
-                        // per-container rule was a *count* of generations,
-                        // so "how much may this service keep" had no answer
-                        // and no dial — and the two services on a node that
-                        // matter are never the two that talk the same
-                        // amount.
                         <label for="log_budget">(t("Keep at most"))</label>
                         <input id="log_budget" name="log_budget" type="text" autocomplete="off"
                                class="mono"
@@ -529,33 +492,20 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                value=(service.log_budget
                                    .map(crate::domain::policies::presets::size_field)
                                    .unwrap_or_default())>
-                        <p class="field-hint">(t("Per copy, and the live log counts against it \
-                             — a service with two copies on this machine writes two. Oldest \
-                             history is dropped first, and what the container is saying now \
-                             is never dropped."))</p>
-                        // **What "two rotations" weighs, said rather than
-                        // left to be asked.** Jorge asked, and the
-                        // constant's own comment answered it wrongly — see
-                        // `logs::GENERATIONS`. A rotation is not a fixed
-                        // size: it is whatever the live file had reached at
-                        // the restart that rotated it.
-                        <p class="field-hint">(t("Empty keeps two rotations behind the live \
-                             file. No log file passes 8 MB, so that is 24 MB for a copy \
-                             that has restarted twice."))</p>
-                        <p class="field-hint">(t("The node's own budget still applies over \
-                             all of them, so this can ask for more than it gets."))</p>
+                        <p class="field-hint">(t("Per copy, oldest dropped first. Empty keeps two rotations, at most 24 MB."))" "
+                            (t("The node's own limit still applies."))</p>
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
                         </div>
                     </form>
+                    }))
                 </section>
             }
             Panel::Environment { env_text, history, groups, shared_at } => {
                 <section class="stack" id="env-groups">
                     <p class="card-label">(t("Shared groups"))</p>
                     @if groups.is_empty() {
-                        <p class="tile-detail">(t("Variables several services read — an SMTP account, \
-                             an error tracker's key — are kept once in the project: "))
+                        <p class="tile-detail">(t("Variables several services share go in "))
                             <a href=(shared_at)>(t("shared groups"))</a>"."</p>
                     } @else {
                         <form method="post" action=(format!("{base}/env-groups")) class="card stack">
@@ -583,8 +533,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                     }
                                 }
                             }
-                            <p class="field-hint">(t("A variable of its own, below, wins over the same one \
-                                 in a group. Saving redeploys the service."))</p>
+                            <p class="field-hint">(t("The service's own variables win."))</p>
                             <div class="actions">
                                 <button type="submit">(t("Save groups"))</button>
                             </div>
@@ -597,8 +546,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                     <form method="post" action=(format!("{base}/env")) class="card stack">
                         <textarea name="env" autocomplete="off" rows="6" class="mono"
                                   placeholder="KEY=value">(env_text)</textarea>
-                        <p class="field-hint">(t("Saving redeploys the service with these values. The image \
-                             it runs does not change."))</p>
+                        <p class="field-hint">(t("Saving redeploys the service."))</p>
                         <div class="actions">
                             <button type="submit">(t("Save environment"))</button>
                         </div>
@@ -729,16 +677,9 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                             </datalist>
                         }
                         @if service.kind.is_managed() {
-                            <p class="field-hint">(t("The ceiling on the container and the engine's \
-                                 own settings, together. It takes effect at the next deployment: a \
-                                 cgroup limit is written when the container is created, and nothing \
-                                 reaches into a running one to change it."))</p>
+                            <p class="field-hint">(t("Sizes the engine too, at the next deployment."))</p>
                         } @else {
-                            <p class="field-hint">(t("A size, like 512 MB or 1.5 GB — a bare \
-                                 number is megabytes. Over this the kernel kills the container \
-                                 rather than letting it swap, which is the outcome to want: a \
-                                 process quietly swapping is invisible until everything on the \
-                                 node is slow."))</p>
+                            <p class="field-hint">(t("Like 512 MB or 1.5 GB. Over it, the kernel kills the container."))</p>
                         }
 
                         <label for="cpu-size">(t("CPU"))</label>
@@ -754,15 +695,9 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                 )></option>
                             }
                         </datalist>
-                        <p class="field-hint">(t("Cores, like 0.5 or 2 — or millicores with an \
-                             m, like 500m. Over this the container is throttled, not killed: it \
-                             runs slowly rather than stopping. Unlike memory, a node may promise \
-                             more CPU than it has: services share its cores, and together never \
-                             take what it keeps for itself."))</p>
+                        <p class="field-hint">(t("Cores, like 0.5, or 500m. Over it, the container runs slower."))</p>
                         @if service.cpu_millicores.is_none() {
-                            <p class="field-hint">(t("It has none, from before every service was \
-                                 born with one, and it keeps running that way. Saving this form \
-                                 needs one."))</p>
+                            <p class="field-hint">(t("It has no ceiling yet. Saving needs one."))</p>
                         }
 
                         <label for="disk-size">(t("Disk"))</label>
@@ -772,12 +707,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                value=(service.disk_limit
                                    .map(crate::domain::policies::presets::label)
                                    .unwrap_or_default())>
-                        <p class="field-hint">(t("This one reserves space; it does not enforce it. \
-                             There is nothing to write it into — volumes share a filesystem, \
-                             and dividing one properly needs XFS project quotas or a file per \
-                             volume. What the node does with this number is refuse to place \
-                             more than it can hold, and say on this page when a copy has gone \
-                             past what it was promised."))</p>
+                        <p class="field-hint">(t("Reserved, not enforced: a copy can write past it."))</p>
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
                         </div>
@@ -794,8 +724,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <a class="btn btn-secondary" href=(format!("{add}/new"))>(t("Add port"))</a>
                     </div>
                     @if ports.is_empty() {
-                        <p class="tile-detail">(t("This service exposes nothing. That is the right answer for \
-                             a worker; add a port for anything that listens."))</p>
+                        <p class="tile-detail">(t("This service exposes no port."))</p>
                     } @else {
                         <table>
                             <thead>
@@ -837,7 +766,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                             @if let Some((_, _, cells, policy)) = certificate {
                                                 <span class=(cells.badge)>
                                                     <span class=(cells.dot)></span>
-                                                    <span>(cells.word)</span>
+                                                    <span>(t(cells.word))</span>
                                                 </span>
                                                 <span class="tile-detail">(
                                                     source_word(&policy.renew_with)
@@ -885,10 +814,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                         project, service, hostname, public_nodes, serving, orders))
                                 }
                             }
-                            <p class="field-hint">(t("A node answers for a name by claiming it, \
-                                 getting a certificate for it, and proxying to wherever the \
-                                 copies run. Only nodes with an address the world can dial \
-                                 are here, and only those that agreed to be asked."))</p>
+                            <p class="field-hint">(t("Only nodes with a public address that agreed to serve names."))</p>
                         </div>
                     </section>
                 }
@@ -900,10 +826,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <a class="btn btn-secondary" href=(format!("{add}/new"))>(t("Add volume"))</a>
                     </div>
                     @if volumes.is_empty() {
-                        <p class="tile-detail">(t("Nothing is kept. Every deployment starts from the \
-                             image, so anything the container wrote is gone — right for a service \
-                             that keeps its data elsewhere, and the loss of everything for one \
-                             that does not."))</p>
+                        <p class="tile-detail">(t("No volumes: every deployment starts from the image and loses what was written."))</p>
                     } @else {
                         <table>
                             <thead>
@@ -931,9 +854,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                 }
                             </tbody>
                         </table>
-                        <p class="field-hint">(t("Stop keeping unmounts it at the next deployment and \
-                             leaves what it holds on this node's disk, where adding the same name \
-                             again finds it. Deleting the service is what removes it."))</p>
+                        <p class="field-hint">(t("Its files stay on disk until the service is deleted."))</p>
                     }
                 </section>
             }
@@ -947,17 +868,11 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                 <section class="card stack">
                     <p class="card-label">(t("Danger zone"))</p>
                     @if service.kind.is_store() {
-                        <p class="tile-detail">(t("Deleting a store stops it and removes every bucket \
-                             and everything they hold on this node, and every key stops working. \
-                             There is no undo."))</p>
+                        <p class="tile-detail">(t("Deletes its buckets, their files and their keys."))</p>
                     } @else if service.kind.is_managed() {
-                        <p class="tile-detail">(t("Deleting a database stops it and removes everything \
-                             it stored on this node. There is no undo and there is no backup — a \
-                             read-only copy is not one, because a deletion reaches it too."))</p>
+                        <p class="tile-detail">(t("Deletes its data and its read-only copies."))</p>
                     } @else {
-                        <p class="tile-detail">(t("Deleting a service stops its container and removes it, \
-                             and everything its volumes kept on this node. The images it was built \
-                             from stay in the registry."))</p>
+                        <p class="tile-detail">(t("Deletes its volumes. Its images stay in the registry."))</p>
                     }
                     <form method="post" action=(format!("{base}/delete")) class="stack">
                         <label for="confirm">(t("Type the name to confirm: "))(&service.slug)</label>

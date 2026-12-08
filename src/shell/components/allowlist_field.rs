@@ -81,8 +81,7 @@ fn textarea<'a>(id: &'a str, name: &'a str, list: &'a Allowlist) -> impl Rendera
     rsx! {
         <textarea id=(id) name=(name) autocomplete="off" rows="4" class="mono"
                   placeholder="203.0.113.5 office">(list.text())</textarea>
-        <p class="field-hint">(t("One address or range per line, and a note after it if you like. \
-             Empty lets nobody in. Everyone is 0.0.0.0/0 and ::/0, on two lines."))</p>
+        <p class="field-hint">(t("One address or range per line. Empty lets nobody in; 0.0.0.0/0 and ::/0 let in everyone."))</p>
     }
 }
 

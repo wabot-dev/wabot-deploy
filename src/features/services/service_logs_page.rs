@@ -84,10 +84,6 @@ pub fn render<'a>(page: &'a Logs<'a>) -> impl Renderable + 'a {
                     // what came before it. Nothing updated the sentence, so
                     // the page promised no history on the page that has one.
                     // Caught by Jorge reading it.
-                    <p class="tile-detail">(t("What this copy has written. A deployment marks \
-                         a line and carries on rather than starting the file again, so this \
-                         holds every run since the last rotation — and the ones before that \
-                         are in everything kept."))</p>
                 </div>
                 @if page.readable.len() > 1 {
                     <div class="row">
@@ -230,12 +226,9 @@ pub fn render<'a>(page: &'a Logs<'a>) -> impl Renderable + 'a {
                         // words. Repeating a guess under it would be this node
                         // explaining a machine it cannot see.
                     } @else if !page.kept {
-                        <p class="tile-detail">(t("This container was started before its output \
-                             was being kept. Deploy it again and it will \
-                             write from then on."))</p>
+                        <p class="tile-detail">(t("It started before its output was kept. Deploy it again to see it."))</p>
                     } @else if page.text.trim().is_empty() {
-                        <p class="tile-detail">(t("Nothing yet. A container that has only just \
-                             started may not have written anything."))</p>
+                        <p class="tile-detail">(t("Nothing yet."))</p>
                     }
                 </section>
             } @else if page.elsewhere {
@@ -245,9 +238,7 @@ pub fn render<'a>(page: &'a Logs<'a>) -> impl Renderable + 'a {
                 // is what renders.
                 <section class="card stack">
                     <p>(t("No copy of this service runs on this node."))</p>
-                    <p class="tile-detail">(t("A copy writes its log on the machine that runs it. This \
-                         node asks that machine for it — but it has not said which \
-                         machine yet, which it does on its next report."))</p>
+                    <p class="tile-detail">(t("Waiting for its node to report where the log is."))</p>
                 </section>
             } @else {
                 <section class="card stack">

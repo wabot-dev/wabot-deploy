@@ -22,7 +22,7 @@ pub fn render<'a>(page: &'a NewRedirectPage<'a>) -> impl Renderable + 'a {
             <label for="redirect-from">(t("From"))</label>
             <input id="redirect-from" name="hostname" type="text" autocomplete="off" class="mono"
                    placeholder="www.example.com" required autofocus>
-            <p class="field-hint">(t("The name to send away. It has to point at this node already, like any hostname: it gets a certificate of its own, so a browser reaches it before it is redirected."))</p>
+            <p class="field-hint">(t("It has to point at this node."))</p>
 
             <label for="redirect-to">(t("To"))</label>
             <select id="redirect-to" name="to">
@@ -30,7 +30,7 @@ pub fn render<'a>(page: &'a NewRedirectPage<'a>) -> impl Renderable + 'a {
                     <option value=(target)>(target)</option>
                 }
             </select>
-            <p class="field-hint">(t("Permanent (301), keeping the path and the query: www.example.com/blog?p=2 lands on example.com/blog?p=2."))</p>
+            <p class="field-hint">(t("Permanent (301). The path and the query are kept."))</p>
 
             <div class="actions">
                 <button type="submit">(t("Add redirect"))</button>

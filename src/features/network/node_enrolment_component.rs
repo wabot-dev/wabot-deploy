@@ -36,8 +36,7 @@ pub fn review_card<'a>(
                     (format!("{} is asking to be able to:", terms.name))
                 </p>
                 @if requires.is_empty() {
-                    <p class="tile-detail">(t("Nothing. It is handing this node an address on its \
-                         overlay and asking for nothing back."))</p>
+                    <p class="tile-detail">(t("Nothing."))</p>
                 } @else {
                     @for capability in &requires {
                         <label class="capability">
@@ -49,9 +48,7 @@ pub fn review_card<'a>(
                             </span>
                         </label>
                     }
-                    <p class="field-hint">(t("Untick anything you would rather not agree to. You can \
-                         revoke any of it later from this page, and this node \
-                         keeps working either way."))</p>
+                    <p class="field-hint">(t("All of it can be revoked later."))</p>
                 }
 
                 <p class="tile-detail">(format!("In return, {} lets this node:", terms.name))</p>
@@ -95,9 +92,6 @@ pub fn enrol_card(may_enrol: bool) -> impl Renderable {
                     <label for="name">(t("A note, if you want one"))</label>
                     <input id="name" name="name" type="text" autocomplete="off"
                            placeholder=(t("the box in the rack by the window"))>
-                    <p class="field-hint">(t("Only to tell one unspent token from another. The node \
-                         names itself when it joins, and that is the name this \
-                         console shows."))</p>
 
                     // Both lists are drawn from `Capability::ALL`, not
                     // written out. The *handler* has always read them by
@@ -138,30 +132,17 @@ pub fn enrol_card(may_enrol: bool) -> impl Renderable {
                             <span>(t(crate::shell::components::node_capabilities::asking(capability)))</span>
                         </label>
                     }
-                    <p class="field-hint">(t("Both lists travel inside the token and are shown on the \
-                         other machine before it is spent. Whoever holds it \
-                         accepts or refuses each one — so what is asked for here \
-                         is a request, not a setting."))</p>
+                    <p class="field-hint">(t("The other machine can refuse any of it."))</p>
 
-                    <p class="field-hint">(t("This mints a token carrying this node's address, its overlay \
-                         key and an address on the overlay for the new node. Joining \
-                         with it there records this node as an authority — which that \
-                         node can revoke at any time — and tells this one it arrived."))</p>
-                    <p class="field-hint">(t("The other machine calls back on this console's name. The token \
-                         carries the fingerprint of this node's own authority, so a \
-                         certificate it signed is trusted as well as a public one, and \
-                         anything else is refused rather than handed the token."))</p>
+                    <p class="field-hint">(t("It has to be able to reach this console's name."))</p>
                     <div class="actions">
                         <button type="submit">(t("Create join token"))</button>
                     </div>
                 </form>
             } @else {
                 <section class="card stack">
-                    <p>(t("This node has no address another one could call back on, so it \
-                         cannot enrol anybody yet."))</p>
-                    <p class="field-hint">(t("Set a domain on this node's own page. A joining node reaches it \
-                         over the same hostname this console is served on, so the other \
-                         machine has to be able to resolve it and reach it."))</p>
+                    <p>(t("Nodes join at this console's name, and it has none yet."))</p>
+                    <p class="field-hint">(t("Give this node a domain the other machine can reach."))</p>
                 </section>
             }
         </section>
@@ -212,19 +193,14 @@ pub fn join_card(joined: Option<&str>) -> impl Renderable + '_ {
             @if let Some(name) = joined {
                 <section class="card stack">
                     <p>(t("This node now takes instructions from "))(name)(".")</p>
-                    <p class="field-hint">(t("Only what it was granted, which is listed beside it below. \
-                         Revoking any of it takes effect here and immediately."))</p>
+                    <p class="field-hint">(t("Only what it was granted, listed below."))</p>
                 </section>
             }
             <form method="post" action="/network/join" class="card stack">
                 <label for="token">(t("Join token"))</label>
                 <input id="token" name="token" type="text" class="mono"
                        placeholder="wdj1.…" autocomplete="off" required>
-                <p class="field-hint">(t("From the network page of the node you are joining: invite a node \
-                     there, and it shows one token, once. Pasting it here does \
-                     what `wabot-deploy join` does in a terminal — this node records \
-                     that one as an authority and tells it so. The same token can be \
-                     pasted again if something goes wrong part-way."))</p>
+                <p class="field-hint">(t("Created on the other node: Nodes, Invite a node."))</p>
                 <div class="actions">
                     <button type="submit">(t("Join"))</button>
                 </div>

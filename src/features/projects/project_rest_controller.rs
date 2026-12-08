@@ -607,6 +607,35 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_tokens_nodes_pull_with_are_kept_apart_from_a_persons() {
+        use crate::domain::entities::push_token::PushToken;
+        let console = Console::new().await;
+        let admin = console.signed_in().await;
+        let project = projects::create(&console.database, "shipping")
+            .await
+            .expect("project");
+        let for_node = PushToken::name_for_node("nd-far");
+        for name in ["ci", &for_node] {
+            crate::infra::repositories::tokens::create(&console.database, &project.id, name, None)
+                .await
+                .expect("a token");
+        }
+        let page = console
+            .harness
+            .get("/projects/shipping/settings")
+            .header("cookie", &admin)
+            .send()
+            .await
+            .body;
+        assert!(!page.contains(&for_node), "{page}");
+        let (own, nodes) = page
+            .split_once("<summary>Used by nodes (1)")
+            .expect("apart");
+        assert!(own.contains("<td>ci</td>") && !own.contains("<td>nd-far</td>"));
+        assert!(nodes.contains("<td>nd-far</td>"), "{nodes}");
+    }
+
     /// Whoever makes a project owns it — otherwise a member would
     /// A push token used to ride to its page in the query string. That
     /// put the one secret this console ever shows into the address bar,
@@ -704,7 +733,10 @@ mod tests {
             !list.contains("href=\"/projects/new\""),
             "the button is gone: {list}"
         );
-        assert!(list.contains("owns nothing"), "and it says why: {list}");
+        assert!(
+            list.contains("only what other nodes place on it"),
+            "and it says why: {list}"
+        );
 
         let refused = console
             .harness
@@ -1599,12 +1631,8 @@ mod tests {
             .body;
 
         assert!(
-            page.contains("stops and removes every service"),
-            "{page:.0}"
-        );
-        assert!(
-            page.contains("its databases stored"),
-            "it does not say the databases' data goes"
+            page.contains("Deletes its services and everything they stored"),
+            "it does not say that what the services kept goes with them"
         );
         assert!(
             !page.contains("do that yourself"),

@@ -47,8 +47,7 @@ pub fn render<'a>(page: &'a Organisation<'a>) -> impl Renderable + 'a {
                      names hang off."))</p>
             } @else {
                 <p class="tile-detail">(t("It has no domain, so it has no console yet."))</p>
-                <p class="field-hint">(t("Its projects and its people exist; there is nowhere to \
-                     administer them from. Give it one in Settings."))</p>
+                <p class="field-hint">(t("Give it one in Settings, to administer it from."))</p>
             }
         </section>
 
@@ -59,16 +58,14 @@ pub fn render<'a>(page: &'a Organisation<'a>) -> impl Renderable + 'a {
                 // no administrator is one the operator has to hand over
                 // again, which is the whole reason the Owner tab can
                 // reach inside a frontier at all.
-                <p class="failure">(t("Nobody. Invite an administrator in Settings — until then \
-                     nothing inside this organisation can be changed by anybody."))</p>
+                <p class="failure">(t("Nobody, so nothing in it can be changed. Invite an administrator in Settings."))</p>
             } @else {
                 <div class="stack-sm">
                     @for owner in page.owners {
                         <p class="mono">(&owner.username)</p>
                     }
                 </div>
-                <p class="field-hint">(t("Its administrators. Who else is in it, and what they \
-                     reach, is theirs to decide from their own console."))</p>
+                <p class="field-hint">(t("Its administrators."))</p>
             }
         </section>
 
@@ -96,8 +93,6 @@ pub fn render<'a>(page: &'a Organisation<'a>) -> impl Renderable + 'a {
                         }
                     </tbody>
                 </table>
-                <p class="field-hint">(t("Listed, not managed. A project is administered from the \
-                     console it was made in."))</p>
             }
         </section>
     }

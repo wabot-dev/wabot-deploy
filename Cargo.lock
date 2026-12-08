@@ -3613,12 +3613,13 @@ dependencies = [
 
 [[package]]
 name = "wabot-feature-ui-controller"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43142ca15072373ff9f43234b21f4129d5f45ef2c8a523e7a41ef9f619c6fa06"
+checksum = "fdba40bdcb171f34454433ea71831d81494ec310329f0c6c25bcee467fb075f3"
 dependencies = [
  "async-trait",
  "axum",
+ "flate2",
  "hex",
  "parking_lot",
  "serde",

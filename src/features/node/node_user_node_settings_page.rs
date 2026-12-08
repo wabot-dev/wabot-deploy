@@ -194,7 +194,7 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
         @match &page.panel {
             Panel::Domain { cells, state, policy, domain, checked, passkeys_here } => {
                 @if *passkeys_here {
-                    <p class="note">(t("Passkeys answer for this name only. A new name leaves them unusable, and their owners need a sign-in link."))</p>
+                    <p class="note">(t("A new name leaves every passkey unusable, and their owners need a sign-in link."))</p>
                 }
                 (node_certificate::certificate_card(
                     cells, state, policy, domain.as_deref(), checked.as_deref()))
@@ -215,10 +215,7 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                         // The licence is named on the switch, never only in
                         // the documentation: running the engine is the
                         // operator's decision, and this is where they make it.
-                        <p class="field-hint">(t("A store runs Garage, an engine published under the \
-                             GNU AGPLv3, in a container of its own. Turning this on lets projects \
-                             here make stores; turning it off stops none that exist, and refuses \
-                             to start or make one."))</p>
+                        <p class="field-hint">(t("Runs Garage, under the GNU AGPLv3. Turned off, running stores keep running but none can be started or created."))</p>
                         <div class="actions">
                             <button class="btn btn-secondary" type="submit">(t("Save"))</button>
                         </div>
@@ -235,24 +232,16 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                         }
                         (allowlist_field::saved("console-allowlist", "console", t("This console"),
                             console))
-                        <p class="field-hint">(t("The console and its API, on this node's own names. \
-                             The other nodes of the network reach this one whatever it says. A list \
-                             that does not hold the address you are saving it from is refused: it \
-                             would lock you out."))</p>
+                        <p class="field-hint">(t("It has to include the address you are on now. The network's nodes always get in."))</p>
 
                         (allowlist_field::saved("registry-allowlist", "registry",
                             t("The registry under this node's name"), registry))
-                        <p class="field-hint">(t("Every /v2 path on this node's own names: what a \
-                             push and a pull reach. A node of the network that has called this one \
-                             is let in to pull the images it runs."))</p>
+                        <p class="field-hint">(t("Pushes and pulls. The network's nodes can always pull what they run."))</p>
 
                         (allowlist_field::saved("ssh-allowlist", "ssh", t("SSH"), ssh))
                         <p class="field-hint">(t("Its port, as sshd reports it: "))
                             <span class="mono">(ssh_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))</span></p>
-                        <p class="field-hint">(t("Empty closes it. A list applies to new connections: a \
-                             session already open stays open, so closing it from inside one does not \
-                             end it. If this and the console both shut you out, the machine's own \
-                             terminal — your provider's serial console — opens it again:"))</p>
+                        <p class="field-hint">(t("Empty closes SSH. Locked out? On the machine's own terminal:"))</p>
                         <code class="mono">"wabot-deploy allowlist ssh everyone"</code>
 
                         (allowlist_field::always_let_in())

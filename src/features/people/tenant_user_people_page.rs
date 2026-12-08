@@ -46,8 +46,6 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
             <h1>(t("People"))</h1>
             <a class="btn" href="/people/invite">(t("Invite somebody"))</a>
         </div>
-        <p class="tagline">(t("Everybody in this organisation. What they can reach is its \
-             projects and nothing else on this machine."))</p>
 
         @if let Some(message) = query_error {
             (layout::error_note(message))

@@ -53,7 +53,7 @@ pub fn placement_card<'a>(
         <section class="stack" id="placement">
             <div class="split">
                 <p class="card-label">(t("Where this runs"))</p>
-                <span class="who">(format!("{} replica(s)", placements.len()))</span>
+                <span class="who">(placements.len())" "(t("replica(s)"))</span>
             </div>
 
             <form method="post" action=(&action) class="card stack">
@@ -113,17 +113,7 @@ pub fn placement_card<'a>(
                         </select>
                     </div>
                 </div>
-                <p class="field-hint">(t("To move a copy, pick another node in its own row. The node for \
-                     new ones only places the copies a higher number adds."))</p>
-                <p class="field-hint">(t("A new copy is created on the node you pick, rather than here and \
-                     moved after — which would start a container on this machine and \
-                     stop it again for nothing. Removing takes the ones already thrown \
-                     out first, then the highest-numbered; the node running one is told \
-                     to stop it."))</p>
-                <p class="field-hint">(t("Wherever there is room spreads new copies across nodes that have \
-                     agreed to run this and have the memory for it, emptiest first. It \
-                     writes an ordinary row saying why, and never moves one you placed \
-                     yourself."))</p>
+                <p class="field-hint">(t("To move a copy, change the node in its row."))</p>
                 <div class="actions">
                     <button type="submit">(t("Save placement"))</button>
                 </div>
@@ -300,8 +290,7 @@ pub fn from_elsewhere_card<'a>(
     rsx! {
         <section class="card stack">
             <p class="card-label">(t("From another node"))</p>
-            <p>(t("This service is administered from the node that placed it here, and \
-                 nothing on this page will change it."))</p>
+            <p>(t("Managed from the node that placed it here."))</p>
             <dl class="kv">
                 <dt>(t("Placed by"))</dt>
                 <dd class="mono">(service.origin_node_id.as_deref().unwrap_or("—"))</dd>
@@ -336,22 +325,14 @@ pub fn from_elsewhere_card<'a>(
                     }
                 </tbody>
             </table>
-            <p class="field-hint">(t("The machine is yours: throwing it out is something you can always do, \
-                 and it is the only thing here that is."))</p>
         </section>
 
         <section class="card stack">
             <p class="card-label">(t("Throw it off this node"))</p>
             @if evicted {
-                <p>(t("Already thrown out. Its containers are stopped and the node that \
-                     placed it has been told — or will be, the next time it asks."))</p>
-                <p class="field-hint">(t("The rows stay because they are what carries that news. Removing \
-                     them here would leave the other node sending the same instruction \
-                     again."))</p>
+                <p>(t("Thrown out. The node that placed it knows, or will when it next asks."))</p>
             } @else {
-                <p>(t("Stops its containers here and tells the node that placed it to \
-                     stop asking. It cannot be undone from this side — that node \
-                     decides what happens next, and it may place it somewhere else."))</p>
+                <p>(t("Stops it here. The node that placed it may place it elsewhere."))</p>
                 <div>
                     (confirm(Confirm {
                         action: &format!("/projects/{}/services/{}/evict", project.slug, service.slug),

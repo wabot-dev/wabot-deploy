@@ -17,8 +17,6 @@ pub fn render<'a>(page: &'a NewProject<'a>) -> impl Renderable + 'a {
         <form method="post" action="/projects" class="card stack">
             <label for="name">(t("Name"))</label>
             <input id="name" name="name" type="text" autocomplete="off" required autofocus>
-            <p class="field-hint">(t("The slug is derived from the name, and it is what \
-                 hostnames and containerd labels are built from."))</p>
 
             <div class="actions">
                 <button type="submit">(t("Create project"))</button>

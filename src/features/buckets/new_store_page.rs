@@ -32,8 +32,7 @@ pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
         }
         @if !page.enabled {
             <section class="card stack">
-                <p class="tile-detail">(t("This node runs no stores of buckets. An administrator \
-                     turns them on in the node's settings, under Capabilities."))</p>
+                <p class="tile-detail">(t("Buckets are off on this node. An administrator turns them on, under Capabilities."))</p>
             </section>
         } @else {
             (wabot::ui::hypertext::island_bare("fields", rsx! {

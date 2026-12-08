@@ -35,7 +35,7 @@ pub fn head(title_text: &str) {
     link([
         ("rel", "icon"),
         ("type", "image/png"),
-        ("href", &format!("{}/favicon.png", assets::MOUNT)),
+        ("href", &assets::href("favicon.png")),
     ]);
 }
 

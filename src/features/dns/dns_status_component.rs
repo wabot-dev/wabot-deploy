@@ -16,13 +16,13 @@ pub fn status_card<'a>(
                 <p class="tile-detail">
                     <span class="badge"><span class="dot dot-info"></span>(t("Off"))</span>
                     " "
-                    (t("It needs a domain that resolves here first: a name server the world cannot reach is one nobody can ask."))
+                    (t("This node needs a domain that resolves here first."))
                 </p>
             } @else if !provides {
                 <p class="tile-detail">
                     <span class="badge"><span class="dot dot-info"></span>(t("Off"))</span>
                     " "
-                    (t("Zones can be prepared, and none is answered until Answer DNS is turned on for this node."))
+                    (t("Zones can be prepared, but none is answered until this is turned on."))
                 </p>
                 <p><a href="/node/allows">(t("Turn it on in Capabilities"))</a></p>
             } @else if !has_zones || listening.is_empty() {

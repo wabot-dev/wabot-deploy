@@ -39,9 +39,7 @@ pub fn render<'a>(page: &'a Organisations<'a>) -> impl Renderable + 'a {
         @if page.cards.is_empty() {
             <section class="card stack">
                 <p>(t("This node is not shared out to anybody yet."))</p>
-                <p class="field-hint">(t("An organisation has its own projects, its own people and \
-                     its own console. What stays this node's is the machine underneath \
-                     it."))</p>
+                <p class="field-hint">(t("An organisation has its own projects, people and console on this node."))</p>
             </section>
         } @else {
             <div class="grid">

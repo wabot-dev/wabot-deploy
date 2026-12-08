@@ -154,8 +154,7 @@ pub fn push_target<'a>(push: &'a Option<Push>, tokens: &'a str) -> impl Renderab
                 // said "after docker login with a push token from the
                 // project page" and left somebody to find that page.
                 <p class="field-hint">
-                    (t("An example of how to push to this service. First you have to log in with \
-                        a token, which you can generate in"))
+                    (t("Log in first, with a token from"))
                     (" ")
                     <a href=(tokens)>(t("the project's settings"))</a>
                     (".")
@@ -170,14 +169,10 @@ pub fn push_target<'a>(push: &'a Option<Push>, tokens: &'a str) -> impl Renderab
             // headed "what to push at" with nothing under it is one
             // somebody reads as broken rather than as not applicable.
             @if matches!(push, Some(Push::Pinned)) {
-                <p class="field-hint">(t("This service is pinned to one image by digest, which \
-                     names bytes rather than a name a push can move. Give it a tag above for \
-                     pushes to reach it."))</p>
+                <p class="field-hint">(t("Pinned to an image by digest, so a push does not change it. Give it a tag above."))</p>
             }
             @if matches!(push, Some(Push::Nameless)) {
-                <p class="field-hint">(t("This node has no domain, so its registry has no name a \
-                     client could dial. Give the node one in its settings, and the command to \
-                     push here appears."))</p>
+                <p class="field-hint">(t("Nothing can be pushed here until this node has a domain."))</p>
             }
         </div>
     }
@@ -230,13 +225,10 @@ pub fn push_example(push: &Push, auto_deploy: bool, settings: &str) -> impl Rend
                 // tells somebody to push an image to "this repository",
                 // and until something changes there is none.
                 @if matches!(push, Push::Elsewhere(_)) {
-                    <p class="field-hint">(t("This service runs an image from another registry. \
-                         A push to its own repository here lands on it all the same, and from \
-                         then on it runs what was pushed."))</p>
+                    <p class="field-hint">(t("It runs an image from another registry, until something is pushed here."))</p>
                 }
                 @if !commands.is_empty() {
-                    <p class="field-hint">(t("From the directory with the Dockerfile, after \
-                         docker login with a push token from the project page."))</p>
+                    <p class="field-hint">(t("Log in first, with a push token from the project's settings."))</p>
                     <div class="dsn-line">
                         <pre class="dsn-value" data-copy
                              data-copy-label=(copy) data-copied-label=(copied)>(&commands)</pre>
@@ -244,26 +236,19 @@ pub fn push_example(push: &Push, auto_deploy: bool, settings: &str) -> impl Rend
                 }
                 @if landing {
                     @if auto_deploy {
-                        <p class="field-hint">(t("The push deploys it. Any other tag is stored and \
-                             changes nothing here."))</p>
+                        <p class="field-hint">(t("The push deploys it. Other tags change nothing."))</p>
                     } @else {
-                        <p class="field-hint">(t("The push appears above as a release, and waits for \
-                             somebody to deploy it. Any other tag is stored and changes nothing \
-                             here."))</p>
+                        <p class="field-hint">(t("The push waits above to be deployed. Other tags change nothing."))</p>
                     }
                 }
                 @if matches!(push, Push::Pinned) {
-                    <p class="field-hint">(t("This service is pinned to one image by digest, \
-                         which names bytes rather than a name a push can move. Give it a tag in \
-                         settings for pushes to reach it."))</p>
+                    <p class="field-hint">(t("Pinned to an image by digest, so a push does not change it."))</p>
                     <p class="field-hint">
                         <a href=(&settings)>(t("Change the image in settings"))</a>
                     </p>
                 }
                 @if matches!(push, Push::Nameless) {
-                    <p class="field-hint">(t("This node has no domain, so its registry has no \
-                         name a client could dial. Give the node one in its settings, and the \
-                         command to push here appears."))</p>
+                    <p class="field-hint">(t("Nothing can be pushed here until this node has a domain."))</p>
                 }
             </div>
         </details>

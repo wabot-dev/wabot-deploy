@@ -65,10 +65,7 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
                     <dd class="mono">"<bucket>."(domain)</dd>
                 }
             </dl>
-            <p class="field-hint">(t("A client given the endpoint reaches a bucket either at its own name \
-                 or as the first part of the path, whichever it builds — aws and boto3 build the path, \
-                 the JavaScript SDK the name — and both work. It needs the endpoint and the region and \
-                 nothing else:"))</p>
+            <p class="field-hint">(t("A client needs the endpoint and the region:"))</p>
             <table>
                 <tbody>
                     <tr><td>"aws"</td><td class="mono">"aws configure set region "(garage::REGION)"; aws s3 ls --endpoint-url "(endpoint)</td></tr>
@@ -77,15 +74,8 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
                     <tr><td>"rclone"</td><td class="mono">"provider = Other, endpoint = "(endpoint)", region = "(garage::REGION)</td></tr>
                 </tbody>
             </table>
-            <p class="field-hint">(t("Requests are signed with signature version 4 only. One signed the \
-                 old way, version 2, is refused with Amazon's own answer: The authorization mechanism \
-                 you have provided is not supported. boto3 presigns that way only in Amazon's oldest \
-                 regions, us-east-1 among them; told this region, it signs with version 4 by itself. A \
-                 request signed for another region is answered with this one: aws and boto3 sign it \
-                 again by themselves, and any other client, or a presigned URL, is refused."))</p>
-            <p class="field-hint">(t("The JavaScript SDK puts the checksum of an empty body into a \
-                 presigned upload, so anything uploaded to it is refused as not matching. \
-                 requestChecksumCalculation above is what stops it."))</p>
+            <p class="field-hint">(t("Only signature version 4 is accepted, for this region."))</p>
+            <p class="field-hint">(t("Without requestChecksumCalculation, the JavaScript SDK's presigned uploads are refused."))</p>
         </section>
 
         <section class="card stack" id="buckets">
@@ -105,12 +95,10 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
                     <p class="tile-detail"><span class="mono">(node)</span>(t(" has not reported what each bucket holds yet."))</p>
                 }
             } @else if !page.running {
-                <p class="tile-detail">(t("The store is not running, so what each bucket holds cannot \
-                     be asked, and keys cannot be made."))</p>
+                <p class="tile-detail">(t("The store is not running: sizes are unknown and keys cannot be created."))</p>
             }
             @if page.buckets.is_empty() {
-                <p class="tile-detail">(t("None yet. A bucket holds objects under keys, and is reached \
-                     with a key of its own."))</p>
+                <p class="tile-detail">(t("None yet."))</p>
             } @else {
                 <table>
                     <tbody>

@@ -183,22 +183,14 @@ impl Strings {
 /// What going back means for a database whose log is not kept: a
 /// restore lands on a backup, and the card says so rather than measuring
 /// an archive that does not exist.
-pub fn backups_only_card(engine: Engine) -> impl Renderable {
+pub fn backups_only_card() -> impl Renderable {
     rsx! {
         <section class="card stack" id="recovery">
             <div class="split">
                 <p class="card-label">(t("Going back"))</p>
                 <span class="badge">(t("Backups only"))</span>
             </div>
-            @if engine == Engine::Valkey {
-                <p class="field-hint">(t("A backup is a snapshot of everything it holds, so a \
-                     restore reaches the moment one was taken and nothing between two of them. \
-                     The node's Backup tab is where they are scheduled, or taken now."))</p>
-            } @else {
-                <p class="field-hint">(t("MySQL's binary log is not kept, so a restore reaches the \
-                     moment a backup was taken and nothing between two of them. The node's Backup \
-                     tab is where they are scheduled, or taken now."))</p>
-            }
+            <p class="field-hint">(t("A restore goes back to a backup. They are taken on the node's Backup tab."))</p>
         </section>
     }
 }
@@ -212,9 +204,7 @@ pub fn cache_card() -> impl Renderable {
                 <p class="card-label">(t("Going back"))</p>
                 <span class="badge">(t("Keeps nothing"))</span>
             </div>
-            <p class="field-hint">(t("It is a cache: nothing it holds is written to disk, a \
-                 restart empties it, and no backup includes it. When it is full it drops what \
-                 was used least long ago."))</p>
+            <p class="field-hint">(t("A cache: a restart empties it and no backup includes it."))</p>
         </section>
     }
 }
@@ -229,9 +219,7 @@ pub fn kept_elsewhere_card(node: &str) -> impl Renderable + '_ {
                 <p class="card-label">(t("Going back"))</p>
                 <span class="badge">(t("Kept elsewhere"))</span>
             </div>
-            <p class="field-hint">(t("It runs on "))<span class="mono">(node)</span>(t(", which \
-                 archives its log and takes its backups: a backup run there includes it, \
-                 and that is where its window is and where it is restored from."))</p>
+            <p class="field-hint">(t("It runs on "))<span class="mono">(node)</span>(t(", which takes its backups. It is restored from there."))</p>
         </section>
     }
 }
@@ -289,40 +277,27 @@ pub fn window_card<'a>(
                     (t("Postgres has finished "))<span class="mono">(waiting.segments)</span>
                     (t(" segments of its log that the archive has not taken, the oldest at "))
                     <span class="mono">(crate::shell::layouts::layout::exactly(waiting.since.unwrap_or_default()))</span>
-                    (t(". It keeps every one until the archive command succeeds, so the disk \
-                         fills for as long as this lasts. The database's log says why the command \
-                         fails."))
+                    (t(". The disk fills until this is fixed; the database's log says why."))
                 </p>
             }
 
             @match window {
                 Window::NotKeeping => {
-                    <p class="field-hint">(t("This node is not keeping the write-ahead log, so a \
-                         restore reaches the moment of a backup and no further. The switch is \
-                         on the node's Backup tab."))</p>
+                    <p class="field-hint">(t("A restore goes back to a backup. Any minute needs the switch on the node's Backup tab."))</p>
                 }
                 // The one that looks like it is working.
                 Window::NoAnchor => {
                     @if let Some(destination) = elsewhere {
-                        <p class="field-hint">(t("The log is being kept and no backup is on this \
-                             machine — which is what a destination means: they are sent to "))
-                            <span class="mono">(destination)</span>
-                            (t(" and the local copy is removed once the transfer succeeds. The \
-                             restore looks there, so this window is the log's reach and \
-                             not the whole answer."))</p>
+                        <p class="field-hint">(t("The log is kept here. Backups are sent to "))
+                            <span class="mono">(destination)</span></p>
                     } @else {
-                        <p class="field-hint">(t("The log is being kept and there is no backup to \
-                             replay it onto. A base backup is what the log is applied to, so \
-                             until one is taken this recovers nothing at all — the disk is being \
-                             spent on something nothing can use. The node's Backup tab is where \
-                             one is scheduled, or taken now."))</p>
+                        <p class="field-hint">(t("There is no backup to start from. Take one on the node's Backup tab."))</p>
                     }
                 }
                 Window::OnlyTheBackup { at } => {
                     <p class="field-hint">
                         (t("A backup from "))<span class="mono">(crate::shell::layouts::layout::exactly(*at))</span>
-                        (t(", and no log after it yet. A minute of writes is what produces the \
-                             first segment."))
+                        (t(", and no log after it yet."))
                     </p>
                 }
                 Window::Between { from, to, gap } => {
@@ -335,14 +310,7 @@ pub fn window_card<'a>(
                     // archived afterwards is being kept and cannot be
                     // reached.
                     @if *gap {
-                        <p class="field-hint">(t("A segment is missing, so the window ends where \
-                             it does rather than at the newest thing archived — recovery stops \
-                             at the gap. What is kept after it cannot be reached. Taking a \
-                             backup now starts a whole window again."))</p>
-                    } @else {
-                        <p class="field-hint">(t("The later end is the last segment archived, \
-                             not the current moment: a segment closes a minute or two after \
-                             the one before it."))</p>
+                        <p class="field-hint">(t("Part of the log is missing, and nothing after it can be restored. A new backup starts over."))</p>
                     }
                 }
             }
@@ -483,9 +451,7 @@ pub fn name_card<'a>(action: &'a str, name: &'a str, pool: &'a str) -> impl Rend
                        class="mono" value=(name) required>
                 <p class="field-hint">
                     (t("The read pool answers at "))<span class="mono">(pool)</span>
-                    (t(" — the same name with -ro in its first label. Changing this \
-                         reissues the certificate and rewrites the names inside every \
-                         container of this project."))
+                    (t(". Changing the name reissues the certificate."))
                 </p>
                 <div class="actions">
                     <button class="btn btn-secondary" type="submit">(t("Save name"))</button>
@@ -529,7 +495,7 @@ pub fn certificate_card<'a>(
             // the same question about a different name.
             <dl class="kv">
                 <dt>(t("Issuer"))</dt>
-                <dd>(&cells.issuer)</dd>
+                <dd>(crate::shell::components::node_certificate::issuer_word(&cells.issuer))</dd>
                 <dt>(t("Renews in"))</dt>
                 <dd>(&cells.renews)</dd>
             </dl>
@@ -539,18 +505,12 @@ pub fn certificate_card<'a>(
 
             (crate::shell::components::node_certificate::certificate_source_form(action, policy, acme))
             @if signs_here {
-                <p class="field-hint">(t("This node signs it, so a client has to be given the \
-                     authority before it can verify anything. A container gets it at \
-                     /etc/wabot/ca.crt; anything else needs the file."))</p>
+                <p class="field-hint">(t("Clients need this node's authority to verify it. Containers have it at /etc/wabot/ca.crt."))</p>
                 <div class="actions">
                     <a class="btn btn-secondary btn-sm" href="/ca.crt" download>
                         (t("Download the authority"))
                     </a>
                 </div>
-            } @else {
-                <p class="field-hint">(t("A public authority signs it, so any client verifies it \
-                     with the trust store it already has — the connection string needs no \
-                     certificate of its own."))</p>
             }
         </section>
     }
@@ -591,13 +551,8 @@ pub fn published_card<'a>(
                     <dt>(t("Reachable at"))</dt>
                     <dd class="mono">(name)(":")(port.to_string())</dd>
                 </dl>
-                <p class="field-hint">(t("The node chose the port, so it cannot collide with \
-                     another database's. It survives a redeployment and changes only if you \
-                     turn this off and on again."))</p>
             } @else {
-                <p class="field-hint">(t("Nothing outside this node can reach it until it is \
-                     published. Publishing opens a port on every interface of this node and \
-                     maps it to the primary."))</p>
+                <p class="field-hint">(t("Publishing opens a port on this node."))</p>
             }
 
             @if let Some(port) = host_port {
@@ -707,15 +662,10 @@ pub fn connection_block(strings: &Strings, published: Option<u16>) -> impl Rende
                 // database is a hint that goes stale on its own.
                 @if let Some(port) = published {
                     <p class="field-hint">
-                        (t("These reach it from inside the project, on any node holding a \
-                             copy. From outside the node it answers on the published port, \
-                             "))<span class="mono">(port.to_string())</span>(t(" — same name, \
-                             same certificate."))
+                        (t("From inside the project. From outside, use port "))<span class="mono">(port.to_string())</span>
                     </p>
                 } @else {
-                    <p class="field-hint">(t("These reach it from inside the project, on any \
-                         node holding a copy. From outside, nothing answers until a port is \
-                         published below."))</p>
+                    <p class="field-hint">(t("From inside the project. From outside, publish a port below."))</p>
                 }
             </div>
         </details>

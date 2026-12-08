@@ -31,7 +31,7 @@ pub fn render<'a>(page: &'a ZonePage<'a>) -> impl Renderable + 'a {
         }
         <p class="tile-detail">
             @if !zone.provides_dns {
-                (t("No node is answering for it yet. The operator of this node turns DNS on; until then the records are kept and nothing is answered."))
+                (t("No node answers for it yet. DNS is off on this node."))
             } @else if zone.answered_here {
                 (t("This node is answering for it."))
             } @else {
@@ -51,7 +51,7 @@ pub fn render<'a>(page: &'a ZonePage<'a>) -> impl Renderable + 'a {
         @if zone.editable {
             <section class="card stack">
                 <p class="card-label">(t("Delete this zone"))</p>
-                <p class="field-hint">(t("Every record goes with it, and these nodes stop answering for the domain. Resolvers keep what they were told until it expires."))</p>
+                <p class="field-hint">(t("Deletes its records, and these nodes stop answering for the domain."))</p>
                 <form method="post" action=(format!("{here}/delete")) class="stack">
                     <label for="confirm">(t("Type the name to confirm: "))(&zone.name)</label>
                     <input id="confirm" name="confirm" type="text" autocomplete="off"

@@ -50,14 +50,7 @@ pub fn backup_card<'a>(
                     <input id="backup-destination" name="destination" type="text"
                            autocomplete="off" class="mono" value=(&destination)
                            placeholder=(default_destination)>
-                    <p class="field-hint">(t("A directory on this machine, ssh://[user@]host/path, \
-                         or s3://bucket/prefix. Leave it empty and the copy stays here, in the \
-                         path the field shows — which protects against nothing that has ever \
-                         happened to a disk."))</p>
-                    <p class="field-hint">(t("SSH uses this machine's own keys and needs nothing \
-                         stored. S3 needs its credentials in config.toml, which is deliberate: a \
-                         key that can read every backup in the network must not be inside the \
-                         thing being backed up."))</p>
+                    <p class="field-hint">(t("A directory here, ssh://[user@]host/path or s3://bucket/prefix. Empty keeps them on this machine."))</p>
 
                     <label for="backup-cadence">(t("How often"))</label>
                     <select id="backup-cadence" name="cadence">
@@ -96,7 +89,7 @@ pub fn backup_card<'a>(
                         </select>
                     </div>
                     <div class="stack" data-when="cadence">
-                        <label for="backup-hour">(t("At"))</label>
+                        <label for="backup-hour">(t("At (UTC)"))</label>
                         <select id="backup-hour" name="hour">
                             @for hour in 0..24u8 {
                                 @if plan.hour == hour {
@@ -110,19 +103,11 @@ pub fn backup_card<'a>(
                                 }
                             }
                         </select>
-                        <p class="field-hint">(t("UTC, which is what the node keeps. An hour \
-                             chosen in your own zone would be somebody else's afternoon, and a \
-                             copy of every database is not what a busy hour needs."))</p>
                     </div>
 
-                    <label for="backup-keep">(t("Kept for"))</label>
+                    <label for="backup-keep">(t("Kept for (days)"))</label>
                     <input id="backup-keep" name="keep_days" type="text" inputmode="numeric"
                            autocomplete="off" value=(&keep_days) placeholder="7">
-                    <p class="field-hint">(t("Days. Everything inside the window costs disk and \
-                         everything outside it is gone — an hourly pass drops the backups that \
-                         have expired, and the log no surviving backup needs. The oldest one is \
-                         kept until a newer one can anchor the window, so it is never shorter \
-                         than it says."))</p>
 
                     <label class="capability">
                         @if archiving {
@@ -132,13 +117,7 @@ pub fn backup_card<'a>(
                         }
                         <span>
                             <strong>(t("Keep the write-ahead log"))</strong>
-                            <span class="tile-detail">(t("Lets a database be restored to any \
-                                 minute, rather than only to the moment of a backup. It costs \
-                                 disk — a segment a minute per database, compressed — and it \
-                                 takes effect at each database's next deployment."))</span>
-                            <span class="tile-detail">(t("It reaches back to the oldest backup \
-                                 and no further: the log is replayed onto one, so without a \
-                                 backup to anchor it this keeps disk nothing can use."))</span>
+                            <span class="tile-detail">(t("Restore a database to any minute since the oldest backup. Uses more disk, from each database's next deployment."))</span>
                         </span>
                     </label>
 
@@ -206,12 +185,9 @@ pub fn bucket_card<'a>(
                         }
                     </span>
                 </div>
-                <p class="field-hint">(t("For any storage that speaks the S3 protocol — Amazon, \
-                     Backblaze, Wasabi, DigitalOcean, MinIO, Ceph. They are kept in "))
+                <p class="field-hint">(t("Kept in "))
                     <span class="mono">(config_path)</span>
-                    (t(", never in this node's database: a key that can read every backup in the \
-                     network must not be inside the thing being backed up. A backup holds the \
-                     database, the volumes and the images — it does not hold that file."))</p>
+                    (t(". Backups do not include them."))</p>
 
                 <label for="s3-key">(t("Access key id"))</label>
                 <input id="s3-key" name="access_key_id" type="text" autocomplete="off"
@@ -225,32 +201,19 @@ pub fn bucket_card<'a>(
                 <input id="s3-secret" name="secret_access_key" type="password"
                        autocomplete="new-password" class="mono" value="">
                 @if stored.is_some() {
-                    <p class="field-hint">(t("Stored. Leave this empty to keep it — it is never \
-                         shown again, here or anywhere else."))</p>
-                } @else {
-                    <p class="field-hint">(t("Whatever the provider generated. It is written to \
-                         the file above and never rendered back."))</p>
+                    <p class="field-hint">(t("Empty keeps the stored one."))</p>
                 }
 
                 <label for="s3-region">(t("Region"))</label>
                 <input id="s3-region" name="region" type="text" autocomplete="off" class="mono"
                        value=(&region) placeholder="us-east-1">
-                <p class="field-hint">(t("Part of the signature, so a wrong one is a refused \
-                     request rather than a slow one. Providers that have no regions still want \
-                     the one they document — often us-east-1."))</p>
 
                 <label for="s3-endpoint">(t("Endpoint"))</label>
                 <input id="s3-endpoint" name="endpoint" type="text" autocomplete="off"
                        class="mono" value=(&endpoint)
                        placeholder="https://s3.us-west-004.backblazeb2.com">
-                <p class="field-hint">(t("Empty for Amazon's own S3. For anything else, the URL \
-                     the provider gives you — and with one set, buckets are addressed as a path \
-                     rather than a subdomain, which is what MinIO and most of the others \
-                     want."))</p>
+                <p class="field-hint">(t("Empty for Amazon."))</p>
 
-                <p class="field-hint">(t("Saving asks the bucket to list what it holds, when the \
-                     destination above is one — the same call a backup starts with, so a key \
-                     that saves is a key that works."))</p>
 
                 <div class="actions">
                     <button type="submit">(t("Save"))</button>
@@ -262,9 +225,9 @@ pub fn bucket_card<'a>(
             // not depend on what is typed beside it.
             @if stored.is_some() {
                 <form method="post" action="/node/backups/credentials/forget" class="card stack">
-                    <p class="field-hint">(t("Removing them takes the section out of the file. \
-                         Nothing else about the plan changes — and backups to a bucket stop \
-                         working, which is why this is refused while the destination is one."))</p>
+                    @if in_use {
+                        <p class="field-hint">(t("In use: the backups go to a bucket."))</p>
+                    }
                     <div class="actions">
                         @if in_use {
                             <button class="btn btn-secondary" type="submit" disabled>
@@ -300,11 +263,6 @@ pub fn backup_state_card<'a>(
     // with a daily backup would otherwise render a table nobody scrolls.
     let showing: Vec<&(std::path::PathBuf, crate::infra::backup::Manifest)> =
         taken.iter().take(10).collect();
-    let remote = plan
-        .destination
-        .as_deref()
-        .and_then(|text| crate::infra::backup::destination::Destination::parse(text).ok())
-        .is_some_and(|destination| destination.is_remote());
 
     rsx! {
         <section class="card stack">
@@ -366,15 +324,11 @@ pub fn backup_state_card<'a>(
                 <p class="form-error">
                     <strong>(t("The last attempt did not work: "))</strong>(reason)
                 </p>
-                <p class="field-hint">(t("A slot gets one attempt: a copy of every database \
-                     retried every few minutes is a machine that stops answering. Fix what it \
-                     names and press Back up now, or wait for the next one."))</p>
+                <p class="field-hint">(t("It is not tried again until the next one, or Back up now."))</p>
             }
 
             @if showing.is_empty() {
-                <p class="note">(t("Nothing on this machine. A backup taken here and sent \
-                     somewhere else leaves nothing behind, which is the point — this list is \
-                     what is still on this disk."))</p>
+                <p class="note">(t("None on this machine."))</p>
             } @else {
                 <table>
                     <thead>
@@ -394,11 +348,6 @@ pub fn backup_state_card<'a>(
                     <p class="note">(t("Showing the newest "))(showing.len().to_string())
                         (t(" of "))(taken.len().to_string())(t(" on this disk."))</p>
                 }
-            }
-            @if remote {
-                <p class="note">(t("The copies are sent away and the local staging directory is \
-                     removed when the transfer succeeds, so this list is not what the \
-                     destination holds."))</p>
             }
         </section>
     }

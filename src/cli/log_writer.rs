@@ -205,7 +205,7 @@ mod tests {
     /// five times and the reason no guard here names its inputs.
     #[test]
     fn the_console_quotes_the_same_number_it_writes() {
-        let wanted = format!("{PREFIX_BYTES} bytes on every line");
+        let wanted = format!("{PREFIX_BYTES} bytes per line");
         let mut read = 0;
         let mut found = false;
         for path in crate::tree::rust_files(&["src/shell", "src/web", "src/features"]) {

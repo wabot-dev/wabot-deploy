@@ -57,9 +57,7 @@ pub fn quota_card<'a>(tenant: &'a Tenant, charged: &'a Charged) -> impl Renderab
             // is what a quota on an organisation has to mean — a ceiling
             // that only counted this machine would be one somebody
             // steps over by placing a copy on the next node.
-            <p class="field-hint">(t("Summed over every copy of every service, on this node and \
-                 on any other that runs one. What a service may take is what counts — the \
-                 ceiling is the reservation."))</p>
+            <p class="field-hint">(t("Summed over every copy, on every node."))</p>
 
             (row(t("Memory"), crate::infra::node::memory::human(charged.memory),
                  tenant.quota_memory.map(crate::infra::node::memory::human),

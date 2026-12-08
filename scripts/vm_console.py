@@ -4,8 +4,9 @@
 Every form is read off the page it is on and posted with exactly the
 fields a script-less browser would send — the checkboxes that are ticked,
 the option that is selected, and the name and value of the button pressed.
-That is the point: the console's rule is that it works without JavaScript,
-and a test that hand-built its POST bodies would test a form nobody has.
+That is the point: a test that hand-built its POST bodies would test a form
+nobody has. What a script would hide is posted too, so leave a field out
+with `-name` when the choice made would have hidden it.
 
     scripts/vm_console.py setup <token> <username> <password>
     scripts/vm_console.py signin <username> <password>

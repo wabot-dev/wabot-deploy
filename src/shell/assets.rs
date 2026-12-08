@@ -17,8 +17,10 @@ use wabot::ui::{EmbeddedAsset, EmbeddedAssets};
 /// might later route.
 pub const MOUNT: &str = "/_wabot/assets";
 
-/// Where a page asks for one of them, by version: a page open since before
-/// an update is told by this that what it loaded is not what is served.
+/// Where a page asks for one of them, by version: a browser keeps it for
+/// good, and a page open since before an update is told by this that what it
+/// loaded is not what is served. A font carries its version in its name,
+/// because the stylesheet that asks for it is not written by a page.
 pub fn href(path: &str) -> String {
     format!("{MOUNT}/{path}?v={}", env!("WABOT_ASSET_HASH"))
 }
@@ -30,12 +32,11 @@ macro_rules! asset {
             bytes: include_bytes!(concat!("../../assets/", $path)),
             content_type: $type,
             // A hash of the assets, from `build.rs`. It used to be the
-            // crate version, which does not move when the assets do —
-            // and these are served `must-revalidate`, so every browser
-            // that had seen an earlier build of the same version asked,
-            // was told 304, and kept the stale file. A feature worked on
-            // the server and did nothing in the page, with no error
-            // anywhere. `env!` because `concat!` needs a literal.
+            // crate version, which does not move when the assets do, and
+            // every browser that had seen an earlier build of the same
+            // version kept the stale file: a feature worked on the server
+            // and did nothing in the page, with no error anywhere. `env!`
+            // because `concat!` needs a literal.
             etag: concat!("\"", env!("WABOT_ASSET_HASH"), "-", $path, "\""),
         }
     };
@@ -68,11 +69,11 @@ macro_rules! asset {
 /// | Bold (700) | the `h1` |
 /// | Mono Regular | `dl.kv dd`, `pre code` |
 pub const PRELOAD_FONTS: &[&str] = &[
-    "fonts/Geist-Regular.woff2",
-    "fonts/Geist-Medium.woff2",
-    "fonts/Geist-SemiBold.woff2",
-    "fonts/Geist-Bold.woff2",
-    "fonts/GeistMono-Regular.woff2",
+    "fonts/Geist-Regular.12e7c80de776.woff2",
+    "fonts/Geist-Medium.ed653645d0ea.woff2",
+    "fonts/Geist-SemiBold.162dcce19c89.woff2",
+    "fonts/Geist-Bold.25c8b03dbf96.woff2",
+    "fonts/GeistMono-Regular.67b27e8a7539.woff2",
 ];
 
 pub const ASSETS: EmbeddedAssets = &[
@@ -81,12 +82,12 @@ pub const ASSETS: EmbeddedAssets = &[
     asset!("console.js", "text/javascript; charset=utf-8"),
     asset!("wabot-logo.png", "image/png"),
     asset!("favicon.png", "image/png"),
-    asset!("fonts/Geist-Regular.woff2", "font/woff2"),
-    asset!("fonts/Geist-Medium.woff2", "font/woff2"),
-    asset!("fonts/Geist-SemiBold.woff2", "font/woff2"),
-    asset!("fonts/Geist-Bold.woff2", "font/woff2"),
-    asset!("fonts/GeistMono-Regular.woff2", "font/woff2"),
-    asset!("fonts/GeistMono-Medium.woff2", "font/woff2"),
+    asset!("fonts/Geist-Regular.12e7c80de776.woff2", "font/woff2"),
+    asset!("fonts/Geist-Medium.ed653645d0ea.woff2", "font/woff2"),
+    asset!("fonts/Geist-SemiBold.162dcce19c89.woff2", "font/woff2"),
+    asset!("fonts/Geist-Bold.25c8b03dbf96.woff2", "font/woff2"),
+    asset!("fonts/GeistMono-Regular.67b27e8a7539.woff2", "font/woff2"),
+    asset!("fonts/GeistMono-Medium.b016f0d4235f.woff2", "font/woff2"),
 ];
 
 #[cfg(test)]
@@ -126,12 +127,12 @@ mod tests {
     #[test]
     fn the_unused_face_is_not_preloaded() {
         assert!(
-            !PRELOAD_FONTS.contains(&"fonts/GeistMono-Medium.woff2"),
+            !PRELOAD_FONTS.contains(&"fonts/GeistMono-Medium.b016f0d4235f.woff2"),
             "nothing on the home page renders in mono medium"
         );
     }
 
-    /// The stylesheet asks for `fonts/Geist-Regular.woff2` and friends
+    /// The stylesheet asks for `fonts/Geist-Regular.12e7c80de776.woff2` and friends
     /// by relative path. A missing one is a 404 the browser papers
     /// over with a fallback face — the page still renders, slightly
     /// wrong, and nobody notices until someone looks closely.
@@ -159,6 +160,20 @@ mod tests {
             assert!(
                 shipped.contains(&referenced),
                 "the stylesheet asks for {referenced}, which is not compiled in"
+            );
+        }
+    }
+
+    /// What a browser keeps for ever has to be renamed when it changes.
+    #[test]
+    fn a_font_is_named_for_what_it_holds() {
+        use sha2::{Digest, Sha256};
+        for asset in ASSETS.iter().filter(|asset| asset.path.ends_with(".woff2")) {
+            let hash = format!("{:x}", Sha256::digest(asset.bytes));
+            assert!(
+                asset.path.ends_with(&format!(".{}.woff2", &hash[..12])),
+                "{} holds {hash}",
+                asset.path
             );
         }
     }

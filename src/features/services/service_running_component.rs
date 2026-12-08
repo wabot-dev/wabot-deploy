@@ -61,7 +61,7 @@ pub fn running_card<'a>(
             <div class="split">
                 <p class="card-label">(t("Where this runs"))</p>
                 <span class="who">
-                    (format!("{} replica(s)", live.len()))
+                    (live.len())" "(t("replica(s)"))
                     @if here > 0 {
                         (" · ")(crate::infra::node::memory::human(here))(t(" here"))
                     }
@@ -134,12 +134,6 @@ pub fn running_card<'a>(
                         }
                     </tbody>
                 </table>
-                @if live.iter().any(|replica| !replica.is_here()) {
-                    <p class="field-hint">(t("A copy here is measured every couple of seconds; \
-                         one on another node is measured by that node, across the interval it \
-                         reports on. The same unit, and the second is the smoother of the \
-                         two."))</p>
-                }
             </div>
         </section>
     }
@@ -203,11 +197,7 @@ pub fn disks_card<'a>(
                         }
                     </tbody>
                 </table>
-                <p class="field-hint">(t("A disk belongs to one copy and survives every \
-                     deployment — a container is replaced, the directory under it is not. \
-                     Two copies never share one: that would be two servers writing the same \
-                     files. It goes when the copy does, and a copy that comes back gets an \
-                     empty one."))</p>
+                <p class="field-hint">(t("One disk per copy. It survives deployments and goes when the copy does."))</p>
             </div>
         </section>
     }

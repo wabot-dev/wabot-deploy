@@ -42,8 +42,6 @@ pub fn render<'a>(page: &'a Nodes<'a>) -> impl Renderable + 'a {
                 <a class="btn" href="/nodes/invite">(t("Invite a node"))</a>
             </div>
         </div>
-        <p class="tagline">(t("This node, and the ones that have agreed to take \
-             instructions from it."))</p>
         @if let Some(message) = page.error {
             (layout::error_note(message))
         }
@@ -86,9 +84,7 @@ pub fn render<'a>(page: &'a Nodes<'a>) -> impl Renderable + 'a {
         @if !page.authorities.is_empty() {
             <section class="stack">
                 <p class="card-label">(t("Takes instructions from"))</p>
-                <p class="field-hint">(t("Nodes this one has granted authority to. Revoking is one \
-                     row, and it takes effect here — a node that has been \
-                     revoked can ask for nothing."))</p>
+                <p class="field-hint">(t("Nodes that can ask things of this one."))</p>
                 <table>
                     <thead>
                         <tr>

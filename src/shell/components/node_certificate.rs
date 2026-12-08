@@ -96,40 +96,28 @@ impl CertificateState {
     pub(crate) fn note(&self) -> &'static str {
         match self {
             Self::Local => {
-                "A public authority is not being asked for this node. It serves its \
-                 own authority's certificate, which browsers will not trust."
+                "This node signed it, so browsers do not trust it."
             }
             Self::Nameless => {
-                "This node has no domain, so there is no name an authority could \
-                 certify. It serves its own authority's certificate. Set a domain \
-                 below and it will ask for a public one."
+                "This node signs its own until it has a domain."
             }
             Self::Working => {
-                "Asking the certificate authority now. This page updates itself when \
-                 the answer arrives."
+                "Asking the certificate authority now."
             }
             Self::Waiting => {
-                "The domain is set and the request has not been made yet. This page \
-                 updates itself when it is."
+                "Not asked for yet."
             }
             Self::Trusted => {
-                "This page reached you over TLS with a publicly trusted certificate \
-                 the node obtained and installed on its own."
+                "Publicly trusted, and renewed by the node."
             }
             Self::Staging => {
-                "Staging certificate — browsers will not trust it, which is expected. \
-                 Set acme.directory to production when you are done testing."
+                "A staging certificate, which browsers do not trust. Set acme.directory to production."
             }
             Self::FromFile => {
-                "Read from the files below. This node cannot renew it — it did not \
-                 ask for it — so whatever keeps those files current is what keeps \
-                 this certificate current. If they stop being refreshed, the node \
-                 signs for this name itself rather than let it expire."
+                "The node rereads the files below, and signs its own if they expire."
             }
             Self::Failed(_) => {
-                "The last attempt was refused. The node keeps trying, waiting longer \
-                 after each failure, and serves its own authority's certificate in \
-                 the meantime."
+                "Refused. The node keeps trying, and signs its own meanwhile."
             }
         }
     }
@@ -179,6 +167,13 @@ pub fn certificate_cells(
     }
 }
 
+pub fn issuer_word(issuer: &str) -> &str {
+    match issuer {
+        "self-signed" => t("self-signed"),
+        other => other,
+    }
+}
+
 /// What certificate this node serves, and how to change it.
 ///
 /// The form is the answer to a node installed before its DNS was
@@ -209,7 +204,7 @@ pub fn certificate_card<'a>(
                 <p class="card-label">(t("Certificate"))</p>
                 <span class=(cells.badge)>
                     <span class=(cells.dot)></span>
-                    <span>(cells.word)</span>
+                    <span>(t(cells.word))</span>
                 </span>
             </div>
 
@@ -217,12 +212,12 @@ pub fn certificate_card<'a>(
                 <dt>(t("Domain"))</dt>
                 <dd>(&cells.domain)</dd>
                 <dt>(t("Issuer"))</dt>
-                <dd>(&cells.issuer)</dd>
+                <dd>(issuer_word(&cells.issuer))</dd>
                 <dt>(t("Renews in"))</dt>
                 <dd>(&cells.renews)</dd>
             </dl>
 
-            <p class="note">(cells.note)</p>
+            <p class="note">(t(cells.note))</p>
             @if !cells.failure.is_empty() {
                 <p class="failure">(&cells.failure)</p>
             }
@@ -242,17 +237,9 @@ pub fn certificate_card<'a>(
                 @if *state != CertificateState::Local
                     && matches!(policy.renew_with, crate::infra::edge::policy::RenewWith::Acme)
                 {
-                    <p class="field-hint">(t("It must resolve to this node, and this node must be reachable on \
-                         port 80 — that is what the challenge answers on. That it resolves is \
-                         checked before it is saved; whether the address is this node's, a \
-                         node behind a router cannot see from inside. Saving reissues: the \
-                         node takes the new name on its own certificate straight away, then \
-                         asks a public authority for one."))</p>
+                    <p class="field-hint">(t("It has to point at this node, with port 80 open. Saving issues a new certificate."))</p>
                 } @else {
-                    <p class="field-hint">(t("It must resolve to this node. That it resolves is checked before \
-                         it is saved, and the addresses found are shown — whether they are this \
-                         node's, a node behind a router cannot see from inside. Saving reissues: \
-                         the node takes the new name on its own certificate straight away."))</p>
+                    <p class="field-hint">(t("It has to point at this node. Saving issues a new certificate."))</p>
                 }
                 <div class="actions">
                     <button type="submit">(t("Save domain"))</button>
@@ -290,10 +277,7 @@ pub fn acme_switch(on: bool) -> impl Renderable {
                 }
                 (t("Ask a public authority (Let's Encrypt) for certificates"))
             </label>
-            <p class="field-hint">(t("Off, this node signs every name itself and never places an \
-                 order — the honest setting for a machine on a private network. On, every \
-                 name nobody gave another source asks Let's Encrypt, and each one is checked \
-                 to resolve here first."))</p>
+            <p class="field-hint">(t("Off, this node signs its own. On, Let's Encrypt signs every name that points here."))</p>
             <div class="actions">
                 <button class="btn btn-secondary" type="submit">(t("Save"))</button>
             </div>
@@ -358,9 +342,9 @@ pub fn certificate_source_form(
                 <select id=(field("source")) name="renew_with">
                     @for (value, label) in SOURCES.iter().filter(|(value, _)| acme || *value != "acme") {
                         @if policy.renew_with.as_str() == *value {
-                            <option value=(value) selected>(label)</option>
+                            <option value=(value) selected>(t(label))</option>
                         } @else {
-                            <option value=(value)>(label)</option>
+                            <option value=(value)>(t(label))</option>
                         }
                     }
                 </select>
@@ -378,11 +362,7 @@ pub fn certificate_source_form(
                     <input id=(field("key")) name="key_path" type="text" autocomplete="off" class="mono"
                            value=(key_path) placeholder="/etc/ssl/name.key"
                            data-required-when="renew_with=file">
-                    <p class="field-hint">(t("Both are read now and refused if they do not match, do not cover \
-                         this name, or have already expired — a bad pair installed would \
-                         break every handshake, including the one serving this page. After \
-                         that the node rereads them and reinstalls whatever it finds, which \
-                         is how a certificate it cannot renew stays current."))</p>
+                    <p class="field-hint">(t("They have to match, cover this name and not be expired. Renew them in place: the node rereads them."))</p>
                 </div>
                 <div class="actions">
                     <button class="btn btn-secondary" type="submit">(t("Save source"))</button>
@@ -426,7 +406,7 @@ mod tests {
                 .into_inner();
             drawn
         };
-        let promise = "asks a public";
+        let promise = "with port 80 open";
         assert!(!drawn(CertificateState::Local, RenewWith::Acme).contains(promise));
         assert!(!drawn(CertificateState::Waiting, RenewWith::SelfSigned).contains(promise));
         assert!(drawn(CertificateState::Waiting, RenewWith::Acme).contains(promise));

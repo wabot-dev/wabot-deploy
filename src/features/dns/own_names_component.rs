@@ -40,8 +40,7 @@ pub fn names_card<'a>(dns: &'a DnsResponse) -> impl Renderable + 'a {
                 <label for="name-servers">(t("Names"))</label>
                 <textarea id="name-servers" name="names" rows="3" autocomplete="off" class="mono"
                           placeholder="ns1.example.com">(dns.declared.join("\n"))</textarea>
-                <p class="field-hint">(t("One per line, like ns1.example.com and ns2.example.com. Each needs an A record pointing at this node, wherever that domain's DNS is kept — and when that is this node, a glue record at its registrar too. Left empty, the node answers as its own domain."))</p>
-                <p class="field-hint">(t("Two names for one node satisfy a registrar that asks for two, and they are still one machine: when it stops, both stop answering."))</p>
+                <p class="field-hint">(t("One per line, like ns1.example.com. Each needs an A record to this node, or a glue record if its zone is here. Empty uses the node's domain."))</p>
                 <div class="actions">
                     <button type="submit">(t("Save names"))</button>
                 </div>

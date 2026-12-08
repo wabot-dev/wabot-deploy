@@ -12,3 +12,17 @@ pub struct PushToken {
     /// this one still in use" before somebody revokes it.
     pub last_used_at: Option<i64>,
 }
+
+const FOR_A_NODE: &str = "errand to ";
+
+impl PushToken {
+    /// What the token a node pulls this project's images with is called.
+    pub fn name_for_node(node_id: &str) -> String {
+        format!("{FOR_A_NODE}{node_id}")
+    }
+
+    /// The node it was made for, or nothing when a person made it.
+    pub fn node(&self) -> Option<&str> {
+        self.name.strip_prefix(FOR_A_NODE)
+    }
+}

@@ -1,5 +1,6 @@
 //! A project's settings: its push tokens, and deleting it.
 
+use crate::domain::entities::push_token::PushToken;
 use crate::features::projects::project_settings_tabs_component::{
     project_settings_tabs, ProjectSettingsTab,
 };
@@ -15,11 +16,42 @@ pub struct ProjectSettings<'a> {
     pub allowed: crate::domain::values::roles::Access,
     pub here: &'a str,
     pub members: &'a [crate::infra::repositories::access::Member],
-    pub tokens: &'a [crate::domain::entities::push_token::PushToken],
+    pub tokens: &'a [PushToken],
     pub registry_host: Option<&'a str>,
     pub registry_domain: Option<&'a str>,
     pub registry_allowlist: &'a crate::domain::values::allowlist::Allowlist,
     pub query_error: Option<&'a str>,
+}
+
+fn token_table<'a>(here: &'a str, tokens: &'a [&'a PushToken]) -> impl Renderable + 'a {
+    rsx! {
+        <table>
+            <tbody>
+                @for token in tokens {
+                    @let name = token.node().unwrap_or(&token.name);
+                    <tr>
+                        <td>(name)</td>
+                        <td class="tile-detail">
+                            @if token.last_used_at.is_some() {
+                                (t("used"))
+                            } @else {
+                                (t("never used"))
+                            }
+                        </td>
+                        <td>
+                            (confirm(Confirm {
+                                action: &format!("{here}/tokens/{}/revoke", token.id),
+                                label: t("Revoke"),
+                                subject: name,
+                                consequence: t("Whatever uses it is refused. It cannot be undone."),
+                                ..Confirm::default()
+                            }))
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
 }
 
 pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
@@ -27,7 +59,8 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
     let allowed = page.allowed;
     let here = page.here;
     let members = page.members;
-    let tokens = page.tokens;
+    let (of_nodes, mine): (Vec<&PushToken>, Vec<&PushToken>) =
+        page.tokens.iter().partition(|token| token.node().is_some());
     let registry_host = page.registry_host;
     rsx! {
         <div class="split">
@@ -39,7 +72,7 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
             // use beside the controls it explains: a button
             // that is not there reads as missing until
             // something says why.
-            <span class="who">(t("You are: "))(allowed.label())</span>
+            <span class="who">(t("You are: "))(t(allowed.label()))</span>
         </div>
         (project_tabs(project, allowed, ProjectPlace::Settings))
         (project_settings_tabs(&project.slug, ProjectSettingsTab::General))
@@ -52,7 +85,7 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
         <section class="card stack">
             <p class="card-label">(t("Registry"))</p>
             <code class="mono">"docker login "(&registry_host)</code>
-            <p class="tile-detail">(t("Docker keeps one login per name, so projects that share this node's name share one login: signing in with one project's token signs out of the others. A name of this project's own keeps its login beside theirs."))</p>
+            <p class="tile-detail">(t("Docker keeps one login per name, so a name of its own keeps this project's login apart."))</p>
             @if allowed.may_administer() {
                 <form method="post" action=(format!("{here}/registry")) class="stack-sm">
                     <label for="registry">(t("Its own name, pointed at this node. Empty is this node's name."))</label>
@@ -75,8 +108,7 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
                     <form method="post" action=(format!("{here}/registry/allowlist")) class="stack">
                         (allowlist_field::saved("registry-allowlist", "allowlist",
                             t("Addresses and ranges"), page.registry_allowlist))
-                        <p class="field-hint">(t("A push and a pull on its own name. The nodes of the \
-                             network that run its copies are let in to pull whatever it says."))</p>
+                        <p class="field-hint">(t("Pushes and pulls on its own name. Nodes that run its copies can always pull."))</p>
                         (allowlist_field::always_let_in())
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
@@ -94,35 +126,16 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
                 <p class="card-label">(t("Push tokens"))</p>
                 <a class="btn btn-secondary" href=(format!("{here}/tokens/new"))>(t("Create token"))</a>
             </div>
-            @if tokens.is_empty() {
-                <p class="tile-detail">(t("None. A token is what CI authenticates with — it is nobody's \
-                     password, and revoking it changes nothing else."))</p>
+            @if mine.is_empty() {
+                <p class="tile-detail">(t("None."))</p>
             } @else {
-                <table>
-                    <tbody>
-                        @for token in tokens {
-                            <tr>
-                                <td>(&token.name)</td>
-                                <td class="tile-detail">
-                                    @if token.last_used_at.is_some() {
-                                        (t("used"))
-                                    } @else {
-                                        (t("never used"))
-                                    }
-                                </td>
-                                <td>
-                                    (confirm(Confirm {
-                                        action: &format!("{here}/tokens/{}/revoke", token.id),
-                                        label: t("Revoke"),
-                                        subject: &token.name,
-                                        consequence: t("Whatever pushes with it is refused. It cannot be undone."),
-                                        ..Confirm::default()
-                                    }))
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                (token_table(here, &mine))
+            }
+            @if !of_nodes.is_empty() {
+                <details>
+                    <summary>(t("Used by nodes"))" ("(of_nodes.len())")"</summary>
+                    (token_table(here, &of_nodes))
+                </details>
             }
         </section>
 
@@ -135,9 +148,7 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
                 // told somebody to go and do a thing the page
                 // gave them no way to do — and left containers
                 // running and volumes on disk when they did not.
-                <p class="tile-detail">(t("Deleting a project stops and removes every service \
-                     under it, and takes everything its databases stored on this node. \
-                     There is no undo."))</p>
+                <p class="tile-detail">(t("Deletes its services and everything they stored."))</p>
                 // Typing the name is the confirmation — see the
                 // handler, which is where it is actually checked.
                 <form method="post" action=(format!("{here}/delete")) class="stack">

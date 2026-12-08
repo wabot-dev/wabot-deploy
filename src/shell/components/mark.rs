@@ -8,7 +8,7 @@ pub fn mark(heading: &str) -> impl Renderable + '_ {
         <header class="mark">
             <span class="mark-brand">
                 <img
-                    src=(format!("{}/wabot-logo.png", crate::shell::assets::MOUNT))
+                    src=(crate::shell::assets::href("wabot-logo.png"))
                     alt="Wabot" width="22" height="22">
                 ("wabot-deploy")
             </span>

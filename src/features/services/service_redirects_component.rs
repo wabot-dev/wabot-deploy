@@ -23,9 +23,9 @@ pub fn redirects_card<'a>(
             @if redirects.is_empty() {
                 <p class="tile-detail">
                     @if add.is_some() {
-                        (t("None. A redirect sends another name — www.example.com, a domain you used to have — to one of this service's hostnames, path and query kept."))
+                        (t("No redirects."))
                     } @else {
-                        (t("None. A redirect sends another name to one of this service's hostnames, and it has none yet: expose a port over HTTPS first."))
+                        (t("None. Give the service a hostname first."))
                     }
                 </p>
             } @else {
@@ -46,7 +46,7 @@ pub fn redirects_card<'a>(
                                 <td>
                                     <span class=(cells.badge)>
                                         <span class=(cells.dot)></span>
-                                        <span>(cells.word)</span>
+                                        <span>(t(cells.word))</span>
                                     </span>
                                 </td>
                                 <td>

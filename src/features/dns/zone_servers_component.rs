@@ -36,7 +36,7 @@ pub fn servers_card<'a>(here: &'a str, zone: &'a ZoneResponse) -> impl Renderabl
                         </span>
                     </label>
                 }
-                <p class="field-hint">(t("A node is offered here once it answers DNS and lets this node use it as a name server — it grants dns from its own console. Each is listed at the registrar under the names it answers as, which its operator sets."))</p>
+                <p class="field-hint">(t("Nodes appear here once they answer DNS and grant it to this one."))</p>
                 <div class="actions">
                     <button type="submit">(t("Save"))</button>
                 </div>

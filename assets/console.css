@@ -648,6 +648,10 @@ details[open] > summary { margin-bottom: var(--sp-4); }
   margin-top: var(--sp-4);
 }
 
+/* A heading belongs to what is under it, so it stands further from the
+   card above. */
+section.stack + section.stack { margin-top: var(--sp-4); }
+
 /* The tab bar on a service's settings.
  *
  * Links, and styled like the side nav's rather than as a new idiom: the
@@ -655,11 +659,13 @@ details[open] > summary { margin-bottom: var(--sp-4); }
  * looks like everywhere else in this console. No underline, because an
  * underline is a border and the design system has none.
  *
- * It scrolls sideways instead of wrapping. Five tabs fit on a laptop and
- * six do not on a phone, and a bar that wraps to two lines stops reading as
- * one row of choices. */
+ * It wraps, because a service has nine and a laptop with the list beside
+ * them fits seven: a bar that scrolled kept Danger, and the one somebody was
+ * on, out of sight. On a phone it scrolls, where four rows of tabs would be
+ * the screen. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-2);
   overflow-x: auto;
   margin-bottom: var(--sp-5);
@@ -888,6 +894,9 @@ html:has(.log-panel.is-full) { overflow: hidden; }
   font-size: var(--fs-sm);
   color: rgb(var(--c-fg-muted));
 }
+/* Two about one field read as one. Not after a hidden one, which takes no
+   room of its own: the line would climb onto the field. */
+.stack > .field-hint:not([hidden]) + .field-hint { margin-top: calc(var(--sp-6) * -1); }
 .actions { display: flex; gap: var(--sp-3); align-items: center; margin-top: var(--sp-5); }
 
 /* Selecting text inside a `<pre>` made it vanish. The design system
@@ -1160,6 +1169,7 @@ button[type="submit"].btn-ghost.destructive {
   color: rgb(var(--c-fg-muted));
 }
 @media (max-width: 40rem) {
+  .tabs { flex-wrap: nowrap; }
   .shell { padding: var(--sp-6) var(--sp-4) var(--sp-10); gap: var(--sp-6); }
   .mark h1 { font-size: var(--fs-2xl); }
 }

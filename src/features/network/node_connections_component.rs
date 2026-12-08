@@ -92,8 +92,7 @@ pub fn connections_card<'a>(links: &'a Links<'a>) -> impl Renderable + 'a {
             <p class="card-label">(t("Connections with other nodes"))</p>
             @if links.others().next().is_none() {
                 <div class="card stack">
-                    <p class="tile-detail">(t("This node is on its own. Nothing has joined it, \
-                         and it has joined nothing."))</p>
+                    <p class="tile-detail">(t("This node is on its own."))</p>
                 </div>
             } @else {
                 <div class="card stack">
@@ -117,11 +116,6 @@ pub fn connections_card<'a>(links: &'a Links<'a>) -> impl Renderable + 'a {
                         </table>
                     </div>
                     (unreadable_note(links.paths))
-                    <p class="field-hint">(t("The tunnel is what the kernel says, read when this \
-                         page was drawn. A handshake is renewed every couple of minutes while \
-                         packets cross, so a quiet one has carried nothing since — a node that \
-                         is off, or one with nothing to say. A report is that node telling this \
-                         one how it is, which only a node that joined through this one does."))</p>
                 </div>
             }
         </div>

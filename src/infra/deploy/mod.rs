@@ -3768,7 +3768,7 @@ impl Deployer {
         match crate::infra::repositories::tokens::create(
             &self.database,
             &project.id,
-            &format!("errand to {node_id}"),
+            &crate::domain::entities::push_token::PushToken::name_for_node(node_id),
             None,
         )
         .await

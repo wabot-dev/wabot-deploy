@@ -533,7 +533,7 @@ async fn send_there(
             crate::infra::repositories::tokens::create(
                 database,
                 &project.id,
-                &format!("errand to {node_id}"),
+                &crate::domain::entities::push_token::PushToken::name_for_node(node_id),
                 Some(by),
             )
             .await

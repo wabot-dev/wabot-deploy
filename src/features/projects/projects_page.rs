@@ -36,9 +36,7 @@ pub fn render<'a>(page: &'a Projects<'a>) -> impl Renderable + 'a {
                     @if owns {
                         <p>(t("No projects yet."))</p>
                     } @else {
-                        <p>(t("This node owns nothing, by its own setting. It runs what other \
-                             nodes ask it to run; anything that arrives that way is \
-                             administered from the node that sent it."))</p>
+                        <p>(t("This node is set to run only what other nodes place on it."))</p>
                     }
                 </section>
             } @else {

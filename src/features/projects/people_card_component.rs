@@ -20,8 +20,7 @@ pub fn people_card<'a>(
                 }
             </div>
             @if members.is_empty() {
-                <p class="tile-detail">(t("Nobody yet. Administrators of this node reach every project \
-                     without being added to it."))</p>
+                <p class="tile-detail">(t("Nobody yet, besides this node's administrators."))</p>
             } @else {
                 <table>
                     <thead>

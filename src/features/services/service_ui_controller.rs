@@ -466,7 +466,6 @@ impl ServiceUiController {
             error: query.error.as_deref(),
             settings_path: &settings,
             cell: &cell,
-            observed_running: matches!(observed, crate::infra::deploy::Observed::Running { .. }),
             here: here.as_ref(),
             exposure: &exposure,
             placements: &placements,

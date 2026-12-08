@@ -33,7 +33,7 @@ pub fn render<'a>(page: &'a ZonesPage<'a>) -> impl Renderable + 'a {
         <section class="card stack">
             <p class="card-label">(t("Zones"))</p>
             @if zones.zones.is_empty() {
-                <p class="tile-detail">(t("None yet. A zone is a domain these nodes answer for: its addresses, its mail, everything a resolver asks about it."))</p>
+                <p class="tile-detail">(t("None yet. A zone is a domain these nodes answer for."))</p>
             } @else {
                 <table>
                     <thead>

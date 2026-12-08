@@ -27,7 +27,7 @@ pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
             <div class="stack-sm">
                 <h1>(&project.name)</h1>
             </div>
-            <span class="who">(t("You are: "))(page.allowed.label())</span>
+            <span class="who">(t("You are: "))(t(page.allowed.label()))</span>
         </div>
         (project_tabs(project, page.allowed, ProjectPlace::Settings))
         (project_settings_tabs(&project.slug, ProjectSettingsTab::Allowlists))
@@ -38,9 +38,7 @@ pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
         <div class="actions">
             <a class="btn btn-secondary" href=(format!("{at}/new"))>(t("Create list"))</a>
         </div>
-        <p class="tile-detail">(t("Addresses several services let in — an office, a VPN, a CDN's \
-             ranges — kept once. A service uses a list on its own Who may connect tab, and lets in \
-             its own lines and those of every list it uses."))</p>
+        <p class="tile-detail">(t("Addresses several services let in. Each service chooses its lists under Who may connect."))</p>
 
         @for (set, users) in page.sets {
             <section class="card stack" id=(format!("list-{}", set.name))>
@@ -56,9 +54,7 @@ pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
                     <textarea name="allowlist" autocomplete="off" rows="4" class="mono"
                               aria-label=(t("Addresses and ranges"))
                               placeholder="203.0.113.5 office">(set.list.text())</textarea>
-                    <p class="field-hint">(t("One address or range per line, and a note after it if \
-                         you like. Saving changes every service using it at once, with no \
-                         deployment."))</p>
+                    <p class="field-hint">(t("One address or range per line. Saving applies at once."))</p>
                     <div class="actions">
                         <button type="submit">(t("Save"))</button>
                     </div>

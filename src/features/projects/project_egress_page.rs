@@ -38,7 +38,7 @@ pub fn render<'a>(page: &'a ProjectEgress<'a>) -> impl Renderable + 'a {
             <div class="stack-sm">
                 <h1>(&project.name)</h1>
             </div>
-            <span class="who">(t("You are: "))(page.allowed.label())</span>
+            <span class="who">(t("You are: "))(t(page.allowed.label()))</span>
         </div>
         (project_tabs(project, page.allowed, ProjectPlace::Settings))
         (project_settings_tabs(&project.slug, ProjectSettingsTab::Internet))
@@ -60,17 +60,9 @@ pub fn render<'a>(page: &'a ProjectEgress<'a>) -> impl Renderable + 'a {
                     <textarea name="destinations" autocomplete="off" rows="6" class="mono"
                               aria-label=(t("Destinations"))
                               placeholder="203.0.113.5:443 payments">(destinations.text())</textarea>
-                    <p class="field-hint">(t("One destination per line: an address, a range, or a \
-                         name like api.example.com or *.example.com, a port after a colon if it is \
-                         one port, and a note after it if you like. Empty lets nothing out. \
-                         Anywhere is 0.0.0.0/0."))</p>
-                    <p class="field-hint">(t("A name opens the addresses it resolves to, and with \
-                         them every other name served from those addresses: a name on a CDN opens \
-                         the CDN's. Any other name does not resolve, unless the list reaches every \
-                         address on some port."))</p>
-                    <p class="field-hint">(t("Its own services, its names on other nodes and this \
-                         node's own addresses are reached whatever the list says. A connection \
-                         already open stays open until it closes."))</p>
+                    <p class="field-hint">(t("One per line: an address, a range or a name, like api.example.com:443 or *.example.com. Empty lets nothing out; 0.0.0.0/0 is anywhere."))</p>
+                    <p class="field-hint">(t("A name also opens the other names at its addresses, such as a CDN's."))</p>
+                    <p class="field-hint">(t("Its own services are always reachable."))</p>
                     <div class="actions">
                         <button type="submit">(t("Save"))</button>
                     </div>
@@ -105,13 +97,8 @@ pub fn render<'a>(page: &'a ProjectEgress<'a>) -> impl Renderable + 'a {
                             </label>
                         }
                     }
-                    <p class="field-hint">(t("Its connections to the internet leave from the chosen \
-                         nodes' addresses, a different one each time, over TCP: anything else \
-                         leaving for the internet is dropped. When none of them answers, nothing \
-                         leaves. None chosen is each copy from its own node."))</p>
-                    <p class="field-hint">(t("A node is listed once it lets this one name it as an \
-                         exit. Private addresses and this project's own network are reached from \
-                         the node a copy runs on."))</p>
+                    <p class="field-hint">(t("To the internet, over TCP only. If none of them answers, nothing leaves."))</p>
+                    <p class="field-hint">(t("Nodes appear here once they agree to it."))</p>
                     <div class="actions">
                         <button type="submit">(t("Save"))</button>
                     </div>
@@ -133,8 +120,7 @@ pub fn render<'a>(page: &'a ProjectEgress<'a>) -> impl Renderable + 'a {
         @if !page.refused.is_empty() {
             <section class="card stack" id="refused">
                 <p class="card-label">(t("Names it was refused"))</p>
-                <p class="tile-detail">(t("Asked for by its containers on this node and not on the \
-                     list, so they were told there is no such name."))</p>
+                <p class="tile-detail">(t("Asked for by its containers here, and not on the list."))</p>
                 <table>
                     <tbody>
                         @for refused in page.refused {

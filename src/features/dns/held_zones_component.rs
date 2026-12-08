@@ -9,7 +9,7 @@ pub fn held_card<'a>(dns: &'a DnsResponse) -> impl Renderable + 'a {
         <section class="card stack">
             <p class="card-label">(t("Zones in no project"))</p>
             @if dns.held.is_empty() {
-                <p class="tile-detail">(t("None. A zone lives in the project whose people manage it; the ones listed here are those another node sent for this one to answer for."))</p>
+                <p class="tile-detail">(t("None. Zones that other nodes send appear here."))</p>
             } @else {
                 <table>
                     <thead>
@@ -58,7 +58,7 @@ pub fn held_card<'a>(dns: &'a DnsResponse) -> impl Renderable + 'a {
                         }
                     </tbody>
                 </table>
-                <p class="field-hint">(t("A zone another node sent stops being answered here and its records are forgotten. That node is not told, and sends it again the next time it changes — to stop that, withdraw what this node lets it do. One in no project is deleted with its records."))</p>
+                <p class="field-hint">(t("Its records are forgotten here until its node sends it again. One in no project is deleted."))</p>
             }
         </section>
     }

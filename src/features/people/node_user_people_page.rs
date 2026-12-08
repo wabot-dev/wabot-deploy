@@ -62,7 +62,7 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
                 @for person in people {
                     <tr>
                         <td>(&person.username)</td>
-                        <td>(person.role.label())</td>
+                        <td>(t(person.role.label()))</td>
                         <td class="row">
                             @if person.id != account.id {
                                 <form method="post"
@@ -105,7 +105,7 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
     <section class="stack">
         <p class="card-label">(t("Invitations"))</p>
         @if invitations.is_empty() {
-            <p class="tile-detail">(t("None."))</p>
+            <p class="tile-detail">(t("No invitations."))</p>
         } @else {
             <table>
                 <thead>
@@ -115,7 +115,7 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
                     @for invitation in invitations {
                         <tr>
                             <td>
-                                (invitation.node_role.label())
+                                (t(invitation.node_role.label()))
                                 @if let Some(name) = &invitation.scope_name {
                                     <div class="tile-detail">
                                         (t("Organisation")) " " (name)

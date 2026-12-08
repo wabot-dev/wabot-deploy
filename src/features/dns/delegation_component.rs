@@ -46,7 +46,7 @@ pub fn delegation_card<'a>(here: &'a str, zone: &'a ZoneResponse) -> impl Render
                             DelegationStatus::Partly => { (delegated_partly(&seen.delegated.join(", "))) }
                             DelegationStatus::Elsewhere => { (delegated_elsewhere(&seen.delegated.join(", "))) }
                             DelegationStatus::Unregistered => {
-                                (t("The parent zone has never heard of this domain. Is it registered, and is the registration paid?"))
+                                (t("The parent zone does not know this domain. Is it registered?"))
                             }
                             DelegationStatus::Unknown => {
                                 (t("It could not be asked:")) " " (seen.reason.as_deref().unwrap_or_default())

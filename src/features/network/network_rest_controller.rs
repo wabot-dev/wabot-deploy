@@ -559,11 +559,9 @@ mod tests {
             past.contains("256 MB more than this node may promise"),
             "{past}"
         );
-        assert!(!past.contains("refuses to promise more than it has"));
 
         let within = card(512 * MB);
         assert!(!within.contains("promised past what it has"));
-        assert!(within.contains("refuses to promise more than it has"));
     }
 
     /// The nodes are things you look at; what can be changed about this
@@ -757,10 +755,7 @@ mod tests {
             .send()
             .await
             .body;
-        assert!(
-            body.contains("no address another one could call back on"),
-            "{body}"
-        );
+        assert!(body.contains("Give this node a domain"), "{body}");
         assert!(
             !body.contains("/network/enrol"),
             "and offers no form: {body}"

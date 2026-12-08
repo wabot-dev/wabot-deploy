@@ -66,7 +66,6 @@ pub struct ServiceDetail<'a> {
     /// Built once and shared by the badge and the control, so the page
     /// cannot show "running" beside a play button.
     pub cell: &'a StateCell,
-    pub observed_running: bool,
     /// The copy on this machine, which is what carries the address and
     /// the reason.
     pub here: Option<&'a Replica>,
@@ -146,7 +145,7 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
             // cards — the name, the certificate and the published port —
             // each of which says a true thing this one cannot.
             @if !service.kind.is_database() {
-                (service_ports_component::exposure_card(page.exposure, page.observed_running))
+                (service_ports_component::exposure_card(page.exposure))
             }
             @if let Some(failure) = page.here.and_then(|replica| replica.failure()) {
                 <p class="failure detail-line">(failure)</p>
@@ -174,7 +173,7 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
             } @else if !engine.row.mode.keeps_data() {
                 (database_cards_component::cache_card())
             } @else if engine.row.engine != crate::domain::entities::database::Engine::Postgres {
-                (database_cards_component::backups_only_card(engine.row.engine))
+                (database_cards_component::backups_only_card())
             } @else {
                 (database_cards_component::window_card(engine.window, engine.stuck, engine.elsewhere))
             }
@@ -245,13 +244,12 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
                         @if watched == EVERY_TAG {
                             <span class="who">(t("watching every tag"))</span>
                         } @else {
-                            <span class="who">(format!("watching :{watched}"))</span>
+                            <span class="who">(t("watching"))" :"(watched)</span>
                         }
                     }
                 </div>
                 @if page.versions.is_empty() {
-                    <p class="tile-detail">(t("Nothing has been pushed yet. Create a push token on the \
-                         project page and push an image to this repository."))</p>
+                    <p class="tile-detail">(t("Nothing has been pushed yet."))</p>
                 } @else {
                     <table>
                         <thead>
@@ -302,7 +300,7 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
                                         // the default. Reported by Jorge.
                                         <div class="tile-detail">(version.short_digest())</div>
                                     </td>
-                                    <td class="tile-detail">(version.source().label())</td>
+                                    <td class="tile-detail">(t(version.source().label()))</td>
                                     <td>
                                         @if version.running() {
                                             <span class="badge badge-success">

@@ -27,7 +27,7 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
             <div class="stack-sm">
                 <h1>(&project.name)</h1>
             </div>
-            <span class="who">(t("You are: "))(page.allowed.label())</span>
+            <span class="who">(t("You are: "))(t(page.allowed.label()))</span>
         </div>
         (project_tabs(project, page.allowed, ProjectPlace::Settings))
         (project_settings_tabs(&project.slug, ProjectSettingsTab::Environment))
@@ -38,9 +38,7 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
         <div class="actions">
             <a class="btn btn-secondary" href=(format!("{at}/new"))>(t("Create group"))</a>
         </div>
-        <p class="tile-detail">(t("Variables several services read — an SMTP account, an error \
-             tracker's key — kept once. A service joins a group on its own Environment tab, and a \
-             variable of its own wins over the same one in a group."))</p>
+        <p class="tile-detail">(t("Variables several services share. Each service chooses its groups under Environment."))</p>
 
         @for (group, users) in page.groups {
             <section class="card stack" id=(format!("group-{}", group.name))>
@@ -60,8 +58,7 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
                             .map(|(key, value)| format!("{key}={value}\n"))
                             .collect::<String>()
                     )</textarea>
-                    <p class="field-hint">(t("Saving redeploys every running service that joined it, \
-                         with the release it is on."))</p>
+                    <p class="field-hint">(t("Saving redeploys the services that use it."))</p>
                     <div class="actions">
                         <button type="submit">(t("Save"))</button>
                     </div>

@@ -260,6 +260,7 @@ mod tests {
         "Buckets",
         // The console already says backup in Spanish ("Solo backups"), and
         // OOM kill is the kernel's own term, which is what gets searched.
+        "Backup",
         "Backups",
         "CPU",
         // The protocol, and the field every DNS provider calls this: a
@@ -279,6 +280,7 @@ mod tests {
         "Id",
         "Internet",
         "Let's Encrypt",
+        "Local",
         "Logs",
         "OOM kill",
         "Secret access key",
@@ -462,6 +464,37 @@ mod tests {
                 if lookup(word, &[]).is_none() {
                     missing.push(word.to_string());
                 }
+            }
+        }
+
+        use crate::shell::components::node_certificate::{CertificateState, SOURCES};
+        let states = [
+            CertificateState::Local,
+            CertificateState::Nameless,
+            CertificateState::Working,
+            CertificateState::Waiting,
+            CertificateState::Trusted,
+            CertificateState::Staging,
+            CertificateState::FromFile,
+            CertificateState::Failed(String::new()),
+        ];
+        let certificates = states
+            .iter()
+            .flat_map(|state| [state.badge().0, state.note()])
+            .chain(SOURCES.iter().map(|(_, label)| *label))
+            .map(|word| ("node", word));
+        use crate::domain::values::roles::{Access, NodeRole, ProjectRole};
+        let people = [NodeRole::Admin, NodeRole::Member].map(|role| ("people", role.label()));
+        let allowed = ProjectRole::ALL
+            .into_iter()
+            .map(Some)
+            .chain([None])
+            .map(|role| ("projects", Access { admin: false, role }.label()));
+        use crate::domain::entities::release::Source;
+        let releases = [Source::Push, Source::Manual].map(|source| ("services", source.label()));
+        for (feature, word) in certificates.chain(people).chain(allowed).chain(releases) {
+            if lookup(word, own_table(feature)).is_none() {
+                missing.push(word.to_string());
             }
         }
         assert!(missing.is_empty(), "no Spanish for {missing:#?}");

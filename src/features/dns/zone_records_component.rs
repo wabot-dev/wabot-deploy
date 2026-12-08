@@ -10,7 +10,7 @@ pub fn records_card<'a>(here: &'a str, zone: &'a ZoneResponse) -> impl Renderabl
         <section class="card stack">
             <p class="card-label">(t("Records"))</p>
             @if zone.records.is_empty() {
-                <p class="tile-detail">(t("None yet. The name servers and the start of authority are written by the node and are not listed here."))</p>
+                <p class="tile-detail">(t("None yet."))</p>
             } @else {
                 <table>
                     <thead>

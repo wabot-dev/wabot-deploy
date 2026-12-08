@@ -123,16 +123,14 @@ fn owner_invite(
     };
     let form = rsx! {
                         <form method="post" action=(format!("{base}/owners"))>
-                            <p class="field-hint">(t("A link that works once and expires in seven days. Whoever takes it chooses their own username, makes a passkey, and administers this organisation."))</p>
+                            <p class="field-hint">(t("The link works once, within seven days."))</p>
                             @if no_domain {
                                 // **The link lands on the organisation's
                                 // own name**, because that is the door
                                 // their account works at — the node's
                                 // would sign them up and bounce them on
                                 // the first click.
-                                <p class="field-hint">(t("It has no domain yet, so the link will be \
-                                     on this node's name — the account is made, and the console it \
-                                     belongs to exists once you give the organisation one."))</p>
+                                <p class="field-hint">(t("It has no domain yet, so the link is on this node's name."))</p>
                             }
                             (prompt.fields())
                             <div class="actions">
@@ -181,15 +179,9 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
                                class="mono"
                                value=(tenant.domain.clone().unwrap_or_default())
                                placeholder="acme.example.com">
-                        <p class="field-hint">(t("Where its console answers, and the suffix its \
-                             service names hang off. It has to point at this node, and it \
-                             cannot be one of this node's own names — the console an operator \
-                             fixes things from must not be reachable only through somebody \
-                             else's."))</p>
-                        <p class="field-hint">(t("Empty takes the console away. Its projects and \
-                             its people stay; there is nowhere to administer them from."))</p>
+                        <p class="field-hint">(t("For its console and its services' names. It has to point at this node. Empty turns its console off."))</p>
                         @if *passkeys_here {
-                            <p class="note">(t("Passkeys answer for this name only. A new name leaves them unusable, and their owners need a sign-in link."))</p>
+                            <p class="note">(t("A new name leaves every passkey unusable, and their owners need a sign-in link."))</p>
                         }
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
@@ -201,8 +193,7 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
                     <form method="post" action=(format!("{base}/allowlist")) class="card stack">
                         (allowlist_field::saved("allowlist", "allowlist", t("Addresses and ranges"),
                             allowlist))
-                        <p class="field-hint">(t("Who reaches its console on its domain. Its \
-                             services have lists of their own, set by its people."))</p>
+                        <p class="field-hint">(t("For its console. Its services have their own lists."))</p>
                         (allowlist_field::always_let_in())
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
@@ -213,13 +204,9 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
             Panel::Owner { owners, verify } => {
                 <section class="stack" id="owner">
                     <p class="card-label">(t("Answers for it"))</p>
-                    <p class="field-hint">(t("The only people inside an organisation this node's \
-                         operator decides about. Who else is in it, and what they reach, is \
-                         theirs — from their own console."))</p>
                     <div class="card stack">
                         @if owners.is_empty() {
-                            <p class="failure">(t("Nobody answers for this organisation. Until \
-                                 somebody does, nothing inside it can be changed at all."))</p>
+                            <p class="failure">(t("Nobody administers this organisation, so nothing in it can be changed."))</p>
                         } @else {
                             <table>
                                 <tbody>
@@ -273,12 +260,7 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
                                placeholder=(t("no ceiling"))
                                value=(tenant.quota_cpu.map(presets::cores_field).unwrap_or_default())>
 
-                        <p class="field-hint">(t("Empty is no ceiling. Memory like 512 MB or 2 GB; \
-                             CPU in cores like 0.5 or 2, or millicores with an m, like 500m."))</p>
-                        <p class="field-hint">(t("It is summed over every copy of every service \
-                             this organisation runs, wherever it runs — not what this machine \
-                             holds. What a service may take is what counts against it: the \
-                             ceiling is the reservation."))</p>
+                        <p class="field-hint">(t("Memory like 2 GB, CPU like 0.5 or 500m. Summed over every copy, on every node."))</p>
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
                         </div>
@@ -288,9 +270,7 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
             Panel::Danger { projects, people } => {
                 <section class="card stack">
                     <p class="card-label">(t("Danger zone"))</p>
-                    <p class="tile-detail">(t("Deleting an organisation stops and removes every \
-                         service it runs, on this node and on any other, and takes its projects \
-                         and its people with it. There is no undo."))</p>
+                    <p class="tile-detail">(t("Deletes its projects, their services and data, and its people, on every node."))</p>
                     <p class="tile-detail">
                         (projects)(t(" project(s)"))(" · ")(people)(t(" person/people"))
                     </p>

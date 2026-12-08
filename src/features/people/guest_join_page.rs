@@ -44,12 +44,11 @@ pub fn render<'a>(page: &'a Join<'a>) -> impl Renderable + 'a {
             }
             @if let Some(invitation) = &page.invitation {
                 <p class="guest-host">
-                    (t("You were invited as "))(invitation.node_role.label().to_lowercase())(".")
+                    (t("You were invited as "))(t(invitation.node_role.label()).to_lowercase())(".")
                 </p>
                 (prompt.around(form.clone()))
             } @else {
-                <p>(t("This invitation is not valid. It may have been used already, \
-                     withdrawn, or expired — they last seven days."))</p>
+                <p>(t("This invitation is not valid: used, withdrawn or expired."))</p>
                 <p class="field-hint">(t("Ask whoever invited you for another."))</p>
             }
         </main>

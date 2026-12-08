@@ -23,9 +23,7 @@ pub fn render<'a>(page: &'a Updates<'a>) -> impl Renderable + 'a {
     let available = page.available;
     rsx! {
     (node_header(page.node, NodePlace::Version))
-    <p class="tagline">(t("This node installs a release when you ask it to, and never \
-         on its own. Installing one restarts the node; the containers \
-         on it keep running."))</p>
+    <p class="tagline">(t("Installing one restarts the node; the containers keep running."))</p>
 
     // Until the run it started is the card below.
     @if let Some(tag) = page.query_started.filter(|tag| {
@@ -262,8 +260,7 @@ pub(crate) fn run_card(run: &Run) -> impl Renderable + '_ {
                 }
             }
             @if run.status.in_flight() {
-                <p class="note">(t("The node restarts on its own when the new binary is in place. \
-                     This page follows along — there is nothing to reload."))</p>
+                <p class="note">(t("The node restarts on its own, and this page follows along."))</p>
             }
         </section>
     }

@@ -76,7 +76,7 @@ pub fn exposure(
 /// Every string on screen at once, which is the point. The copy island
 /// puts a button on each — it walks `[data-copy]` and appends one per
 /// block, so a list costs nothing that a single string did not.
-pub fn exposure_card<'a>(exposure: &'a Exposure, running: bool) -> impl Renderable + 'a {
+pub fn exposure_card(exposure: &Exposure) -> impl Renderable + '_ {
     let (copy, copied) = (t("Copy"), t("Copied"));
     let line = move |value: &str| {
         rsx! {
@@ -95,8 +95,7 @@ pub fn exposure_card<'a>(exposure: &'a Exposure, running: bool) -> impl Renderab
         <div class="dsn stack-sm">
             <p class="card-label">(t("From outside the node"))</p>
             @if outside.is_empty() {
-                <p class="field-hint">(t("Nothing. It answers inside the project only — publish \
-                     a port or give one a hostname in settings."))</p>
+                <p class="field-hint">(t("Only inside the project."))</p>
             } @else {
                 <div class="dsn-values">
                     @for html in &outside {
@@ -111,12 +110,7 @@ pub fn exposure_card<'a>(exposure: &'a Exposure, running: bool) -> impl Renderab
                     (hypertext::Raw::dangerously_create(html))
                 }
             </div>
-            <p class="field-hint">(t("Every container in this project resolves that name, on \
-                 any node holding a copy — whether or not anything is exposed."))</p>
-            @if !running {
-                <p class="field-hint">(t("Nothing answers at any of these while it is not \
-                     running."))</p>
-            }
+            <p class="field-hint">(t("Any container of this project reaches it by that name."))</p>
         </div>
     }
     .render()
