@@ -8,6 +8,7 @@ use crate::features::projects::project_settings_tabs_component::{
 };
 use crate::features::projects::project_tabs_component::{project_tabs, ProjectPlace};
 use crate::features::projects::texts::t;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::layouts::layout;
 
 pub struct ProjectAllowlists<'a> {
@@ -20,6 +21,7 @@ pub struct ProjectAllowlists<'a> {
 pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
     let project = page.project;
     let base = format!("/projects/{}/allowlists", project.slug);
+    let at = ProjectSettingsTab::Allowlists.path(&project.slug);
     rsx! {
         <div class="split">
             <div class="stack-sm">
@@ -33,6 +35,9 @@ pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
             (layout::error_note(message))
         }
 
+        <div class="actions">
+            <a class="btn btn-secondary" href=(format!("{at}/new"))>(t("Create list"))</a>
+        </div>
         <p class="tile-detail">(t("Addresses several services let in — an office, a VPN, a CDN's \
              ranges — kept once. A service uses a list on its own Who may connect tab, and lets in \
              its own lines and those of every list it uses."))</p>
@@ -59,26 +64,17 @@ pub fn render<'a>(page: &'a ProjectAllowlists<'a>) -> impl Renderable + 'a {
                     </div>
                 </form>
                 @if users.is_empty() {
-                    <form method="post" action=(format!("{base}/{}/delete", set.name))>
-                        <button class="btn btn-ghost destructive btn-sm" type="submit">(t("Delete list"))</button>
-                    </form>
+                    <div>
+                        (confirm(Confirm {
+                            action: &format!("{base}/{}/delete", set.name),
+                            label: t("Delete list"),
+                            subject: &set.name,
+                            consequence: t("Its addresses go with it. It cannot be undone."),
+                            ..Confirm::default()
+                        }))
+                    </div>
                 }
             </section>
         }
-
-        <section class="card stack" id="new-list">
-            <p class="card-label">(t("New list"))</p>
-            <form method="post" action=(base) class="stack">
-                <label for="list-name">(t("Name"))</label>
-                <input id="list-name" name="name" type="text" autocomplete="off" class="mono"
-                       required placeholder="office">
-                <label for="list-lines">(t("Addresses and ranges"))</label>
-                <textarea id="list-lines" name="allowlist" autocomplete="off" rows="4" class="mono"
-                          placeholder="203.0.113.5 office"></textarea>
-                <div class="actions">
-                    <button type="submit">(t("Create list"))</button>
-                </div>
-            </form>
-        </section>
     }
 }

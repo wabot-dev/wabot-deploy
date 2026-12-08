@@ -21,6 +21,7 @@ use crate::infra::edge::policy::Policy;
 use crate::infra::network::errand::Record;
 use crate::infra::network::Node;
 use crate::shell::components::allowlist_field;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::components::node_certificate::{source_word, CertificateCells};
 use crate::shell::layouts::layout;
 
@@ -225,13 +226,6 @@ pub enum Panel {
         domain: Option<String>,
         /// Where a new port posts, and where removing one does.
         add: String,
-        suggestion: Option<(String, bool)>,
-        /// Whether the reader may publish a port on the node's own
-        /// address. A courtesy — the check that counts is on the POST.
-        may_publish: bool,
-        /// Whether this node asks an authority at all, which decides the
-        /// certificate a new hostname starts with.
-        acme_off: bool,
         /// The nodes that could answer for a name, those that were asked,
         /// and the instructions still waiting to be collected.
         public_nodes: Vec<Node>,
@@ -378,6 +372,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
 
                 <section class="stack" id="releases">
                     <p class="card-label">(t("Automatic deployment"))</p>
+                    (wabot::ui::hypertext::island_bare("fields", rsx! {
                     <form method="post" action=(format!("{base}/tracking")) class="card stack">
                         // The switch before the field it governs: the tag
                         // only means anything once a push is allowed to
@@ -396,6 +391,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <p class="field-hint">(t("Without this, a push is recorded as a release and waits \
                              for somebody to deploy it from the service page."))</p>
 
+                        <div class="stack" data-when="auto_deploy">
                         <label for="track_tag">(t("Tag to watch"))</label>
                         <input id="track_tag" name="track_tag" type="text" autocomplete="off" class="mono"
                                value=(service.track_tag.clone().unwrap_or_default())
@@ -403,10 +399,12 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                         <p class="field-hint">(t("Pushing to this tag deploys the image \
                              immediately. You can use * to deploy automatically whatever you \
                              push."))</p>
+                        </div>
                         <div class="actions">
                             <button type="submit">(t("Save"))</button>
                         </div>
                     </form>
+                    }))
 
                     // What to type, on the page that decides what a push
                     // does. The service's own page has the whole sequence
@@ -787,12 +785,14 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                 </section>
             }
             Panel::Network {
-                ports, certificates, secured, domain, add, suggestion, may_publish,
-                acme_off, public_nodes, serving, orders, redirects, add_redirect,
-                remove_redirect,
+                ports, certificates, secured, domain, add, public_nodes, serving, orders,
+                redirects, add_redirect, remove_redirect,
             } => {
                 <section class="stack" id="ports">
-                    <p class="card-label">(t("Exposed ports"))</p>
+                    <div class="split">
+                        <p class="card-label">(t("Exposed ports"))</p>
+                        <a class="btn btn-secondary" href=(format!("{add}/new"))>(t("Add port"))</a>
+                    </div>
                     @if ports.is_empty() {
                         <p class="tile-detail">(t("This service exposes nothing. That is the right answer for \
                              a worker; add a port for anything that listens."))</p>
@@ -847,13 +847,13 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                             }
                                         </td>
                                         <td>
-                                            <form method="post"
-                                                  action=(format!("{add}/{}/delete", port.id))>
-                                                <button class="btn btn-ghost destructive btn-sm"
-                                                        type="submit">
-                                                    (t("Remove"))
-                                                </button>
-                                            </form>
+                                            (confirm(Confirm {
+                                                action: &format!("{add}/{}/delete", port.id),
+                                                label: t("Remove"),
+                                                subject: &format!("{} {}", t("Port"), port.container_port),
+                                                consequence: t("Whatever reaches the service through it is cut off, and the service is deployed again."),
+                                                ..Confirm::default()
+                                            }))
                                         </td>
                                     </tr>
                                     @if let Some((_, _, cells, _)) = certificate {
@@ -869,9 +869,6 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                             </tbody>
                         </table>
                     }
-
-                    <p class="card-label">(t("Expose a port"))</p>
-                    (service_ports_component::port_form(add, suggestion, *may_publish, domain.is_some(), *acme_off))
                 </section>
 
                 (service_redirects_component::redirects_card(
@@ -898,7 +895,10 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
             }
             Panel::Storage { volumes, add } => {
                 <section class="stack" id="volumes">
-                    <p class="card-label">(t("Volumes"))</p>
+                    <div class="split">
+                        <p class="card-label">(t("Volumes"))</p>
+                        <a class="btn btn-secondary" href=(format!("{add}/new"))>(t("Add volume"))</a>
+                    </div>
                     @if volumes.is_empty() {
                         <p class="tile-detail">(t("Nothing is kept. Every deployment starts from the \
                              image, so anything the container wrote is gone — right for a service \
@@ -921,7 +921,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                                         <td>
                                             <form method="post"
                                                   action=(format!("{add}/{}/delete", volume.id))>
-                                                <button class="btn btn-ghost destructive btn-sm"
+                                                <button class="btn btn-ghost btn-sm"
                                                         type="submit">
                                                     (t("Stop keeping"))
                                                 </button>
@@ -935,24 +935,6 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                              leaves what it holds on this node's disk, where adding the same name \
                              again finds it. Deleting the service is what removes it."))</p>
                     }
-
-                    <p class="card-label">(t("Keep a directory"))</p>
-                    <form method="post" action=(add) class="card stack">
-                        <label for="volume-path">(t("Path in the container"))</label>
-                        <input id="volume-path" name="path" type="text" autocomplete="off"
-                               class="mono" required placeholder="/var/lib/ghost/content">
-                        <label for="volume-name">(t("Name"))</label>
-                        <input id="volume-name" name="name" type="text" autocomplete="off"
-                               class="mono" placeholder=(t("the last part of the path"))>
-                        <p class="field-hint">(t("A directory per copy, on the node that runs it, mounted at \
-                             that path from the next deployment on. Whatever the image had there \
-                             is hidden by it, so an empty volume over a directory the image fills \
-                             starts empty. That node's backups copy it as files while the service \
-                             runs."))</p>
-                        <div class="actions">
-                            <button class="btn btn-secondary" type="submit">(t("Keep it"))</button>
-                        </div>
-                    </form>
                 </section>
             }
             Panel::Replicas { placements, nodes, silent, queued, primary } => {

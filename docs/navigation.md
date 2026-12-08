@@ -77,6 +77,7 @@ whose page this is, wherever it appears.
 | `/updates`, `/updates/<tag>` | `/node/version`, `/node/version/<tag>` |
 | `/settings` | a redirect to `/node` |
 | — | `/go?q=` |
+| a form under the list of its kind | `…/ports/new`, `…/volumes/new`, `…/people/new`, `…/tokens/new`, `…/keys/new`, `/organisations/new`, `/people/invite`, and `…/restore` |
 
 Every path that was a page still answers with a redirect, and carries
 the refusal it was about to show (`shell::auth::with_error`).
@@ -130,6 +131,22 @@ that is one thing's redirects to it; exact names win over names that
 contain them, or `orders` could never be reached while `orders-worker`
 exists. It reads the same lists the pages do, so nobody is shown a name
 they could not have opened. The island adds ⌘K and nothing else.
+
+**A thing is made on a page of its own.** The list of its kind has the
+button and the form is nowhere else; a refused form comes back to its
+page, with what was typed. Asked for by Jorge (2026-12-07). The path is
+the list's with `/new`, except where a thing could be called `new`: a
+bucket is made at `/projects/<p>/stores/<s>/buckets/new`, and a group or
+a shared list under the settings tab that shows them. The cost is a click
+for what used to be at the bottom of the page, and one thing is left as a
+button: inviting an organisation's administrator, which asks nothing.
+
+**A red button asks first.** `shell::components::confirm` opens a dialog
+naming the thing and what goes with it. It is the browser's own popover,
+so it needs no script. A red `type="submit"` is refused by
+`a_red_button_asks_first`. What holds other things (a project, a service,
+an organisation, a zone) asks for its name to be typed instead, and what
+can be done again in a moment is not red.
 
 **One word, one meaning.** A service's "Network" tab is "Ports and
 names", its "Logs" tab is "Log retention", and "Access" is "Who may

@@ -20,6 +20,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Make an administrator", "Hacer administrador"),
     ("Member — their own projects", "Miembro — sus propios proyectos"),
     ("On this node", "En este nodo"),
+    ("The next page shows a link that works once, for seven days.", "La página siguiente muestra un enlace que sirve una vez, durante siete días."),
     ("This invitation is not valid. It may have been used already, withdrawn, or expired — they last seven days.", "Esta invitación no vale. Puede que ya se usara, que se retirara o que caducara — duran siete días."),
     ("This is you", "Este eres tú"),
     ("You were invited as ", "Te invitaron como "),
@@ -27,8 +28,4 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
 
 pub fn t(english: &'static str) -> &'static str {
     crate::shell::texts::language::translated(english, TABLE)
-}
-
-pub fn word(text: &str) -> &str {
-    crate::shell::texts::language::word_in(text, TABLE)
 }

@@ -3,6 +3,7 @@ use hypertext::prelude::*;
 use crate::domain::values::capability::Capability;
 use crate::features::network::texts::t;
 use crate::infra::network::Node;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::components::node_capabilities;
 use crate::shell::components::node_header::{node_header, NodePlace};
 use crate::shell::layouts::layout;
@@ -64,11 +65,15 @@ pub fn render<'a>(page: &'a RemoteNodeSettings<'a>) -> impl Renderable + 'a {
                  other node still holds this one as an authority until \
                  somebody revokes it there, from its own console. A grant \
                  belongs to the node that made it."))</p>
-            <form method="post" action=(format!("/network/forget/{}", node.id))>
-                <button class="btn btn-ghost destructive" type="submit">
-                    (t("Forget"))
-                </button>
-            </form>
+            <div>
+                (confirm(Confirm {
+                    action: &format!("/network/forget/{}", node.id),
+                    label: t("Forget"),
+                    subject: &node.name,
+                    consequence: t("Listing it again needs a new token."),
+                    ..Confirm::default()
+                }))
+            </div>
         </section>
     }
 }

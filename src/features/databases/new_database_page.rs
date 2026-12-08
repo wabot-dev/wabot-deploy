@@ -1,7 +1,7 @@
 //! The form that makes a managed database.
 
-use crate::domain::entities::database::Engine;
-use crate::domain::policies::presets;
+use crate::domain::entities::database::{Engine, Mode};
+use crate::domain::policies::{mysql, postgres, presets, valkey};
 use crate::features::databases::texts::t;
 use crate::shell::layouts::layout;
 use hypertext::prelude::*;
@@ -62,38 +62,24 @@ pub fn render<'a>(page: &'a NewDatabase<'a>) -> impl Renderable + 'a {
             <div class="stack-sm" data-when="engine=valkey">
                 <label for="valkey-mode">(t("Keeps"))</label>
                 <select id="valkey-mode" name="valkey_mode">
-                    <option value="store" selected>(t("Everything, as a store"))</option>
-                    <option value="cache">(t("Nothing, as a cache"))</option>
+                    <option value="store" selected>(t("A store: kept on disk and backed up"))</option>
+                    <option value="cache">(t("A cache: a restart empties it"))</option>
                 </select>
-                <p class="field-hint">(t("A store writes every change to disk within a second and \
-                     is backed up with the node's other databases. A cache writes nothing: a \
-                     restart empties it, and when it is full it drops what was used least long \
-                     ago. Chosen once — it is not changed after."))</p>
             </div>
-
-            <p class="field-hint">(t("The image is pulled from Docker Hub. The major version \
-                 is fixed once the database exists: changing it is a data migration, not \
-                 an image change."))</p>
+            <p class="field-hint">(t("Cannot be changed later."))</p>
 
             <label class="check">
                 <input type="checkbox" name="custom_image" value="1">
                 (t("Use my own image"))
             </label>
             <div class="stack-sm" data-when="custom_image">
-                <p class="form-warning">(t("A custom image is not guaranteed to work. The node \
-                     starts it exactly as it starts its own, so it has to be built on the \
-                     engine's official image, at the version chosen above, with the same \
-                     entrypoint and the same user. Anything else may refuse to start, or start \
-                     and fail later, and keeping it up to date is up to whoever publishes it."))</p>
+                <p class="form-warning">(t("Not guaranteed to work. It has to be built on the \
+                     engine's official image, at the version above."))</p>
                 <label for="image">(t("Image reference"))</label>
                 <input id="image" name="image" type="text" autocomplete="off" class="mono"
-                       placeholder="docker.io/pgvector/pgvector:pg17-trixie"
-                       data-required-when="custom_image">
-                <p class="field-hint">(t("With its registry written out. For vector search, "))
-                    <code>"docker.io/pgvector/pgvector:pg17-trixie"</code>
-                    (t(" is PostgreSQL 17 with pgvector. The node checks the version the image \
-                     says it runs before starting it, and the image stays fixed once the \
-                     database exists."))</p>
+                       placeholder="docker.io/…" data-required-when="custom_image">
+                <p class="field-hint" data-when="engine=postgres">(t("For vector search: "))
+                    <code>"docker.io/pgvector/pgvector:pg17-trixie"</code></p>
             </div>
 
             @for engine in Engine::OFFERED {
@@ -109,32 +95,10 @@ pub fn render<'a>(page: &'a NewDatabase<'a>) -> impl Renderable + 'a {
                             }
                         }
                     </select>
-                    @match engine {
-                        Engine::Mysql => {
-                            <p class="field-hint">(t("A ceiling on the container and the engine's own \
-                                 settings, together. MySQL's own defaults were killed at 256 MB, and \
-                                 below that it does not start however it is tuned — so 256 MB is the \
-                                 smallest size it takes, and its connections are counted against the \
-                                 ceiling."))</p>
-                            (crate::features::databases::database_cards_component::mysql_sizes_table())
-                        }
-                        Engine::Valkey => {
-                            <p class="field-hint">(t("A ceiling on the container, and what it may hold \
-                                 is less than that: the server takes some of it, and a store keeps room \
-                                 for the copy a backup makes of everything it holds. Writing past what \
-                                 a store may hold is refused; a cache drops keys instead. 64 MB is the \
-                                 smallest size it takes."))</p>
-                            (crate::features::databases::database_cards_component::valkey_sizes_table())
-                        }
-                        _ => {
-                            <p class="field-hint">(t("A ceiling on the container and the engine's own \
-                                 settings, together. Postgres is given a quarter of it for shared buffers \
-                                 and told to expect half of it as cache — its defaults alone would be \
-                                 killed on the smaller sizes. 128 MB is the smallest size it takes: in \
-                                 64 MB the kernel can kill initdb before it finishes writing its \
-                                 catalogs."))</p>
-                            (crate::features::databases::database_cards_component::sizes_table())
-                        }
+                    @for rung in presets::LADDER.into_iter().filter(|rung| *rung >= engine.floor()) {
+                        <div data-when=(format!("{}_memory={rung}", engine.as_str()))>
+                            (what_it_gives(engine, rung))
+                        </div>
                     }
                 </div>
             }
@@ -147,15 +111,13 @@ pub fn render<'a>(page: &'a NewDatabase<'a>) -> impl Renderable + 'a {
                         <option value=(&node.id)>(&node.name)</option>
                     }
                 </select>
-                <p class="field-hint">(t("Where it runs, for good: a database is not moved once it \
-                     exists. Services reach it by its name only from that node."))</p>
+                <p class="field-hint">(t("Cannot be moved later."))</p>
             }
 
             // Asked for here, as a service's is: a database published
             // later is open only to whom was written down now.
-            (crate::shell::components::allowlist_field::field("allowlist", "allowlist",
-                t("Who may connect once it is published"),
-                &crate::domain::values::allowlist::Allowlist::default()))
+            (crate::shell::components::allowlist_field::choice(
+                t("Who may connect once it is published")))
 
             <div class="actions">
                 <button type="submit">(t("Create database"))</button>
@@ -163,5 +125,39 @@ pub fn render<'a>(page: &'a NewDatabase<'a>) -> impl Renderable + 'a {
             </div>
         </form>
         }))
+    }
+}
+
+/// What a size gives the engine: the number in the selector is the
+/// container's ceiling, and these are the ones that decide whether a query
+/// runs.
+fn what_it_gives(engine: Engine, rung: u64) -> impl Renderable {
+    let megabytes = |bytes: u64| format!("{} MB", bytes / (1024 * 1024));
+    rsx! {
+        @match engine {
+            Engine::Mysql => {
+                <p class="field-hint">
+                    <code>"innodb_buffer_pool_size"</code>" "
+                    (format!("{} MB", mysql::tuning(rung).buffer_pool_mb))
+                    " · "(mysql::tuning(rung).max_connections.to_string())(t(" connections"))
+                </p>
+            }
+            Engine::Valkey => {
+                @for mode in [Mode::Store, Mode::Cache] {
+                    <p class="field-hint" data-when=(format!("valkey_mode={}", mode.as_str()))>
+                        (t("Holds up to "))(megabytes(valkey::maxmemory(mode, rung)))
+                    </p>
+                }
+            }
+            _ => {
+                <p class="field-hint">
+                    <code>"shared_buffers"</code>" "
+                    (format!("{} MB", postgres::tuning(rung).shared_buffers_mb))
+                    " · "<code>"work_mem"</code>" "
+                    (format!("{} MB", postgres::tuning(rung).work_mem_mb))
+                    " · "(postgres::tuning(rung).max_connections.to_string())(t(" connections"))
+                </p>
+            }
+        }
     }
 }

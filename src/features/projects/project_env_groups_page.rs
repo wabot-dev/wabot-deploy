@@ -8,6 +8,7 @@ use crate::features::projects::project_settings_tabs_component::{
 };
 use crate::features::projects::project_tabs_component::{project_tabs, ProjectPlace};
 use crate::features::projects::texts::t;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::layouts::layout;
 
 pub struct ProjectEnvGroups<'a> {
@@ -20,6 +21,7 @@ pub struct ProjectEnvGroups<'a> {
 pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
     let project = page.project;
     let base = format!("/projects/{}/env-groups", project.slug);
+    let at = ProjectSettingsTab::Environment.path(&project.slug);
     rsx! {
         <div class="split">
             <div class="stack-sm">
@@ -33,6 +35,9 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
             (layout::error_note(message))
         }
 
+        <div class="actions">
+            <a class="btn btn-secondary" href=(format!("{at}/new"))>(t("Create group"))</a>
+        </div>
         <p class="tile-detail">(t("Variables several services read — an SMTP account, an error \
              tracker's key — kept once. A service joins a group on its own Environment tab, and a \
              variable of its own wins over the same one in a group."))</p>
@@ -62,26 +67,17 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
                     </div>
                 </form>
                 @if users.is_empty() {
-                    <form method="post" action=(format!("{base}/{}/delete", group.name))>
-                        <button class="btn btn-ghost destructive btn-sm" type="submit">(t("Delete group"))</button>
-                    </form>
+                    <div>
+                        (confirm(Confirm {
+                            action: &format!("{base}/{}/delete", group.name),
+                            label: t("Delete group"),
+                            subject: &group.name,
+                            consequence: t("Its variables go with it. It cannot be undone."),
+                            ..Confirm::default()
+                        }))
+                    </div>
                 }
             </section>
         }
-
-        <section class="card stack" id="new-group">
-            <p class="card-label">(t("New group"))</p>
-            <form method="post" action=(base) class="stack">
-                <label for="group-name">(t("Name"))</label>
-                <input id="group-name" name="name" type="text" autocomplete="off" class="mono"
-                       required placeholder="smtp">
-                <label for="group-env">(t("Variables"))</label>
-                <textarea id="group-env" name="env" autocomplete="off" rows="5" class="mono"
-                          placeholder="SMTP_HOST=mail.example.com"></textarea>
-                <div class="actions">
-                    <button type="submit">(t("Create group"))</button>
-                </div>
-            </form>
-        </section>
     }
 }

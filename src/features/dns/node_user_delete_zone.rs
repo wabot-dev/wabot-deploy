@@ -11,10 +11,14 @@ pub async fn run(
     account: &Account,
     project: &str,
     zone_name: &str,
+    confirm: &str,
 ) -> Result<(), String> {
     let (_, allowed, zone) = theirs(database, account, project, zone_name).await?;
     if !allowed.may_deploy() {
         return Err("you may look at this project, not change it".into());
+    }
+    if !confirm.trim().eq_ignore_ascii_case(zone.name.as_str()) {
+        return Err("type the zone's name to confirm the deletion".into());
     }
     DeleteZone { zone: &zone }.run(database, container).await
 }

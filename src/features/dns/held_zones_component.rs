@@ -2,6 +2,7 @@ use hypertext::prelude::*;
 
 use crate::features::dns::dns_response::DnsResponse;
 use crate::features::dns::texts::t;
+use crate::shell::components::confirm::{confirm, Confirm};
 
 pub fn held_card<'a>(dns: &'a DnsResponse) -> impl Renderable + 'a {
     rsx! {
@@ -40,11 +41,18 @@ pub fn held_card<'a>(dns: &'a DnsResponse) -> impl Renderable + 'a {
                                     }
                                 </td>
                                 <td class="row-actions">
-                                    <form method="post" action=(format!("/node/dns/{}/delete", zone.name))>
-                                        <button class="btn btn-ghost destructive btn-sm" type="submit">
-                                            @if zone.sent_by.is_some() { (t("Stop answering")) } @else { (t("Delete")) }
-                                        </button>
-                                    </form>
+                                    @let sent = zone.sent_by.is_some();
+                                    (confirm(Confirm {
+                                        action: &format!("/node/dns/{}/delete", zone.name),
+                                        label: if sent { t("Stop answering") } else { t("Delete") },
+                                        subject: &zone.name,
+                                        consequence: if sent {
+                                            t("Its records are forgotten here until the node that sent it sends it again.")
+                                        } else {
+                                            t("Every record goes with it. It cannot be undone.")
+                                        },
+                                        ..Confirm::default()
+                                    }))
                                 </td>
                             </tr>
                         }

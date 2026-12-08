@@ -176,6 +176,7 @@ mod tests {
             viewer,
             &site.slug,
             "acme.example",
+            "acme.example",
         )
         .await;
         assert!(deleted.is_err(), "a viewer deleted the zone");
@@ -238,6 +239,7 @@ mod tests {
             &Container::new(),
             &organisation.rival,
             &site.slug,
+            "acme.example",
             "acme.example",
         )
         .await;

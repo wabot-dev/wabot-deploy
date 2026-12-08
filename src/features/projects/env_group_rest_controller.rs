@@ -32,6 +32,7 @@ impl EnvGroupRestController {
             return Ok(see_other("/projects?error=no+such+project"));
         };
         let here = ProjectSettingsTab::Environment.path(&project.slug);
+        let form_at = format!("{here}/new");
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
         };
@@ -41,7 +42,7 @@ impl EnvGroupRestController {
         };
         let env = match parse_env(field(&form, "env")) {
             Ok(pairs) => pairs.into_iter().collect::<BTreeMap<_, _>>(),
-            Err(reason) => return Ok(back_with_error(&here, &reason)),
+            Err(reason) => return Ok(back_with_error(&form_at, &reason)),
         };
         let asked = crate::features::projects::create_env_group_request::CreateEnvGroupRequest {
             name: Slug::of(field(&form, "name")),
@@ -71,7 +72,7 @@ impl EnvGroupRestController {
         };
         match made {
             Ok(()) => Ok(see_other(&format!("{here}#group-{}", asked.name))),
-            Err(reason) => Ok(back_with_error(&here, &reason)),
+            Err(reason) => Ok(back_with_error(&form_at, &reason)),
         }
     }
 

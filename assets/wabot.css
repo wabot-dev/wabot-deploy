@@ -614,21 +614,23 @@ input, textarea, select {
   font-size: var(--fs-base);
   font-family: inherit;
   color: rgb(var(--c-fg));
-  background: rgb(var(--c-bg-raised));
+  background-color: rgb(var(--c-bg-raised));
   border: 0;
   border-radius: var(--r-md);
   outline: 0;
   transition: background var(--motion-fast);
 }
 
+/* CORRECTED: `background-color` in every rule that reaches a select. The shorthand also clears the image, which is a select's arrow: in
+   dark, with the focus, or on a card it read as a text field. */
 [data-theme='dark'] input,
 [data-theme='dark'] textarea,
-[data-theme='dark'] select { background: rgb(var(--c-bg-contrast)); }
+[data-theme='dark'] select { background-color: rgb(var(--c-bg-contrast)); }
 
 input::placeholder, textarea::placeholder { color: rgb(var(--c-fg-faint)); }
 
 input:focus, textarea:focus, select:focus {
-  background: rgb(var(--c-bg));
+  background-color: rgb(var(--c-bg));
   box-shadow: 0 0 0 2px rgb(var(--c-focus) / 0.45);
 }
 

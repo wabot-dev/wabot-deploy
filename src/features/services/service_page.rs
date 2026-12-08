@@ -178,10 +178,13 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
             } @else {
                 (database_cards_component::window_card(engine.window, engine.stuck, engine.elsewhere))
             }
-            @if engine.restorable {
-                (database_cards_component::restore_card(
-                    &project.slug, &service.slug, engine.row.engine, engine.window,
-                    &format!("{}-restored", service.slug), engine.elsewhere))
+            @if engine.restorable && page.allowed.may_deploy() {
+                <div class="actions">
+                    <a class="btn btn-secondary"
+                       href=(format!("/projects/{}/services/{}/restore", project.slug, service.slug))>
+                        (t("Restore into a copy"))
+                    </a>
+                </div>
             }
         }
 

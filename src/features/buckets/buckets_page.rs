@@ -20,8 +20,6 @@ pub struct Buckets<'a> {
     pub endpoint: Option<&'a str>,
     /// What every bucket is a subdomain of.
     pub domain: Option<&'a str>,
-    /// A bucket's address with `<name>` for its name, as a client reaches it.
-    pub bucket_address: Option<&'a str>,
     /// With what the running store says each one holds, when it answered.
     pub buckets: &'a [(Bucket, Option<Usage>)],
     pub reserved: u64,
@@ -30,18 +28,9 @@ pub struct Buckets<'a> {
     /// The node running the store, when that is not this one: what each
     /// bucket holds is then what it last reported.
     pub runs_on: Option<&'a str>,
-    /// Absent when no backup here holds this store and none are sent
-    /// anywhere: the form could only refuse.
-    pub restore: Option<Restore<'a>>,
-}
-
-pub struct Restore<'a> {
-    pub default_name: &'a str,
-    /// The copy's name under this node's domain, with `<name>` for its own.
-    pub derived: Option<&'a str>,
-    /// Where this node sends its backups, when that is not this machine:
-    /// with a schedule and a bucket there is nothing here at all.
-    pub elsewhere: Option<&'a str>,
+    /// Whether a backup here holds this store, or they are sent somewhere
+    /// that might: otherwise a restore could only refuse.
+    pub restorable: bool,
 }
 
 pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
@@ -49,7 +38,10 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
         "/projects/{}/services/{}/buckets",
         page.project.slug, page.service.slug
     );
-    let left = page.disk.map(|disk| disk.saturating_sub(page.reserved));
+    let store = format!(
+        "/projects/{}/stores/{}",
+        page.project.slug, page.service.slug
+    );
     let endpoint = page.endpoint.unwrap_or("https://…");
     rsx! {
         (service_tabs(&page.project.slug, page.service, page.may_deploy, ServicePlace::Buckets))
@@ -99,10 +91,13 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
         <section class="card stack" id="buckets">
             <div class="split">
                 <p class="card-label">(t("Buckets"))</p>
-                @if let Some(disk) = page.disk {
-                    <span class="who">(presets::size_field(page.reserved))" / "(presets::size_field(disk))</span>
+                @if page.may_deploy && page.service.is_ours() {
+                    <a class="btn btn-secondary" href=(format!("{store}/buckets/new"))>(t("Create bucket"))</a>
                 }
             </div>
+            @if let Some(disk) = page.disk {
+                <p class="tile-detail">(t("Promised: "))(presets::size_field(page.reserved))" / "(presets::size_field(disk))</p>
+            }
             @if let Some(node) = page.runs_on {
                 @if page.running {
                     <p class="tile-detail">(t("What each bucket holds is what "))<span class="mono">(node)</span>(t(" last reported."))</p>
@@ -133,88 +128,12 @@ pub fn render<'a>(page: &'a Buckets<'a>) -> impl Renderable + 'a {
                     </tbody>
                 </table>
             }
-            @if page.may_deploy && page.service.is_ours() {
-                <form method="post" action=(&base) class="stack">
-                    <label for="bucket-name">(t("Name"))</label>
-                    @if let Some(domain) = page.domain {
-                        <div class="name-under">
-                            <input id="bucket-name" name="name" type="text" autocomplete="off"
-                                   class="mono" required placeholder="uploads">
-                            <span class="suffix">"."(domain)</span>
-                        </div>
-                        <p class="field-hint">(t("The name is the bucket's subdomain, and clients reach \
-                             it at "))<span class="mono">(page.bucket_address.unwrap_or_default())</span>(t(". \
-                             It has to point where the store's domain does, and is checked before the \
-                             bucket is made: one record "))<span class="mono">"*."(domain)</span>(t(" covers \
-                             every bucket of this store. 3 to 63 lowercase letters, digits and hyphens, \
-                             starting and ending with a letter or a digit."))</p>
-                    } @else {
-                        <input id="bucket-name" name="name" type="text" autocomplete="off" class="mono"
-                               required placeholder="uploads">
-                        <p class="field-hint">(t("3 to 63 lowercase letters, digits and hyphens, starting and \
-                             ending with a letter or a digit."))</p>
-                    }
-                    <label for="bucket-size">(t("Holds up to"))</label>
-                    <input id="bucket-size" name="max_size" type="text" autocomplete="off" required
-                           placeholder="5 GB">
-                    @if let Some(left) = left {
-                        <p class="field-hint">(t("Left on this store's disk: "))(presets::size_field(left))</p>
-                    }
-                    <div class="actions">
-                        <button class="btn btn-secondary" type="submit">(t("Create bucket"))</button>
-                    </div>
-                </form>
-            }
         </section>
 
-        @if let Some(restore) = &page.restore {
-            <section class="stack" id="restore">
-                <p class="card-label">(t("Restore into a copy"))</p>
-                <form method="post"
-                      action=(format!("/projects/{}/stores/{}/restore", page.project.slug, page.service.slug))
-                      class="card stack">
-                    <label for="restore-at">(t("Up to which moment"))</label>
-                    <input id="restore-at" name="at" type="text" autocomplete="off" class="mono" value="">
-                    <p class="field-hint">(t("UTC: 2026-08-16 14:32. The copy is the newest backup taken \
-                         at or before it — nothing between two backups can be reached. Empty means the \
-                         newest backup there is."))</p>
-
-                    <label for="restore-into">(t("Call the copy"))</label>
-                    <input id="restore-into" name="into" type="text" autocomplete="off" class="mono"
-                           value="" placeholder=(restore.default_name)>
-                    <p class="field-hint">(t("A new store in this project, with the original's buckets, \
-                         rules and ceilings, a name and an address of its own, and none of its keys: a \
-                         bucket's are made again on the copy, so no credential opens both. The original \
-                         keeps running and keeps its objects."))</p>
-                    <label for="restore-hostname">(t("Address"))</label>
-                    @if let Some(derived) = restore.derived {
-                        <input id="restore-hostname" name="hostname" type="text" autocomplete="off"
-                               class="mono" placeholder=(derived)>
-                        <p class="field-hint">(t("The name clients reach it at over HTTPS. Empty is the \
-                             one shown, with the store's name in place of <name>. It has to point at \
-                             this node."))</p>
-                    } @else {
-                        <input id="restore-hostname" name="hostname" type="text" autocomplete="off"
-                               class="mono" required>
-                        <p class="field-hint">(t("The name clients reach it at over HTTPS. This node has \
-                             no domain to derive one under, so it has to be typed, and it has to point \
-                             at this node."))</p>
-                    }
-                    <p class="field-hint">(t("It brings its buckets at its first deployment, which starts \
-                         as soon as you press this, each named under the copy's address where that name \
-                         points at this node and reached by its path where it does not. None of them is \
-                         public: public reads stay with the original."))</p>
-                    @if let Some(destination) = restore.elsewhere {
-                        <p class="field-hint">(t("The newest backup is looked for both on this machine and at "))<span class="mono">(destination)</span>
-                            (t(" — where a schedule sends them, and where they are the only copy once the \
-                             transfer has succeeded. Downloading it is part of that first deployment, so a \
-                             large one takes as long as it takes."))</p>
-                    }
-                    <div class="actions">
-                        <button class="btn btn-secondary" type="submit">(t("Restore into a copy"))</button>
-                    </div>
-                </form>
-            </section>
+        @if page.restorable {
+            <div class="actions">
+                <a class="btn btn-secondary" href=(format!("{store}/restore"))>(t("Restore into a copy"))</a>
+            </div>
         }
     }
 }

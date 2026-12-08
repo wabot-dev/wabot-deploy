@@ -70,6 +70,8 @@ fn handed_on(
     }
 }
 
+const NO_IMAGE: &str = "type the image to run, or choose the one you push";
+
 #[injectable]
 pub struct ServiceRestController {
     state: Arc<ConsoleState>,
@@ -251,9 +253,14 @@ impl ServiceRestController {
             Ok(env) => env,
             Err(message) => return Ok(back_with_error(&form_url, &message)),
         };
-        let allowlist = match Allowlist::parse(field(&form, "allowlist")) {
+        let allowlist = match crate::shell::components::allowlist_field::chosen(&form) {
             Ok(allowlist) => allowlist,
             Err(message) => return Ok(back_with_error(&form_url, &message)),
+        };
+        let image = match (field(&form, "source"), field(&form, "image")) {
+            ("push", _) => "",
+            ("registry", "") => return Ok(back_with_error(&form_url, NO_IMAGE)),
+            (_, image) => image,
         };
         let ceilings = match ceilings_of(&form) {
             Ok(ceilings) => ceilings,
@@ -266,7 +273,7 @@ impl ServiceRestController {
         let asked = crate::features::services::create_service_request::CreateServiceRequest {
             project: slug.to_string(),
             name: field(&form, "name").to_string(),
-            image: field(&form, "image").to_string(),
+            image: image.to_string(),
             env: field(&form, "env").to_string(),
             on: field(&form, "on").to_string(),
             ceilings,
@@ -331,10 +338,12 @@ impl ServiceRestController {
         let Some((project, service, _)) = self.locate(&path).await? else {
             return Ok(see_other("/projects?error=no+such+service"));
         };
-        // Back to the page the form is on, not the one it used to
-        // share with the service's state.
         let here = format!(
             "/projects/{}/services/{}/settings/network",
+            project.slug, service.slug
+        );
+        let form_at = format!(
+            "/projects/{}/services/{}/ports/new",
             project.slug, service.slug
         );
 
@@ -345,8 +354,8 @@ impl ServiceRestController {
 
         let container_port = match parse_port(field(&form, "container_port")) {
             Ok(Some(port)) => port,
-            Ok(None) => return Ok(back_with_error(&here, "a container port is required")),
-            Err(message) => return Ok(back_with_error(&here, message)),
+            Ok(None) => return Ok(back_with_error(&form_at, "a container port is required")),
+            Err(message) => return Ok(back_with_error(&form_at, message)),
         };
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
@@ -453,7 +462,7 @@ impl ServiceRestController {
                     None => format!("{here}#ports"),
                 }))
             }
-            Err(error) => Ok(back_with_error(&here, &error.to_string())),
+            Err(error) => Ok(back_with_error(&form_at, &error.to_string())),
         }
     }
 
@@ -529,6 +538,10 @@ impl ServiceRestController {
             "/projects/{}/services/{}/settings/storage",
             project.slug, service.slug
         );
+        let form_at = format!(
+            "/projects/{}/services/{}/volumes/new",
+            project.slug, service.slug
+        );
         let form = match read_form(request).await {
             Ok(form) => form,
             Err(response) => return Ok(response),
@@ -542,7 +555,7 @@ impl ServiceRestController {
                 name: field(&form, "name").to_string(),
             };
         if let Err(reason) = asked.validate() {
-            return Ok(back_with_error(&here, &reason.to_string()));
+            return Ok(back_with_error(&form_at, &reason.to_string()));
         }
         let added = match crate::domain::authz::node_user::belongs_here(&account) {
             true => {
@@ -569,7 +582,7 @@ impl ServiceRestController {
                 self.enqueue(&service.id, None).await;
                 Ok(see_other(&format!("{here}#volumes")))
             }
-            Err(reason) => Ok(back_with_error(&here, &reason)),
+            Err(reason) => Ok(back_with_error(&form_at, &reason)),
         }
     }
 
@@ -2987,6 +3000,53 @@ mod tests {
         );
     }
 
+    /// The form asks first where the image comes from, and a reference
+    /// left in a field that answer hides is not one somebody chose.
+    #[tokio::test]
+    async fn where_the_image_comes_from_decides_whether_one_is_read() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        placed_service(&console, &cookie).await;
+        let page = console
+            .harness
+            .get("/projects/shared/services/new")
+            .header("cookie", &cookie)
+            .send()
+            .await;
+        crate::web::console::tests::conditions_name_real_controls(&page.body);
+
+        let make = |name: &'static str, source: &'static str, image: &'static str| {
+            let (harness, cookie) = (&console.harness, cookie.clone());
+            async move {
+                harness
+                    .post("/projects/shared/services")
+                    .header("cookie", &cookie)
+                    .form(&[("name", name), ("source", source), ("image", image)])
+                    .send()
+                    .await
+                    .header("location")
+                    .unwrap_or_default()
+                    .to_string()
+            }
+        };
+        let refused = make("bare", "registry", "").await;
+        assert!(
+            refused.starts_with("/projects/shared/services/new?error="),
+            "{refused}"
+        );
+        make("mine", "push", "docker.io/library/nginx:alpine").await;
+        make("theirs", "registry", "docker.io/library/nginx:alpine").await;
+
+        let made: Vec<(String, bool)> = services::all(&console.database, None)
+            .await
+            .expect("services")
+            .into_iter()
+            .filter(|service| service.slug != "web")
+            .map(|service| (service.slug, service.image.contains("nginx")))
+            .collect();
+        assert_eq!(made, [("mine".into(), false), ("theirs".into(), true)]);
+    }
+
     /// The create form offers a node only when there is another one that
     /// runs containers for this, and what it posts is where the first copy
     /// is born.
@@ -4576,7 +4636,7 @@ mod tests {
         let page = console
             .ui
             .with_header("cookie", cookie.clone())
-            .get("/projects/shared/services/web/settings/storage")
+            .get("/projects/shared/services/web/volumes/new")
             .await;
         let html = page.html();
         assert!(
@@ -5764,15 +5824,6 @@ mod tests {
             "the old section is still there: {body}"
         );
         assert!(body.contains("self-signed"), "no source in the row: {body}");
-        // And the form asks for one on the way in, revealed with the HTTPS
-        // box — a port created with HTTPS used to take the default and
-        // start ordering from Let's Encrypt before anybody could say
-        // otherwise, against an account that locks at five failures an
-        // hour.
-        assert!(
-            body.contains(r#"name="renew_with""#),
-            "the add form does not offer a source: {body}"
-        );
     }
 
     /// The other row from Jorge's node: an image from Docker Hub.
@@ -6243,12 +6294,7 @@ mod tests {
                 .send()
                 .await
                 .body;
-            for form in [
-                "/tracking\"",
-                "/env\"",
-                "name=\"container_port\"",
-                "name=\"env\"",
-            ] {
+            for form in ["/tracking\"", "/env\"", "/ports/new\"", "name=\"env\""] {
                 if body.contains(form) {
                     seen.push((form, tab));
                 }
@@ -6265,7 +6311,7 @@ mod tests {
                 ("/tracking\"", "image"),
                 ("/env\"", "environment"),
                 ("name=\"env\"", "environment"),
-                ("name=\"container_port\"", "network"),
+                ("/ports/new\"", "network"),
             ],
             "a form is missing, or on more than one tab"
         );
@@ -7115,16 +7161,24 @@ mod tests {
             .await
             .body;
         assert!(body.contains("api.example.com"), "{body}");
-        // All three, on the form that exposes a port.
-        assert!(
-            body.contains("Read from files on this node"),
-            "the form does not offer all three: {body}"
-        );
-        // And nothing per hostname afterwards.
         assert!(
             !body.contains(&format!("{page}/ports/{port_id}/certificate")),
             "a per-port control is still rendered: {body}"
         );
+
+        let form = console
+            .harness
+            .get(&format!("{page}/ports/new"))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .body;
+        for source in ["acme", "self_signed", "file"] {
+            assert!(
+                form.contains(&format!(r#"<option value="{source}""#)),
+                "the form does not offer {source}: {form}"
+            );
+        }
     }
 
     /// The hostname field is the case that could not be done in HTML
@@ -7144,7 +7198,7 @@ mod tests {
 
         let body = console
             .harness
-            .get(&format!("{page}/settings/network"))
+            .get(&format!("{page}/ports/new"))
             .header("cookie", &cookie)
             .send()
             .await
@@ -7336,7 +7390,7 @@ mod tests {
 
         let body = console
             .harness
-            .get(&format!("{page}/settings/network"))
+            .get(&format!("{page}/ports/new"))
             .header("cookie", &cookie)
             .send()
             .await
@@ -7396,7 +7450,7 @@ mod tests {
 
         let body = console
             .harness
-            .get(&format!("{page}/settings/network"))
+            .get(&format!("{page}/ports/new"))
             .header("cookie", &cookie)
             .send()
             .await

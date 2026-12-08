@@ -7,8 +7,10 @@ use serde::Deserialize;
 use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
-use crate::infra::repositories::access;
-use crate::shell::auth::{signed_in, SessionMiddleware};
+use crate::domain::entities::database::Engine;
+use crate::features::databases::restore_database_page::{self, RestoreDatabasePage};
+use crate::infra::repositories::{access, services};
+use crate::shell::auth::{said_at, signed_in, SessionMiddleware};
 use crate::shell::layouts::layout;
 use crate::shell::layouts::shell::{Frame, Section};
 use crate::shell::state::ConsoleState;
@@ -16,6 +18,13 @@ use crate::shell::state::ConsoleState;
 #[derive(Debug, Deserialize, Validate)]
 pub struct DatabaseForm {
     pub project: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct RestoreForm {
+    pub project: String,
+    pub service: String,
     pub error: Option<String>,
 }
 
@@ -79,6 +88,73 @@ impl DatabaseUiController {
                 .into_inner()
         });
 
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/services/:service/restore")]
+    #[middleware(SessionMiddleware)]
+    async fn restore(&self, query: RestoreForm) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        let Some((project, allowed)) =
+            access::find_project(&self.state.database, &account, &query.project).await?
+        else {
+            return Ok(Redirect::found("/projects?error=no+such+project").into());
+        };
+        let Some(service) =
+            services::in_project(&self.state.database, &project.id, &query.service).await?
+        else {
+            return Ok(Redirect::found(format!("/projects/{}", project.slug)).into());
+        };
+        let back = format!("/projects/{}/services/{}", project.slug, service.slug);
+        let Some(engine) = service.kind.engine().filter(|_| allowed.may_deploy()) else {
+            return Ok(Redirect::found(back).into());
+        };
+
+        let data_dir = &self.state.config.node.data_dir;
+        let elsewhere = crate::infra::backup::plan::elsewhere(&self.state.database, data_dir).await;
+        let container = format!("{}.{}", project.slug, service.slug);
+        let held_elsewhere = crate::infra::repositories::databases::primary_elsewhere(
+            &self.state.database,
+            &service.id,
+        )
+        .await?
+        .is_some();
+        if held_elsewhere
+            || elsewhere.is_none()
+                && !crate::infra::backup::kept_here(data_dir, &container, engine.backup_file())
+        {
+            return Ok(Redirect::found(said_at(back, query.error.as_deref())).into());
+        }
+        let window = crate::infra::backup::window_of(
+            data_dir,
+            &container,
+            &service.id,
+            engine == Engine::Postgres
+                && crate::infra::node::settings::archiving(&self.state.database).await,
+        );
+        let here = format!("{back}/restore");
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            here.clone(),
+        )
+        .await;
+        layout::head("Restore into a copy");
+        let page = RestoreDatabasePage {
+            action: &here,
+            back: &back,
+            engine,
+            window: &window,
+            default_name: &format!("{}-restored", service.slug),
+            elsewhere: elsewhere.as_deref(),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            restore_database_page::render(&page).render().into_inner()
+        });
         Ok(frame.render(body).into_view().into())
     }
 }

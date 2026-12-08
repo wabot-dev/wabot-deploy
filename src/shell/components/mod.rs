@@ -2,6 +2,7 @@
 pub mod account_control;
 pub mod action_button;
 pub mod allowlist_field;
+pub mod confirm;
 pub mod countdown;
 pub mod declaration;
 pub mod mark;

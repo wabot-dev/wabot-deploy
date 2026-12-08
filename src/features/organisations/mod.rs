@@ -2,6 +2,7 @@ pub mod invite_owner_request;
 pub mod node_user_create_organisation;
 pub mod node_user_delete_organisation;
 pub mod node_user_invite_owner;
+pub mod node_user_new_organisation_page;
 pub mod node_user_organisation_page;
 pub mod node_user_organisation_settings_page;
 pub mod node_user_organisations_page;

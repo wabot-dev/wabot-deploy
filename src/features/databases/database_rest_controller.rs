@@ -291,10 +291,7 @@ impl DatabaseRestController {
                 _ => Some(field(&form, "image").to_string()),
             },
             on: field(&form, "on").to_string(),
-            allowlist: match crate::domain::values::allowlist::Allowlist::parse(field(
-                &form,
-                "allowlist",
-            )) {
+            allowlist: match crate::shell::components::allowlist_field::chosen(&form) {
                 Ok(allowlist) => allowlist,
                 Err(message) => return Ok(back_with_error(&here, &message)),
             },
@@ -399,7 +396,7 @@ impl DatabaseRestController {
         };
         let made = match restored {
             Ok(made) => made,
-            Err(reason) => return Ok(back_with_error(&back, &reason)),
+            Err(reason) => return Ok(back_with_error(&format!("{back}/restore"), &reason)),
         };
 
         let command = crate::infra::deploy::jobs::DeployService::new(&made.service_id, None);
@@ -1090,6 +1087,19 @@ mod tests {
             !bare.contains("/services/orders/restore"),
             "nothing to restore from, so nothing to press: {bare}"
         );
+        for (asked, sent) in [("", ""), ("?error=why", "?error=why")] {
+            let shut = console
+                .harness
+                .get(&format!("/projects/my-api/services/orders/restore{asked}"))
+                .header("cookie", &cookie)
+                .send()
+                .await;
+            assert_eq!(
+                shut.header("location"),
+                Some(format!("/projects/my-api/services/orders{sent}").as_str()),
+                "there is no form to open, and a refusal is not lost on the way"
+            );
+        }
 
         // A backup that holds it, as `backup` would have written one.
         let taken_at = crate::infra::clock::now_ms() - 3_600_000;

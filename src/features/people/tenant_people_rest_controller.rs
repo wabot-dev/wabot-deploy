@@ -34,7 +34,7 @@ impl TenantPeopleRestController {
             Err(response) => return Ok(response),
         };
         if let Err(reason) = proven(&self.state, &self.auth, &browser, &form).await {
-            return Ok(back_with_error("/people", &reason));
+            return Ok(back_with_error("/people/invite", &reason));
         }
 
         let asked = crate::features::people::invite_person_request::InvitePersonRequest {
@@ -51,7 +51,7 @@ impl TenantPeopleRestController {
         .await
         {
             Ok(invited) => invited,
-            Err(reason) => return Ok(back_with_error("/people", &reason)),
+            Err(reason) => return Ok(back_with_error("/people/invite", &reason)),
         };
 
         // On the organisation's own name: the node's would sign them up

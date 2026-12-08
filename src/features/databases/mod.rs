@@ -14,6 +14,7 @@ pub mod node_user_restore_database;
 pub mod node_user_set_database_certificate;
 pub mod publish_database_command;
 pub mod restore_database_command;
+pub mod restore_database_page;
 pub mod tenant_user_create_database;
 pub mod tenant_user_name_database;
 pub mod tenant_user_publish_database;

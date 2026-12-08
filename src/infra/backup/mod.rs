@@ -494,6 +494,25 @@ pub enum Window {
     },
 }
 
+/// What one database of this node can be taken back to.
+pub fn window_of(data_dir: &Path, container: &str, service_id: &str, keeping: bool) -> Window {
+    let anchor = anchor(
+        &taken(data_dir),
+        Wanted {
+            container,
+            service: service_id,
+        },
+    );
+    window(data_dir, service_id, anchor, keeping)
+}
+
+/// Whether any backup on this machine holds this of that container.
+pub fn kept_here(data_dir: &Path, container: &str, file: &str) -> bool {
+    taken(data_dir)
+        .iter()
+        .any(|(path, _)| path.join("volumes").join(container).join(file).exists())
+}
+
 /// Work out the window for one database's archive.
 ///
 /// `anchor` is when the oldest kept base backup was taken, which is the

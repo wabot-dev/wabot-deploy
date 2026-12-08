@@ -185,6 +185,15 @@ pub fn encode(key: &str, value: &str) -> String {
         .finish()
 }
 
+/// Where a page that has nothing to show sends somebody, with the refusal
+/// it was asked to say.
+pub fn said_at(path: String, error: Option<&str>) -> String {
+    match error {
+        Some(error) => format!("{path}?{}", encode("error", error)),
+        None => path,
+    }
+}
+
 /// Which capabilities a set of checkboxes agreed to.
 ///
 /// **Presence, not value.** A checkbox that is off sends nothing at all,

@@ -55,8 +55,8 @@ use crate::features::projects::{
     project_rest_controller, project_ui_controller,
 };
 use crate::features::services::{
-    service_redirect_rest_controller, service_redirect_ui_controller, service_rest_controller,
-    service_ui_controller,
+    service_port_ui_controller, service_redirect_rest_controller, service_redirect_ui_controller,
+    service_rest_controller, service_ui_controller, service_volume_ui_controller,
 };
 use crate::features::stability::service_stability_ui_controller;
 use crate::features::updates::{update_rest_controller, update_ui_controller};
@@ -118,9 +118,11 @@ pub fn register(
         bucket_rest_controller::BucketRestController,
         service_ui_controller::ServiceUiController,
         service_rest_controller::ServiceRestController,
+        service_port_ui_controller::ServicePortUiController,
         service_redirect_ui_controller::ServiceRedirectUiController,
         service_redirect_rest_controller::ServiceRedirectRestController,
         service_stability_ui_controller::ServiceStabilityUiController,
+        service_volume_ui_controller::ServiceVolumeUiController,
         tenant_ui_controller::TenantUiController,
         tenant_rest_controller::TenantRestController,
         tenant_people_ui_controller::TenantPeopleUiController,
@@ -154,6 +156,11 @@ fn shared(container: &Container, pages: Router, forms: Router) -> (Router, Route
     let pages = reveal_ui_controller::RevealUiController::register_ui_routes(container, pages);
     let pages = service_ui_controller::ServiceUiController::register_ui_routes(container, pages);
     let pages = service_redirect_ui_controller::ServiceRedirectUiController::register_ui_routes(
+        container, pages,
+    );
+    let pages =
+        service_port_ui_controller::ServicePortUiController::register_ui_routes(container, pages);
+    let pages = service_volume_ui_controller::ServiceVolumeUiController::register_ui_routes(
         container, pages,
     );
     let pages = zone_ui_controller::ZoneUiController::register_ui_routes(container, pages);
@@ -1343,6 +1350,185 @@ pub(crate) mod tests {
             pretending.len(),
             pretending.join("\n")
         );
+    }
+
+    /// A thing is made on a page of its own, reached by a button on the
+    /// page that lists its kind, and a refusal comes back to that page.
+    ///
+    /// Asked for by Jorge (2026-12-07): the form that makes a port sat
+    /// under the table of ports, and a refused one lost what was typed to
+    /// the top of a page about something else.
+    #[tokio::test]
+    async fn a_thing_is_made_on_a_page_of_its_own() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        console
+            .harness
+            .post("/projects")
+            .header("cookie", &cookie)
+            .form(&[("name", "shop")])
+            .send()
+            .await;
+        console
+            .harness
+            .post("/projects/shop/services")
+            .header("cookie", &cookie)
+            .form(&[("name", "web"), ("image", "docker.io/library/nginx:alpine")])
+            .send()
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let get = |path: String| {
+            let (harness, cookie) = (&console.harness, cookie.clone());
+            async move {
+                let page = harness.get(&path).header("cookie", &cookie).send().await;
+                page.assert_ok();
+                page.body
+            }
+        };
+
+        let web = "/projects/shop/services/web";
+        for (list, form, action, refused) in [
+            (
+                format!("{web}/settings/network"),
+                format!("{web}/ports/new"),
+                format!("{web}/ports"),
+                Some(("container_port", "")),
+            ),
+            (
+                format!("{web}/settings/storage"),
+                format!("{web}/volumes/new"),
+                format!("{web}/volumes"),
+                Some(("path", "")),
+            ),
+            (
+                "/projects/shop/settings".into(),
+                "/projects/shop/people/new".into(),
+                "/projects/shop/people".into(),
+                Some(("member", "nobody-here")),
+            ),
+            (
+                "/projects/shop/settings".into(),
+                "/projects/shop/tokens/new".into(),
+                "/projects/shop/tokens".into(),
+                Some(("name", "")),
+            ),
+            (
+                "/projects/shop/settings/environment".into(),
+                "/projects/shop/settings/environment/new".into(),
+                "/projects/shop/env-groups".into(),
+                Some(("env", "no equals sign")),
+            ),
+            (
+                "/projects/shop/settings/allowlists".into(),
+                "/projects/shop/settings/allowlists/new".into(),
+                "/projects/shop/allowlists".into(),
+                Some(("allowlist", "not an address")),
+            ),
+            (
+                "/people".into(),
+                "/people/invite".into(),
+                "/people/invite".into(),
+                Some(("project", "no-such-project")),
+            ),
+            (
+                "/organisations".into(),
+                "/organisations/new".into(),
+                "/organisations".into(),
+                Some(("name", "")),
+            ),
+            (
+                "/projects".into(),
+                "/projects/new".into(),
+                "/projects".into(),
+                Some(("name", "")),
+            ),
+            (
+                "/projects/shop/zones".into(),
+                "/projects/shop/zones/new".into(),
+                "/projects/shop/zones".into(),
+                Some(("name", "")),
+            ),
+        ] {
+            let posts = format!(r#"action="{action}""#);
+            let listed = get(list.clone()).await;
+            assert!(
+                listed.contains(&format!(r#"href="{form}""#)),
+                "{list} does not open {form}"
+            );
+            assert!(!listed.contains(&posts), "{list} holds the form too");
+
+            let drawn = get(form.clone()).await;
+            assert!(drawn.contains(&posts), "{form} does not post to {action}");
+            assert!(
+                drawn.contains(&assets::href("console.css")) && drawn.contains("<title>"),
+                "{form} has no head"
+            );
+
+            let Some(field) = refused else { continue };
+            let answer = console
+                .harness
+                .post(&action)
+                .header("cookie", &cookie)
+                .form(&[field])
+                .send()
+                .await;
+            let location = answer.header("location").unwrap_or_default();
+            assert!(
+                location.starts_with(&format!("{form}?error=")),
+                "{field:?} refused at {action} came back to {location}"
+            );
+        }
+    }
+
+    /// Somebody who may only look is not handed a form to fill in.
+    #[tokio::test]
+    async fn a_viewer_is_sent_back_from_every_form_that_makes_something() {
+        let console = Console::new().await;
+        let admin = console.signed_in().await;
+        console
+            .harness
+            .post("/projects")
+            .header("cookie", &admin)
+            .form(&[("name", "shop")])
+            .send()
+            .await;
+        console
+            .harness
+            .post("/projects/shop/services")
+            .header("cookie", &admin)
+            .form(&[("name", "web"), ("image", "docker.io/library/nginx:alpine")])
+            .send()
+            .await;
+        let viewer = console.joined_as(&admin, "viewer").await;
+        console
+            .harness
+            .post("/projects/shop/people")
+            .header("cookie", &admin)
+            .form(&[("member", "viewer"), ("role", "viewer")])
+            .send()
+            .await;
+
+        for form in [
+            "/projects/shop/services/web/ports/new",
+            "/projects/shop/services/web/volumes/new",
+            "/projects/shop/people/new",
+            "/projects/shop/tokens/new",
+            "/projects/shop/settings/environment/new",
+            "/projects/shop/settings/allowlists/new",
+            "/people/invite",
+            "/organisations/new",
+        ] {
+            let page = console
+                .harness
+                .get(form)
+                .header("cookie", &viewer)
+                .send()
+                .await;
+            assert!(
+                page.header("location").is_some(),
+                "{form} opened for somebody who may only look"
+            );
+        }
     }
 
     /// Every `data-when` has to name a control that exists in the page

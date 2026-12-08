@@ -2,6 +2,7 @@ use hypertext::prelude::*;
 
 use crate::domain::entities::redirect::Redirect;
 use crate::features::services::texts::t;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::components::node_certificate::CertificateCells;
 
 /// `add` is where a redirect is made, or `None` when there is nothing to
@@ -49,12 +50,13 @@ pub fn redirects_card<'a>(
                                     </span>
                                 </td>
                                 <td>
-                                    <form method="post"
-                                          action=(format!("{remove}/{}/delete", redirect.hostname))>
-                                        <button class="btn btn-ghost destructive btn-sm" type="submit">
-                                            (t("Remove"))
-                                        </button>
-                                    </form>
+                                    (confirm(Confirm {
+                                        action: &format!("{remove}/{}/delete", redirect.hostname),
+                                        label: t("Remove"),
+                                        subject: &redirect.hostname,
+                                        consequence: t("The name stops answering."),
+                                        ..Confirm::default()
+                                    }))
                                 </td>
                             </tr>
                             @if !cells.failure.is_empty() {

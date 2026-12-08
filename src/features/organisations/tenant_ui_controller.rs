@@ -24,6 +24,7 @@ use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
 use crate::domain::values::roles::NodeRole;
+use crate::features::organisations::node_user_new_organisation_page::{self, NewOrganisationPage};
 use crate::features::organisations::node_user_organisation_settings_page::{
     OrganisationTab, Panel,
 };
@@ -111,6 +112,34 @@ impl TenantUiController {
                 .into_inner()
         });
 
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/organisations/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_organisation(&self, query: PageQuery) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        if !crate::domain::authz::node_user::shares_the_machine_out(&account) {
+            return Ok(Redirect::found("/").into());
+        }
+        layout::head("Create organisation");
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Organisations,
+            "/organisations/new",
+        )
+        .await;
+        let page = NewOrganisationPage {
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            node_user_new_organisation_page::render(&page)
+                .render()
+                .into_inner()
+        });
         Ok(frame.render(body).into_view().into())
     }
 

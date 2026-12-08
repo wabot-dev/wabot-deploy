@@ -324,6 +324,14 @@ its tabs from `shell::components::object_tabs`. The reasoning, the map
 from every old path and what is still open:
 [`docs/navigation.md`](docs/navigation.md).
 
+**A thing is made on a page of its own, and the form shows what is
+needed.** The list has the button, the form is at `…/new`, and a refusal
+goes back there. It asks first what decides the rest; a field or a hint
+only some answers need carries `data-when`, inside a `fields` island.
+
+**A red button asks first**, through `shell::components::confirm`, and
+what holds other things asks for its name to be typed.
+
 **`assets/wabot.css` is ours.** It came down here so a node never needs
 a CDN, and *that is also what makes it the place to correct*. Nothing
 syncs it back — no script, no build step, no CI job touches it — so the

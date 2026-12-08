@@ -24,7 +24,6 @@ pub fn render<'a>(page: &'a NewZonePage<'a>) -> impl Renderable + 'a {
             <label for="zone-name">(t("Domain"))</label>
             <input id="zone-name" name="name" type="text" autocomplete="off"
                    placeholder="example.com" required autofocus>
-            <p class="field-hint">(t("The domain itself, as it was registered. These nodes answer for it and for every name under it that has a record."))</p>
             <div class="actions">
                 <button type="submit">(t("Add zone"))</button>
                 <a class="btn btn-ghost" href=(page.back)>(t("Cancel"))</a>

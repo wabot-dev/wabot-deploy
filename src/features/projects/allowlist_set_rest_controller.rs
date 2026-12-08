@@ -32,6 +32,7 @@ impl AllowlistSetRestController {
             return Ok(see_other("/projects?error=no+such+project"));
         };
         let here = ProjectSettingsTab::Allowlists.path(&project.slug);
+        let form_at = format!("{here}/new");
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
         };
@@ -46,7 +47,7 @@ impl AllowlistSetRestController {
                     list,
                 }
             }
-            Err(reason) => return Ok(back_with_error(&here, &reason)),
+            Err(reason) => return Ok(back_with_error(&form_at, &reason)),
         };
         let made = match node_user::belongs_here(&account) {
             true => {
@@ -72,7 +73,7 @@ impl AllowlistSetRestController {
         };
         match made {
             Ok(()) => Ok(see_other(&format!("{here}#list-{}", asked.name))),
-            Err(reason) => Ok(back_with_error(&here, &reason)),
+            Err(reason) => Ok(back_with_error(&form_at, &reason)),
         }
     }
 

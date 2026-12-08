@@ -220,6 +220,7 @@ fn verb(segment: &str) -> Option<String> {
         "activity" => t("Activity").to_string(),
         "approve" => t("A device asking").to_string(),
         "link" => t("Sign-in link").to_string(),
+        "restore" => t("Restore into a copy").to_string(),
         _ => return None,
     })
 }
@@ -513,6 +514,9 @@ impl Frame {
     fn label_for(&self, collection: &str, id: &str) -> String {
         if collection == "nodes" && id == "invite" {
             return t("Invite a node").to_string();
+        }
+        if collection == "people" && id == "invite" {
+            return t("Invite somebody").to_string();
         }
         let href = format!("/{collection}/{id}");
         self.list

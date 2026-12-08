@@ -123,9 +123,6 @@ impl ProjectRestController {
         let Some((project, allowed, _)) = self.locate(&path).await? else {
             return Ok(see_other("/projects?error=no+such+project"));
         };
-        // Back to the page the form is on. It used to be the project
-        // overview, which is where these forms lived.
-        let here = format!("/projects/{}/people", project.slug);
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
         };
@@ -161,8 +158,11 @@ impl ProjectRestController {
             }
         };
         match added {
-            Ok(()) => Ok(see_other(&here)),
-            Err(reason) => Ok(back_with_error(&here, &reason)),
+            Ok(()) => Ok(see_other(&format!("/projects/{}/settings", project.slug))),
+            Err(reason) => Ok(back_with_error(
+                &format!("/projects/{}/people/new", project.slug),
+                &reason,
+            )),
         }
     }
 
@@ -251,9 +251,7 @@ impl ProjectRestController {
         let Some((project, allowed, _)) = self.locate(&path).await? else {
             return Ok(see_other("/projects?error=no+such+project"));
         };
-        // Back to the page the form is on. It used to be the project
-        // overview, which is where these forms lived.
-        let here = format!("/projects/{}/settings", project.slug);
+        let here = format!("/projects/{}/tokens/new", project.slug);
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
         };
@@ -980,7 +978,10 @@ mod tests {
         // Not empty: creating a project grants the creator Owner, so
         // there is always at least one person to list.
         assert!(settings.contains("Owner"), "{settings}");
-        assert!(settings.contains("Username"), "and a way to add one");
+        assert!(
+            settings.contains("href=\"/projects/shipping/people/new\""),
+            "and a way to add one"
+        );
     }
 
     /// Each form comes back to the page it is on, or the next edit

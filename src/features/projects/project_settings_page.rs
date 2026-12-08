@@ -6,7 +6,7 @@ use crate::features::projects::project_settings_tabs_component::{
 use crate::features::projects::project_tabs_component::{project_tabs, ProjectPlace};
 use crate::features::projects::texts::t;
 use crate::shell::components::allowlist_field;
-use crate::shell::components::passkey::Passkey;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::layouts::layout;
 use hypertext::prelude::*;
 
@@ -20,7 +20,6 @@ pub struct ProjectSettings<'a> {
     pub registry_domain: Option<&'a str>,
     pub registry_allowlist: &'a crate::domain::values::allowlist::Allowlist,
     pub query_error: Option<&'a str>,
-    pub verify: Option<&'a crate::infra::accounts::ceremonies::Begun>,
 }
 
 pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
@@ -30,20 +29,6 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
     let members = page.members;
     let tokens = page.tokens;
     let registry_host = page.registry_host;
-    let prompt = Passkey {
-        verify: page.verify,
-        ..Default::default()
-    };
-    let token_form = rsx! {
-        <form method="post" action=(format!("{here}/tokens")) class="row">
-            (prompt.fields())
-            <input name="name" type="text" autocomplete="off" placeholder="what it is for" required>
-            <button class="btn btn-secondary" type="submit">(t("Create token"))</button>
-        </form>
-    }
-    .render()
-    .into_inner();
-    let token_form = prompt.around(token_form).render().into_inner();
     rsx! {
         <div class="split">
             <div class="stack-sm">
@@ -107,7 +92,7 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
         <section class="card stack">
             <div class="split">
                 <p class="card-label">(t("Push tokens"))</p>
-                <span class="who">(&registry_host)("/")(&project.slug)("/…")</span>
+                <a class="btn btn-secondary" href=(format!("{here}/tokens/new"))>(t("Create token"))</a>
             </div>
             @if tokens.is_empty() {
                 <p class="tile-detail">(t("None. A token is what CI authenticates with — it is nobody's \
@@ -126,20 +111,19 @@ pub fn render<'a>(page: &'a ProjectSettings<'a>) -> impl Renderable + 'a {
                                     }
                                 </td>
                                 <td>
-                                    <form method="post"
-                                          action=(format!(
-                                              "{here}/tokens/{}/revoke", token.id
-                                          ))>
-                                        <button class="btn btn-ghost destructive btn-sm"
-                                                type="submit">(t("Revoke"))</button>
-                                    </form>
+                                    (confirm(Confirm {
+                                        action: &format!("{here}/tokens/{}/revoke", token.id),
+                                        label: t("Revoke"),
+                                        subject: &token.name,
+                                        consequence: t("Whatever pushes with it is refused. It cannot be undone."),
+                                        ..Confirm::default()
+                                    }))
                                 </td>
                             </tr>
                         }
                     </tbody>
                 </table>
             }
-            (hypertext::Raw::dangerously_create(&token_form))
         </section>
 
         @if allowed.may_administer() {

@@ -9,6 +9,7 @@ use crate::features::organisations::organisation_tabs_component::{
 };
 use crate::features::organisations::texts::t;
 use crate::shell::components::allowlist_field;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::components::passkey::Passkey;
 use crate::shell::layouts::layout;
 
@@ -232,11 +233,13 @@ pub fn render<'a>(page: &'a OrganisationSettings<'a>) -> impl Renderable + 'a {
                                                     <button class="btn btn-ghost btn-sm"
                                                             type="submit">(t("Sign out everywhere"))</button>
                                                 </form>
-                                                <form method="post"
-                                                      action=(format!("{base}/owners/{}/delete", owner.id))>
-                                                    <button class="btn btn-ghost destructive btn-sm"
-                                                            type="submit">(t("Remove"))</button>
-                                                </form>
+                                                (confirm(Confirm {
+                                                    action: &format!("{base}/owners/{}/delete", owner.id),
+                                                    label: t("Remove"),
+                                                    subject: &owner.username,
+                                                    consequence: t("Their passkeys and their place in every project go with the account. It cannot be undone."),
+                                                    ..Confirm::default()
+                                                }))
                                             </td>
                                         </tr>
                                     }

@@ -11,7 +11,7 @@ use crate::features::buckets::texts::t;
 use crate::features::services::service_tabs_component::{service_tabs, ServicePlace};
 use crate::infra::garage::Usage;
 use crate::infra::node::memory::human;
-use crate::shell::components::passkey::Passkey;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::layouts::layout;
 
 pub struct BucketView<'a> {
@@ -30,7 +30,6 @@ pub struct BucketView<'a> {
     pub also_at: Option<&'a str>,
     pub may_deploy: bool,
     pub error: Option<&'a str>,
-    pub verify: Option<&'a crate::infra::accounts::ceremonies::Begun>,
 }
 
 fn access_label(access: Access) -> &'static str {
@@ -57,30 +56,6 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
         .map(|origin| origin.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let prompt = Passkey {
-        verify: page.verify,
-        ..Default::default()
-    };
-    let keys_action = format!("{here}/keys");
-    let key_form = rsx! {
-                <form method="post" action=(keys_action.as_str()) class="stack">
-                    <label for="key-name">(t("What it is for"))</label>
-                    <input id="key-name" name="name" type="text" autocomplete="off" required
-                           placeholder="web">
-                    <label for="key-access">(t("It may"))</label>
-                    <select id="key-access" name="access">
-                        <option value="read_write" selected>(t("Reads and writes"))</option>
-                        <option value="read_only">(t("Reads only"))</option>
-                    </select>
-                    (prompt.fields())
-                    <div class="actions">
-                        <button class="btn btn-secondary" type="submit">(t("Create key"))</button>
-                    </div>
-                </form>
-    }
-    .render()
-    .into_inner();
-    let key_form = prompt.around(key_form).render().into_inner();
     rsx! {
         (service_tabs(&page.project.slug, page.service, page.may_deploy, ServicePlace::Buckets))
         @if let Some(message) = &page.error {
@@ -124,7 +99,12 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
         </section>
 
         <section class="card stack" id="keys">
-            <p class="card-label">(t("Keys"))</p>
+            <div class="split">
+                <p class="card-label">(t("Keys"))</p>
+                @if editable {
+                    <a class="btn btn-secondary" href=(format!("{here}/keys/new"))>(t("Create key"))</a>
+                }
+            </div>
             @if page.keys.is_empty() {
                 <p class="tile-detail">(t("None. A key opens this bucket and no other, and its secret \
                      is shown once, when it is made."))</p>
@@ -138,20 +118,19 @@ pub fn render<'a>(page: &'a BucketView<'a>) -> impl Renderable + 'a {
                                 <td class="tile-detail">(access_label(key.access))</td>
                                 <td>
                                     @if editable {
-                                        <form method="post"
-                                              action=(format!("{here}/keys/{}/revoke", key.id))>
-                                            <button class="btn btn-ghost destructive btn-sm"
-                                                    type="submit">(t("Revoke"))</button>
-                                        </form>
+                                        (confirm(Confirm {
+                                            action: &format!("{here}/keys/{}/revoke", key.id),
+                                            label: t("Revoke"),
+                                            subject: &key.name,
+                                            consequence: t("Whatever uses it stops reaching the bucket. It cannot be undone."),
+                                            ..Confirm::default()
+                                        }))
                                     }
                                 </td>
                             </tr>
                         }
                     </tbody>
                 </table>
-            }
-            @if editable {
-                (hypertext::Raw::dangerously_create(&key_form))
             }
         </section>
 

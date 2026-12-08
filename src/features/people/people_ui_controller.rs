@@ -6,6 +6,7 @@ use hypertext::prelude::*;
 use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
+use crate::features::people::node_user_invite_person_page::{self, InvitePage};
 use crate::infra::accounts::{self, invitations};
 use crate::infra::repositories::access;
 
@@ -45,7 +46,6 @@ impl PeopleUiController {
         let people = accounts::of_scope(&self.state.database, None).await?;
 
         let invitations = invitations::all(&self.state.database).await?;
-        let projects = access::projects_for(&self.state.database, &account).await?;
         let now = crate::shell::state::now_ms();
 
         let frame = Frame::load(&self.state.database, &account, Section::People, "/people").await;
@@ -59,13 +59,45 @@ impl PeopleUiController {
             account: &account,
             people: &people,
             invitations: &invitations,
-            projects: &projects,
             now,
             query_error: query.error.as_deref(),
             verify: verify.as_ref(),
         };
         let body = crate::shell::texts::language::scoped(account.language, || {
             crate::features::people::node_user_people_page::render(&page)
+                .render()
+                .into_inner()
+        });
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/people/invite")]
+    #[middleware(SessionMiddleware)]
+    async fn invite(&self, query: PageQuery) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        if !crate::domain::authz::node_user::manages_the_machine(&account) {
+            return Ok(Redirect::found("/").into());
+        }
+        let projects = access::projects_for(&self.state.database, &account).await?;
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::People,
+            "/people/invite",
+        )
+        .await;
+        let verify =
+            crate::shell::auth::verify_prompt(&self.state, &self.auth, &self.asked.host).await;
+        layout::head("Invite somebody");
+        let page = InvitePage {
+            projects: &projects,
+            verify: verify.as_ref(),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            node_user_invite_person_page::render(&page)
                 .render()
                 .into_inner()
         });

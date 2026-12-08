@@ -7,7 +7,7 @@ use wabot::rest::RestResult;
 
 use crate::domain::authz::node_user;
 use crate::shell::auth::{
-    back_with_error, read_form, see_other, segments, signed_in, SessionMiddleware,
+    back_with_error, field, read_form, see_other, segments, signed_in, SessionMiddleware,
 };
 use crate::shell::state::ConsoleState;
 
@@ -224,6 +224,10 @@ impl ZoneRestController {
         let (Some(project), Some(zone)) = (parts.get(1), parts.get(3)) else {
             return Ok(see_other("/"));
         };
+        let form = match read_form(request).await {
+            Ok(form) => form,
+            Err(response) => return Ok(response),
+        };
         let deleted = match node_user::belongs_here(&account) {
             true => {
                 crate::features::dns::node_user_delete_zone::run(
@@ -232,6 +236,7 @@ impl ZoneRestController {
                     &account,
                     project,
                     zone,
+                    field(&form, "confirm"),
                 )
                 .await
             }
@@ -242,6 +247,7 @@ impl ZoneRestController {
                     &account,
                     project,
                     zone,
+                    field(&form, "confirm"),
                 )
                 .await
             }
@@ -607,6 +613,7 @@ mod tests {
             .harness
             .post("/projects/site/zones/teresaasprilla.com/delete")
             .header("cookie", &admin)
+            .form(&[("confirm", "teresaasprilla.com")])
             .send()
             .await;
         assert_eq!(deleted.header("location"), Some("/projects/site/zones"));
@@ -614,6 +621,32 @@ mod tests {
             .await
             .expect("served")
             .is_empty());
+    }
+
+    /// **Shipped otherwise**: one press took a domain off the internet
+    /// with every record in it.
+    #[tokio::test]
+    async fn a_zone_is_deleted_only_by_typing_its_name() {
+        let console = Console::new().await;
+        let admin = console.signed_in().await;
+        project(&console, &admin, "Site").await;
+        add_zone(&console, &admin, "site", "teresaasprilla.com").await;
+
+        for typed in ["", "site"] {
+            let refused = console
+                .harness
+                .post("/projects/site/zones/teresaasprilla.com/delete")
+                .header("cookie", &admin)
+                .form(&[("confirm", typed)])
+                .send()
+                .await;
+            let location = refused.header("location").unwrap_or_default();
+            assert!(location.contains("error=type+the+zone"), "{location}");
+        }
+        assert!(zones::find_by_name(&console.database, "teresaasprilla.com")
+            .await
+            .expect("read")
+            .is_some());
     }
 
     /// A zone is reached through the project that holds it. Through
@@ -639,6 +672,7 @@ mod tests {
             .harness
             .post("/projects/other/zones/teresaasprilla.com/delete")
             .header("cookie", &admin)
+            .form(&[("confirm", "teresaasprilla.com")])
             .send()
             .await;
         let location = refused.header("location").unwrap_or_default();

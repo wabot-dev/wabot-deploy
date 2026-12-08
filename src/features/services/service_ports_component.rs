@@ -4,12 +4,6 @@
 use crate::features::services::texts::t;
 use hypertext::prelude::*;
 
-/// Declaring a port, as an island host.
-///
-/// Its own function for the reason `Frame::render` gives: an `rsx!`
-/// expands to a closure that captures by move, so nesting one inside
-/// another makes both want the same `add` and `suggestion`. Rendering
-/// this one first ends its borrow before the page's begins.
 /// Where a port can be reached from, in one cell.
 /// Where this service answers, split by who can reach it.
 ///
@@ -38,145 +32,6 @@ pub struct Exposure {
     /// The name a sibling service dials, with a port per declared one —
     /// and the bare name when there are none.
     pub inside: Vec<String>,
-}
-
-pub fn port_form<'a>(
-    add: &'a str,
-    suggestion: &'a Option<(String, bool)>,
-    admin: bool,
-    named: bool,
-    acme_off: bool,
-) -> impl Renderable + 'a {
-    wabot::ui::hypertext::island_bare(
-        "fields",
-        rsx! {
-                        <form method="post" action=(add) class="card stack">
-                            <label for="container_port">(t("Container port"))</label>
-                            <input id="container_port" name="container_port" type="number" autocomplete="off"
-                                   min="1" max="65535" placeholder="80" required>
-                            <p class="field-hint">(t("What the process listens on inside the container."))</p>
-
-                            <label class="check">
-                                <input type="checkbox" name="publish" value="1">
-                                (t("Publish on the node's public address (raw TCP)"))
-                            </label>
-                            // "For a database or anything that is not
-                            // HTTP" was right when this form was the only
-                            // way to expose one. A managed database has
-                            // its own card now and never reaches this
-                            // form, so the example named the one case that
-                            // no longer arrives here.
-                            <p class="field-hint">(t("For anything that is not HTTP — a queue, a \
-                                 socket, an engine with its own protocol. The node picks the \
-                                 outside port, and it is reachable from the whole internet \
-                                 unless a firewall says otherwise."))</p>
-
-                            // Whether HTTPS is offered at all depends on the
-                            // node having a domain. Without one, `add_port`
-                            // refuses every hostname — it has nothing to
-                            // check "does this point here" against — so a
-                            // ticked box and a filled field could only ever
-                            // come back as an error.
-                            @match &suggestion {
-                                Some((name, true)) => {
-                                    <label class="check">
-                                        <input type="checkbox" name="https" value="1">
-                                        (t("Serve over HTTPS at a hostname"))
-                                    </label>
-                                    <div class="stack" data-when="https">
-                                        <p class="field-hint">(t("A wildcard record covers this node, so this \
-                                             name already resolves here. Leave it as it is."))</p>
-                                        <input name="hostname" type="text" autocomplete="off" class="mono"
-                                               value=(name) data-required-when="https">
-                                        <p class="field-hint">(t("To serve every subdomain, type *.name. With Let's Encrypt the project needs a DNS zone holding it, because the certificate is proved in that zone."))</p>
-                                    </div>
-                                }
-                                Some((name, false)) => {
-                                    <label class="check">
-                                        <input type="checkbox" name="https" value="1">
-                                        (t("Serve over HTTPS at a hostname"))
-                                    </label>
-                                    <div class="stack" data-when="https">
-                                        <p class="field-hint">(t("No wildcard record answers for this node, so "))(name)(t(" will not resolve. Either add \
-                                             *.<node domain> pointing at this node, or type \
-                                             a hostname you have already pointed here — it \
-                                             is checked before it is accepted."))</p>
-                                        <input name="hostname" type="text" autocomplete="off" class="mono"
-                                               placeholder="api.example.com"
-                                               data-required-when="https">
-                                        <p class="field-hint">(t("To serve every subdomain, type *.name. With Let's Encrypt the project needs a DNS zone holding it, because the certificate is proved in that zone."))</p>
-                                    </div>
-                                }
-                                None if named => {
-                                    <label class="check">
-                                        <input type="checkbox" name="https" value="1" disabled>
-                                        (t("Serve over HTTPS at a hostname"))
-                                    </label>
-                                    <p class="field-hint">(t("No node on this network answers for hostnames: \
-                                         this one has that turned off in its capabilities."))</p>
-                                    @if admin {
-                                        <a class="btn btn-secondary btn-sm" href="/node/allows">(t("Open its capabilities"))</a>
-                                    } @else {
-                                        <p class="field-hint">(t("Ask whoever runs this node to turn it on."))</p>
-                                    }
-                                }
-                                None => {
-                                    <label class="check">
-                                        <input type="checkbox" name="https" value="1" disabled>
-                                        (t("Serve over HTTPS at a hostname"))
-                                    </label>
-                                    <p class="field-hint">(t("This node has no domain of its own, so it cannot \
-                                         check that a name points here — and it will not \
-                                         route one it could not check. The node needs a \
-                                         domain before anything can be served over HTTPS."))</p>
-                                    @if admin {
-                                        <a class="btn btn-secondary btn-sm" href="/node/domain">(t("Set the node's domain"))</a>
-                                    } @else {
-                                        <p class="field-hint">(t("Ask whoever runs this node to set one."))</p>
-                                    }
-                                }
-                            }
-
-                            // **Chosen here rather than after.** A port
-                            // created with HTTPS took the default and began
-                            // ordering from Let's Encrypt at once, so an
-                            // operator who wanted self-signed was already
-                            // late for the first attempt — and a failed
-                            // order counts against an account that locks at
-                            // five an hour.
-                            @if suggestion.is_some() {
-                                <div class="stack" data-when="https">
-                                    <label for="renew_with">(t("Certificate"))</label>
-                                    // On a node that never asks an authority, the
-                                    // default was one that never arrives.
-                                    <select id="renew_with" name="renew_with">
-                                        @if !acme_off {
-                                            <option value="acme">(t("Let's Encrypt"))</option>
-                                        }
-                                        @if acme_off {
-                                            <option value="self_signed" selected>(t("Signed here"))</option>
-                                        } @else {
-                                            <option value="self_signed">(t("Signed here"))</option>
-                                        }
-                                        <option value="file">(t("Read from files on this node"))</option>
-                                    </select>
-                                    <div class="stack" data-when="renew_with=file">
-                                        <input name="cert_path" type="text" autocomplete="off"
-                                               class="mono" placeholder="/etc/ssl/certs/site.pem"
-                                               data-required-when="renew_with=file">
-                                        <input name="key_path" type="text" autocomplete="off"
-                                               class="mono" placeholder="/etc/ssl/private/site.key"
-                                               data-required-when="renew_with=file">
-                                    </div>
-                                </div>
-                            }
-
-                            <div class="actions">
-                                <button type="submit">(t("Add port"))</button>
-                            </div>
-                        </form>
-        },
-    )
 }
 
 pub fn exposure(
@@ -296,26 +151,4 @@ pub fn reachable_at(
         return "the project only".into();
     }
     where_from.join("  ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A new hostname starts with a certificate this node will get.
-    ///
-    /// **Shipped otherwise**: the select fell to its first option, Let's
-    /// Encrypt, on a node with ACME off — a certificate nothing would ever
-    /// order. Found on a VM node installed with `--self-signed`.
-    #[test]
-    fn a_node_that_asks_no_authority_starts_a_hostname_on_its_own() {
-        let suggestion = Some(("web.shop.node.example".to_string(), true));
-        let drawn = |acme_off| {
-            port_form("/add", &suggestion, true, true, acme_off)
-                .render()
-                .into_inner()
-        };
-        assert!(drawn(true).contains(r#"<option value="self_signed" selected>"#));
-        assert!(!drawn(false).contains(" selected>"));
-    }
 }

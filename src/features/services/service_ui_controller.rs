@@ -11,7 +11,6 @@ use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
 use crate::features::services::texts::t;
-use crate::infra::deploy::dns;
 use crate::infra::repositories::access;
 use crate::infra::repositories::config_history;
 use crate::infra::repositories::ports;
@@ -324,16 +323,10 @@ impl ServiceUiController {
         // What a restore of this database could reach. Read here rather
         // than in the card so the card stays a function of its argument.
         let window = match service.kind == crate::domain::entities::service::Kind::Postgres {
-            true => crate::infra::backup::window(
+            true => crate::infra::backup::window_of(
                 &self.state.config.node.data_dir,
+                &format!("{}.{}", project.slug, service.slug),
                 &service.id,
-                crate::infra::backup::anchor(
-                    &crate::infra::backup::taken(&self.state.config.node.data_dir),
-                    crate::infra::backup::Wanted {
-                        container: &format!("{}.{}", project.slug, service.slug),
-                        service: &service.id,
-                    },
-                ),
                 crate::infra::node::settings::archiving(&self.state.database).await,
             ),
             false => crate::infra::backup::Window::NotKeeping,
@@ -386,14 +379,11 @@ impl ServiceUiController {
         let restorable = held_on.is_none()
             && service.kind.engine().is_some_and(|engine| {
                 elsewhere.is_some()
-                    || crate::infra::backup::taken(&self.state.config.node.data_dir)
-                        .iter()
-                        .any(|(path, _)| {
-                            path.join("volumes")
-                                .join(format!("{}.{}", project.slug, service.slug))
-                                .join(engine.backup_file())
-                                .exists()
-                        })
+                    || crate::infra::backup::kept_here(
+                        &self.state.config.node.data_dir,
+                        &format!("{}.{}", project.slug, service.slug),
+                        engine.backup_file(),
+                    )
             });
         // What this service keeps, which is a row per volume and a
         // directory per copy of it.
@@ -1074,27 +1064,6 @@ impl ServiceUiController {
                     );
                     certificates.push((port.id.clone(), hostname.clone(), cells, policy));
                 }
-                let suffix = crate::infra::repositories::project_domain::public_domain_for(
-                    &self.state.database,
-                    &project,
-                    domain.as_deref(),
-                )
-                .await;
-                // The question `add_port` asks, so the form offers a
-                // hostname only when the POST could accept one. It asked
-                // whether the node had a domain, and a named node with
-                // `edge` off drew the field for a refusal.
-                let answered = !dns::references(&self.state.database)
-                    .await
-                    .unwrap_or_default()
-                    .is_empty();
-                let suggestion = match &suffix {
-                    Some(suffix) if answered => Some((
-                        dns::suggested_hostname(&service.slug, &project.slug, suffix),
-                        dns::wildcard_works(suffix).await,
-                    )),
-                    _ => None,
-                };
                 let mut redirects = Vec::new();
                 for redirect in crate::infra::repositories::redirects::of_service(
                     &self.state.database,
@@ -1130,10 +1099,6 @@ impl ServiceUiController {
                     secured,
                     domain,
                     add: format!("{here}/ports"),
-                    suggestion,
-                    may_publish: account.is_admin(),
-                    acme_off: !crate::infra::node::settings::acme_enabled(&self.state.database)
-                        .await,
                     public_nodes: crate::infra::network::edge_candidates(&self.state.database)
                         .await?,
                     serving: crate::infra::repositories::edges::of_service(

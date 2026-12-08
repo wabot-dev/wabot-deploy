@@ -1,6 +1,7 @@
 //! Where a service's copies run, and who answers for its names.
 
 use crate::features::services::texts::t;
+use crate::shell::components::confirm::{confirm, Confirm};
 use hypertext::prelude::*;
 
 /// What a replica's node is called, for a table that reads rather than
@@ -351,13 +352,15 @@ pub fn from_elsewhere_card<'a>(
                 <p>(t("Stops its containers here and tells the node that placed it to \
                      stop asking. It cannot be undone from this side — that node \
                      decides what happens next, and it may place it somewhere else."))</p>
-                <form method="post" action=(format!(
-                    "/projects/{}/services/{}/evict", project.slug, service.slug
-                ))>
-                    <button class="btn btn-ghost destructive" type="submit">
-                        (t("Throw it out"))
-                    </button>
-                </form>
+                <div>
+                    (confirm(Confirm {
+                        action: &format!("/projects/{}/services/{}/evict", project.slug, service.slug),
+                        label: t("Throw it out"),
+                        subject: &service.slug,
+                        consequence: t("It cannot be undone from this side."),
+                        ..Confirm::default()
+                    }))
+                </div>
             }
         </section>
     }

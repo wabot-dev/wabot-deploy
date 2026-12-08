@@ -45,10 +45,7 @@ impl StoreRestController {
             memory: field(&form, "memory").to_string(),
             disk: field(&form, "disk").to_string(),
             on: field(&form, "on").to_string(),
-            allowlist: match crate::domain::values::allowlist::Allowlist::parse(field(
-                &form,
-                "allowlist",
-            )) {
+            allowlist: match crate::shell::components::allowlist_field::chosen(&form) {
                 Ok(allowlist) => allowlist,
                 Err(message) => return Ok(back_with_error(&here, &message)),
             },
@@ -105,7 +102,7 @@ impl StoreRestController {
         let Some((project, store)) = store_of(&path) else {
             return Ok(see_other("/"));
         };
-        let here = format!("/projects/{project}/services/{store}/buckets");
+        let here = format!("/projects/{project}/stores/{store}/restore");
         let form = match read_form(request).await {
             Ok(form) => form,
             Err(response) => return Ok(response),
@@ -215,6 +212,70 @@ mod tests {
             .body
     }
 
+    #[tokio::test]
+    async fn a_bucket_and_its_key_are_each_made_on_a_page_of_their_own() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let store = crate::features::fixtures::store_in(&console.database, 1 << 30).await;
+        let bucket = crate::domain::entities::bucket::Bucket::new(
+            "bk-1".into(),
+            store.id.clone(),
+            crate::domain::values::bucket_name::BucketName::parse("uploads").expect("a name"),
+            1 << 20,
+        )
+        .expect("a bucket");
+        crate::infra::repositories::object_stores::create_bucket(&console.database, &bucket)
+            .await
+            .expect("kept");
+
+        let list = "/projects/shop/services/files/buckets";
+        for (listed, form, action) in [
+            (
+                list.to_string(),
+                "/projects/shop/stores/files/buckets/new".to_string(),
+                list.to_string(),
+            ),
+            (
+                format!("{list}/uploads"),
+                format!("{list}/uploads/keys/new"),
+                format!("{list}/uploads/keys"),
+            ),
+        ] {
+            let posts = format!(r#"action="{action}""#);
+            let get = |path: String| {
+                let (harness, cookie) = (&console.harness, cookie.clone());
+                async move {
+                    harness
+                        .get(&path)
+                        .header("cookie", &cookie)
+                        .send()
+                        .await
+                        .body
+                }
+            };
+            let drawn = get(listed.clone()).await;
+            assert!(
+                drawn.contains(&format!(r#"href="{form}""#)),
+                "{listed}: {drawn}"
+            );
+            assert!(!drawn.contains(&posts), "{listed} holds the form too");
+            assert!(get(form.clone()).await.contains(&posts), "{form}");
+
+            let refused = console
+                .harness
+                .post(&action)
+                .header("cookie", &cookie)
+                .form(&[("name", "")])
+                .send()
+                .await;
+            let location = refused.header("location").unwrap_or_default();
+            assert!(
+                location.starts_with(&format!("{form}?error=")),
+                "{location}"
+            );
+        }
+    }
+
     /// The form is there only when a backup holds this store, and what it
     /// posts finds that backup before it makes anything: the refusal that
     /// comes back is about the copy's name, which is asked after.
@@ -228,6 +289,16 @@ mod tests {
         assert!(
             !bare.contains("/projects/shop/stores/files/restore"),
             "nothing to restore from, so nothing to press: {bare}"
+        );
+        let shut = console
+            .harness
+            .get("/projects/shop/stores/files/restore")
+            .header("cookie", &cookie)
+            .send()
+            .await;
+        assert_eq!(
+            shut.header("location"),
+            Some("/projects/shop/services/files/buckets")
         );
 
         let taken_at = crate::infra::clock::now_ms() - 3_600_000;
@@ -271,6 +342,15 @@ mod tests {
             "now there is something to restore from: {offered}"
         );
 
+        let form = console
+            .harness
+            .get("/projects/shop/stores/files/restore")
+            .header("cookie", &cookie)
+            .send()
+            .await;
+        form.assert_ok();
+        assert!(form.body.contains(r#"name="hostname""#), "{}", form.body);
+
         crate::infra::node::settings::set_buckets_enabled(&console.database, true)
             .await
             .expect("on");
@@ -284,7 +364,7 @@ mod tests {
         response.assert_status(StatusCode::SEE_OTHER);
         let location = response.header("location").unwrap_or_default();
         assert!(
-            location.starts_with("/projects/shop/services/files/buckets?error=")
+            location.starts_with("/projects/shop/stores/files/restore?error=")
                 && location.contains("domain"),
             "{location}"
         );

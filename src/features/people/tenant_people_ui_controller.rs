@@ -10,6 +10,7 @@ use hypertext::prelude::*;
 use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
+use crate::features::people::tenant_user_invite_person_page::{self, InvitePage};
 use crate::features::people::texts::t;
 use crate::infra::accounts::{self, invitations};
 use crate::infra::repositories::access;
@@ -51,7 +52,6 @@ impl TenantPeopleUiController {
 
         let people = accounts::of_scope(&self.state.database, account.tenant_id.as_deref()).await?;
         let all = invitations::all(&self.state.database).await?;
-        let projects = access::projects_for(&self.state.database, &account).await?;
         let live: Vec<&crate::infra::accounts::invitations::Invitation> = all
             .iter()
             .filter(|invitation| invitation.tenant_id == account.tenant_id)
@@ -65,7 +65,6 @@ impl TenantPeopleUiController {
         let page = crate::features::people::tenant_user_people_page::People {
             people: &people,
             live: &live,
-            projects: &projects,
             account: &account,
             query_error: query.error.as_deref(),
             verify: verify.as_ref(),
@@ -81,6 +80,39 @@ impl TenantPeopleUiController {
 
     /// The one page a stranger may open, on the organisation's own
     /// address — which is the address every invitation into it carries.
+    #[view("/people/invite")]
+    #[middleware(SessionMiddleware)]
+    async fn invite(&self, query: PageQuery) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        if !crate::domain::authz::tenant_user::administers(&account) {
+            return Ok(Redirect::found("/").into());
+        }
+        let projects = access::projects_for(&self.state.database, &account).await?;
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::People,
+            "/people/invite",
+        )
+        .await;
+        let verify =
+            crate::shell::auth::verify_prompt(&self.state, &self.auth, &self.asked.host).await;
+        layout::head("Invite somebody");
+        let page = InvitePage {
+            projects: &projects,
+            verify: verify.as_ref(),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            tenant_user_invite_person_page::render(&page)
+                .render()
+                .into_inner()
+        });
+        Ok(frame.render(body).into_view().into())
+    }
+
     #[view("/join/:token")]
     #[middleware(SessionMiddleware)]
     async fn join(&self, query: JoinPage) -> UiResult<ViewOutcome> {

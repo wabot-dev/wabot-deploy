@@ -36,6 +36,7 @@ pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
                      turns them on in the node's settings, under Capabilities."))</p>
             </section>
         } @else {
+            (wabot::ui::hypertext::island_bare("fields", rsx! {
             <form method="post" action=(page.action) class="card stack">
                 <label for="name">(t("Name"))</label>
                 <input id="name" name="name" type="text" autocomplete="off" required autofocus>
@@ -44,20 +45,12 @@ pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
                 @if let Some(derived) = page.derived {
                     <input id="hostname" name="hostname" type="text" autocomplete="off"
                            class="mono" placeholder=(derived)>
-                    <p class="field-hint">(t("The store's endpoint, and what each of its buckets is a \
-                         subdomain of: a bucket called uploads is reached at uploads.<domain>. Empty is \
-                         the one shown, with the store's name in place of <name>. It has to point at \
-                         this node, and so does every bucket's name — one record *.<domain> covers \
-                         them all. It cannot be changed afterwards."))</p>
                 } @else {
                     <input id="hostname" name="hostname" type="text" autocomplete="off"
                            class="mono" required>
-                    <p class="field-hint">(t("The store's endpoint, and what each of its buckets is a \
-                         subdomain of: a bucket called uploads is reached at uploads.<domain>. This node \
-                         has no domain to derive one under, so it has to be typed. It has to point at \
-                         this node, and so does every bucket's name — one record *.<domain> covers \
-                         them all. It cannot be changed afterwards."))</p>
                 }
+                <p class="field-hint">(t("Each bucket is a name under it: point *.<domain> here too. \
+                     Cannot be changed later."))</p>
 
                 <label for="memory">(t("Memory"))</label>
                 <select id="memory" name="memory">
@@ -69,16 +62,10 @@ pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
                         }
                     }
                 </select>
-                <p class="field-hint">(t("A ceiling on the container. An eighth of it holds what is \
-                     waiting to reach the disk; the rest is the engine, its metadata and the requests \
-                     in flight."))</p>
-
                 <label for="disk">(t("Disk"))</label>
                 <input id="disk" name="disk" type="text" autocomplete="off" required
                        placeholder="10 GB">
-                <p class="field-hint">(t("What its buckets may hold together. Every bucket is given a \
-                     maximum, and their sum has to fit here — a full bucket answers its client with an \
-                     error rather than filling a disk other services share."))</p>
+                <p class="field-hint">(t("What its buckets may hold together."))</p>
 
                 @if !page.elsewhere.is_empty() {
                     <label for="on">(t("Runs on"))</label>
@@ -88,20 +75,17 @@ pub fn render<'a>(page: &'a NewStore<'a>) -> impl Renderable + 'a {
                             <option value=(&node.id)>(&node.name)</option>
                         }
                     </select>
-                    <p class="field-hint">(t("Where Garage runs and its objects are kept, for good: a \
-                         store is not moved once it exists. Its name is served from this node either \
-                         way, and its backups are taken where it runs."))</p>
+                    <p class="field-hint">(t("Cannot be moved later."))</p>
                 }
 
-                (crate::shell::components::allowlist_field::field("allowlist", "allowlist",
-                    t("Who may connect"),
-                    &crate::domain::values::allowlist::Allowlist::default()))
+                (crate::shell::components::allowlist_field::choice(t("Who may connect")))
 
                 <div class="actions">
                     <button type="submit">(t("Create store"))</button>
                     <a class="btn btn-ghost" href=(page.back)>(t("Cancel"))</a>
                 </div>
             </form>
+            }))
         }
     }
 }

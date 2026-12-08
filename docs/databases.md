@@ -835,7 +835,7 @@ was nowhere to go with it: `restore` was a command, so recovering meant an
 SSH session in the middle of the thing being recovered from. Asked for by
 Jorge, on the node, looking at that card.
 
-The form is on the database's own page, under the window, and what it does
+The form is a page of its own, opened from the database's, and what it does
 is what the command always did:
 
 - **One database, into a copy.** Not the node's backup applied whole. A

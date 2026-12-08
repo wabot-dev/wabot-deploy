@@ -10,197 +10,13 @@
 //! screenshot. Markup rather than script, so it works with scripting
 //! off like everything else here.
 
-use crate::domain::entities::database::Mode;
 use crate::domain::policies::presets;
 use crate::domain::policies::{mysql, postgres, valkey};
 use crate::features::databases::texts::t;
 use hypertext::prelude::*;
 
 use crate::domain::entities::database::{Database, Engine};
-
-/// What each size actually gives the engine.
-///
-/// On the form rather than in the documentation, because the number in
-/// the selector is the container's ceiling and the numbers that decide
-/// whether a query runs are these.
-pub fn sizes_table() -> impl Renderable {
-    rsx! {
-        <table>
-            <thead>
-                <tr>
-                    <th>(t("Memory"))</th>
-                    <th>("shared_buffers")</th>
-                    <th>("work_mem")</th>
-                    <th>(t("Connections"))</th>
-                </tr>
-            </thead>
-            <tbody>
-                @for rung in presets::LADDER.into_iter().filter(|rung| *rung >= Engine::Postgres.floor()) {
-                    <tr>
-                        <td>(presets::label(rung))</td>
-                        <td class="mono">(format!("{} MB", postgres::tuning(rung).shared_buffers_mb))</td>
-                        <td class="mono">(format!("{} MB", postgres::tuning(rung).work_mem_mb))</td>
-                        <td class="mono">(postgres::tuning(rung).max_connections.to_string())</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-}
-
-/// What a Valkey of each size may hold, which is not the size: a store
-/// keeps room for the copy its fork makes, and both keep room for the
-/// server itself.
-pub fn valkey_sizes_table() -> impl Renderable {
-    let megabytes = |bytes: u64| format!("{} MB", bytes / (1024 * 1024));
-    rsx! {
-        <table>
-            <thead>
-                <tr>
-                    <th>(t("Memory"))</th>
-                    <th>(t("Data, as a store"))</th>
-                    <th>(t("Data, as a cache"))</th>
-                </tr>
-            </thead>
-            <tbody>
-                @for rung in presets::LADDER.into_iter().filter(|rung| *rung >= Engine::Valkey.floor()) {
-                    <tr>
-                        <td>(presets::label(rung))</td>
-                        <td class="mono">(megabytes(valkey::maxmemory(Mode::Store, rung)))</td>
-                        <td class="mono">(megabytes(valkey::maxmemory(Mode::Cache, rung)))</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-}
-
-pub fn mysql_sizes_table() -> impl Renderable {
-    rsx! {
-        <table>
-            <thead>
-                <tr>
-                    <th>(t("Memory"))</th>
-                    <th>("innodb_buffer_pool_size")</th>
-                    <th>(t("Connections"))</th>
-                </tr>
-            </thead>
-            <tbody>
-                @for rung in presets::LADDER.into_iter().filter(|rung| *rung >= Engine::Mysql.floor()) {
-                    <tr>
-                        <td>(presets::label(rung))</td>
-                        <td class="mono">(format!("{} MB", mysql::tuning(rung).buffer_pool_mb))</td>
-                        <td class="mono">(mysql::tuning(rung).max_connections.to_string())</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-}
-
-/// What the service page shows for a managed database, in place of the
-/// image and the environment nobody may edit.
-///
-/// The password is behind a `<details>`: the page is opened to read a
-/// state badge far more often than to copy a credential, and a
-/// connection string in plain sight is one that ends up in a
-/// screenshot. It is markup rather than script, so it works with
-/// scripting off like everything else here.
-/// How far back this database can be taken, and how recent it can land.
-///
-/// Four answers, and three of them say "not what you think" — see
-/// `backup::Window`. The one worth building a card for is
-/// `NoAnchor`: log arriving with no backup to replay it onto looks
-/// exactly like working, and recovers nothing.
-/// Go back to a moment — into a copy, never over the original.
-///
-/// Jorge asked for this: the window card said "any moment between these
-/// two" and there was nowhere to go with it. `restore` existed as a
-/// command only, so recovering meant an SSH session in the middle of the
-/// thing you were recovering from.
-///
-/// **Only this database.** Not the node's backup applied whole — what
-/// this asks for is one database's volume out of one backup, unpacked
-/// beside the original, which goes on serving. That is what makes it
-/// something an operator can actually press: nothing is taken away, and
-/// comparing the two is most of what a recovery is.
-///
-/// Absent when there is nothing to reach: no backup holding this
-/// database means the form would refuse whatever was typed, and a form
-/// that cannot succeed is worse than a sentence saying why.
-pub fn restore_card<'a>(
-    project_slug: &'a str,
-    service_slug: &'a str,
-    engine: Engine,
-    window: &'a crate::infra::backup::Window,
-    default_name: &'a str,
-    // Where this node sends its backups, when that is not this machine.
-    // Named on the card because it is where the copy will come *from*: a
-    // node with a schedule and a bucket has nothing here at all — the
-    // staging copy is removed the moment the transfer succeeds.
-    elsewhere: Option<&'a str>,
-) -> impl Renderable + 'a {
-    use crate::infra::backup::Window;
-
-    // The end of the window, as a moment somebody can type. It is the
-    // last thing a restore can reach — later than that is a request the
-    // archive cannot answer — so it is the placeholder rather than a
-    // guess at what they want.
-    let latest = match window {
-        Window::Between { to, .. } => crate::shell::layouts::layout::typed(*to),
-        Window::OnlyTheBackup { at } => crate::shell::layouts::layout::typed(*at),
-        _ => String::new(),
-    };
-
-    rsx! {
-        <section class="stack">
-            <p class="card-label">(t("Restore into a copy"))</p>
-            <form method="post"
-                  action=(format!("/projects/{project_slug}/services/{service_slug}/restore"))
-                  class="card stack">
-                <label for="restore-at">(t("Up to which moment"))</label>
-                <input id="restore-at" name="at" type="text" autocomplete="off" class="mono"
-                       value="" placeholder=(&latest)>
-                @if engine != Engine::Postgres {
-                    <p class="field-hint">(t("UTC: 2026-08-16 14:32. The copy is the newest \
-                         backup taken at or before it — nothing between two backups can be \
-                         reached. Empty means the newest backup there is."))</p>
-                } @else {
-                    <p class="field-hint">(t("UTC, as the window above reads it: 2026-08-16 14:32. \
-                         Empty means as far as the archived log goes, which is the most recent \
-                         moment there is."))</p>
-                }
-
-                <label for="restore-into">(t("Call the copy"))</label>
-                <input id="restore-into" name="into" type="text" autocomplete="off" class="mono"
-                       value="" placeholder=(default_name)>
-                <p class="field-hint">(t("A new database in this project, with the same \
-                     credentials and its own name. The original keeps running and keeps its \
-                     data — this is a copy beside it, and deleting it later costs nothing."))</p>
-                @if engine != Engine::Postgres {
-                    <p class="field-hint">(t("It loads the backup at its first deployment, which \
-                         starts as soon as you press this. Until the load finishes it accepts no \
-                         connections, and a large database takes as long as its dump takes to \
-                         replay."))</p>
-                } @else {
-                    <p class="field-hint">(t("It unpacks the backup and replays the log at its first \
-                         deployment, which starts as soon as you press this. A large database takes \
-                         as long to come up as it took to copy."))</p>
-                }
-                @if let Some(destination) = elsewhere {
-                    <p class="field-hint">(t("The newest backup is looked for both on this machine and at "))<span class="mono">(destination)</span>
-                        (t(" — where a schedule sends them, and where they are the only copy \
-                         once the transfer has succeeded. Downloading it is part of that first \
-                         deployment, so a large one takes as long as it takes."))</p>
-                }
-
-                <div class="actions">
-                    <button class="btn btn-secondary" type="submit">(t("Restore into a copy"))</button>
-                </div>
-            </form>
-        </section>
-    }
-}
+use crate::shell::components::confirm::{confirm, Confirm};
 
 /// One string, and how to spell the name it uses.
 pub struct Choice {
@@ -492,7 +308,7 @@ pub fn window_card<'a>(
                              machine — which is what a destination means: they are sent to "))
                             <span class="mono">(destination)</span>
                             (t(" and the local copy is removed once the transfer succeeds. The \
-                             restore below looks there, so this window is the log's reach and \
+                             restore looks there, so this window is the log's reach and \
                              not the whole answer."))</p>
                     } @else {
                         <p class="field-hint">(t("The log is being kept and there is no backup to \
@@ -784,17 +600,22 @@ pub fn published_card<'a>(
                      maps it to the primary."))</p>
             }
 
-            <form method="post" action=(action)>
-                @if host_port.is_some() {
-                    <input type="hidden" name="publish" value="off">
-                    <button class="btn btn-ghost destructive" type="submit">
-                        (t("Stop publishing"))
-                    </button>
-                } @else {
+            @if let Some(port) = host_port {
+                <div>
+                    (confirm(Confirm {
+                        action,
+                        label: t("Stop publishing"),
+                        subject: &format!("{name}:{port}"),
+                        consequence: t("Publishing it again gives it another port."),
+                        field: Some(("publish", "off")),
+                    }))
+                </div>
+            } @else {
+                <form method="post" action=(action)>
                     <input type="hidden" name="publish" value="on">
                     <button class="btn btn-secondary" type="submit">(t("Publish"))</button>
-                }
-            </form>
+                </form>
+            }
         </section>
     }
 }

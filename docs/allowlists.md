@@ -14,8 +14,9 @@ from, and that is a question the kernel answers, not the client.
   lines `0.0.0.0/0` and `::/0`. A list that defaulted to open would make
   forgetting the same as deciding.
 - **A thing is born with the list it was given.** The forms that create a
-  service or a database ask for it, with nothing filled in, so whatever was
-  not written down is closed. Every door that existed before allowlists was
+  service, a database or a store ask who may connect, and the answer they
+  start on is "Nobody yet". "Anybody" writes the two lines, and "Only these
+  addresses" shows the field (`allowlist_field::choice`). Every door that existed before allowlists was
   opened to everyone by the migration (`0068_allowlist`), which is what it
   already was. A fresh install gets the same for its console and its
   registry, or `/setup` would be the first page nobody can reach.

@@ -77,7 +77,7 @@ impl TenantRestController {
             // to give it a domain and hand it to somebody, and both are
             // on its own page.
             Ok(tenant) => Ok(see_other(&OrganisationTab::Domain.path(&tenant.id))),
-            Err(reason) => Ok(back_with_error("/organisations", &reason)),
+            Err(reason) => Ok(back_with_error("/organisations/new", &reason)),
         }
     }
 

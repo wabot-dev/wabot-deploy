@@ -39,6 +39,7 @@
   //
   //   <div data-when="https">…</div>            shown while `https` is on
   //   <div data-when="renew_with=file">…</div>  shown while it reads `file`
+  //   <div data-when="kind=MX|SRV">…</div>      …or any of several
   //   <input data-required-when="https">        required while that holds
   //
   // The markup says what depends on what, so a new dependent field is
@@ -51,7 +52,7 @@
 
   function parse(condition) {
     var parts = String(condition).split('=');
-    return { name: parts[0], value: parts.length > 1 ? parts[1] : undefined };
+    return { name: parts[0], values: parts.length > 1 ? parts[1].split('|') : undefined };
   }
 
   // Radios share a name, so the answer is whichever one is checked; a
@@ -62,12 +63,10 @@
     var list = controls.length !== undefined && !controls.tagName ? [].slice.call(controls) : [controls];
     return list.some(function (control) {
       var togglable = control.type === 'checkbox' || control.type === 'radio';
-      if (condition.value === undefined) {
+      if (condition.values === undefined) {
         return togglable ? control.checked : control.value !== '';
       }
-      return togglable
-        ? control.checked && control.value === condition.value
-        : control.value === condition.value;
+      return condition.values.indexOf(control.value) >= 0 && (!togglable || control.checked);
     });
   }
 

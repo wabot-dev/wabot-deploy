@@ -170,7 +170,7 @@ impl BucketRestController {
         let Some(account) = signed_in(&self.auth) else {
             return Ok(see_other("/sign-in"));
         };
-        let (_, service, _, here, form) = match self.located(request).await? {
+        let (project, service, _, here, form) = match self.located(request).await? {
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
@@ -204,7 +204,13 @@ impl BucketRestController {
                 self.state.deployer.sync_routes().await;
                 Ok(landed(&format!("{here}/{}", bucket.name), "", converged))
             }
-            Err(reason) => Ok(back_with_error(&here, &reason)),
+            Err(reason) => Ok(back_with_error(
+                &format!(
+                    "/projects/{}/stores/{}/buckets/new",
+                    project.slug, service.slug
+                ),
+                &reason,
+            )),
         }
     }
 
@@ -340,10 +346,11 @@ impl BucketRestController {
         let (_, service, Some(bucket), here, form) = found else {
             return Ok(see_other("/"));
         };
+        let form_at = format!("{here}/keys/new");
         if let Err(reason) =
             crate::shell::auth::proven(&self.state, &self.auth, &browser, &form).await
         {
-            return Ok(back_with_error(&here, &reason));
+            return Ok(back_with_error(&form_at, &reason));
         }
         let asked = CreateBucketKeyRequest {
             name: field(&form, "name").to_string(),
@@ -373,7 +380,7 @@ impl BucketRestController {
         };
         let key = match made {
             Ok(key) => key,
-            Err(reason) => return Ok(back_with_error(&here, &reason)),
+            Err(reason) => return Ok(back_with_error(&form_at, &reason)),
         };
         let endpoint =
             crate::infra::repositories::ports::of_service(&self.state.database, &service.id)

@@ -190,7 +190,7 @@ impl AccountControl {
                 </div>
                 <div class="account-panel-actions">
                     <form method="post" action=(format!("/account/requests/{}/refuse", request.id))>
-                        <button type="submit" class="btn btn-ghost btn-sm destructive">(t("It was not me"))</button>
+                        <button type="submit" class="btn btn-ghost btn-sm">(t("It was not me"))</button>
                     </form>
                     (hypertext::Raw::dangerously_create(&approve))
                 </div>

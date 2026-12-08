@@ -356,6 +356,10 @@ button[data-wabot-state="failed"]:not(.btn-icon)::after {
    the last one. A `popover`, so it opens without scripting; the page
    behind dims rather than the box casting a shadow. */
 .dialog[popover] {
+  /* The browser centres a popover with this, and the reset takes it away. */
+  margin: auto;
+  white-space: normal;
+  text-align: start;
   border: 0;
   border-radius: var(--r-lg);
   padding: var(--sp-5);
@@ -850,7 +854,7 @@ html:has(.log-panel.is-full) { overflow: hidden; }
 .card input,
 .card textarea,
 .card select {
-  background: rgb(var(--c-bg-contrast));
+  background-color: rgb(var(--c-bg-contrast));
 }
 
 /* A label belongs to the field under it. An even stack gap makes the
@@ -858,7 +862,8 @@ html:has(.log-panel.is-full) { overflow: hidden; }
    its label and the space falls between pairs instead. */
 .stack label + input,
 .stack label + textarea,
-.stack label + select {
+.stack label + select,
+.stack label + .name-under {
   margin-top: calc(var(--sp-1) - var(--sp-4));
 }
 

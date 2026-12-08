@@ -30,6 +30,7 @@ pub fn render<'a>(page: &'a Organisations<'a>) -> impl Renderable + 'a {
                 <h1>(t("Organisations"))</h1>
                 <p class="tagline">(t("Who this node is shared out to."))</p>
             </div>
+            <a class="btn" href="/organisations/new">(t("Create organisation"))</a>
         </div>
         @if let Some(message) = page.error {
             (layout::error_note(message))
@@ -72,20 +73,5 @@ pub fn render<'a>(page: &'a Organisations<'a>) -> impl Renderable + 'a {
                 }
             </div>
         }
-
-        <section class="card stack">
-            <p class="card-label">(t("New organisation"))</p>
-            <p class="field-hint">(t("Its projects and its people are its own: an \
-                 administrator of one reaches nothing outside it, and this node's \
-                 operator still sees everything the machine is running. Give it a \
-                 domain to bring up its console."))</p>
-            <form method="post" action="/organisations">
-                <label for="name">(t("Name"))</label>
-                <input id="name" name="name" autocomplete="off" required>
-                <div class="actions">
-                    <button type="submit">(t("Create"))</button>
-                </div>
-            </form>
-        </section>
     }
 }

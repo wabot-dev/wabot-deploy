@@ -2,6 +2,7 @@ use hypertext::prelude::*;
 
 use crate::features::dns::texts::t;
 use crate::features::dns::zone_response::ZoneResponse;
+use crate::shell::components::confirm::{confirm, Confirm};
 
 /// `here` is the zone's own path in whichever console draws it.
 pub fn records_card<'a>(here: &'a str, zone: &'a ZoneResponse) -> impl Renderable + 'a {
@@ -35,11 +36,13 @@ pub fn records_card<'a>(here: &'a str, zone: &'a ZoneResponse) -> impl Renderabl
                                 <td class="tile-detail">(record.ttl.to_string())</td>
                                 <td class="row-actions">
                                     @if zone.editable {
-                                        <form method="post"
-                                              action=(format!("{here}/records/{}/delete", record.id))>
-                                            <button class="btn btn-ghost destructive btn-sm"
-                                                    type="submit">(t("Remove"))</button>
-                                        </form>
+                                        (confirm(Confirm {
+                                            action: &format!("{here}/records/{}/delete", record.id),
+                                            label: t("Remove"),
+                                            subject: &format!("{} {}", record.kind, record.fqdn),
+                                            consequence: t("It stops being answered as soon as resolvers forget it."),
+                                            ..Confirm::default()
+                                        }))
                                     }
                                 </td>
                             </tr>

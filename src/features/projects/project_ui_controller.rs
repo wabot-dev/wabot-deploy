@@ -9,6 +9,14 @@ use serde::Deserialize;
 use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
+use crate::domain::entities::account::Account;
+use crate::domain::entities::project::Project;
+use crate::domain::values::roles::Access;
+use crate::features::projects::new_allowlist_set_page::{self, NewAllowlistSetPage};
+use crate::features::projects::new_env_group_page::{self, NewEnvGroupPage};
+use crate::features::projects::new_project_member_page::{self, NewMemberPage};
+use crate::features::projects::new_project_token_page::{self, NewTokenPage};
+use crate::features::projects::project_settings_tabs_component::ProjectSettingsTab;
 use crate::infra::repositories::access;
 use crate::infra::repositories::services;
 
@@ -28,6 +36,29 @@ pub struct ProjectUiController {
     state: Arc<ConsoleState>,
     auth: Arc<Auth>,
     asked: Arc<crate::shell::auth::Asked>,
+}
+
+impl ProjectUiController {
+    /// The project of a page that makes something in it, or where to send
+    /// somebody who could not press its button.
+    async fn making(
+        &self,
+        project: &str,
+        may: fn(&Access) -> bool,
+    ) -> UiResult<Result<(Account, Project), String>> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Err("/sign-in".into()));
+        };
+        let Some((project, allowed)) =
+            access::find_project(&self.state.database, &account, project).await?
+        else {
+            return Ok(Err("/projects?error=no+such+project".into()));
+        };
+        match may(&allowed) {
+            true => Ok(Ok((account, project))),
+            false => Ok(Err(format!("/projects/{}", project.slug))),
+        }
+    }
 }
 
 #[ui_controller("/", app)]
@@ -280,8 +311,6 @@ impl ProjectUiController {
         layout::head(&format!("{} settings", project.name));
         // The account's language, around the render and no wider:
         // the strings are read here, and nothing awaits inside.
-        let verify =
-            crate::shell::auth::verify_prompt(&self.state, &self.auth, &self.asked.host).await;
         let page = crate::features::projects::project_settings_page::ProjectSettings {
             project: &project,
             allowed,
@@ -292,7 +321,6 @@ impl ProjectUiController {
             registry_domain: registry_domain.as_deref(),
             registry_allowlist: &registry_allowlist,
             query_error: query.error.as_deref(),
-            verify: verify.as_ref(),
         };
         let body = crate::shell::texts::language::scoped(account.language, || {
             crate::features::projects::project_settings_page::render(&page)
@@ -300,6 +328,117 @@ impl ProjectUiController {
                 .into_inner()
         });
 
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/people/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_member(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {
+        let (account, project) = match self.making(&query.project, Access::may_administer).await? {
+            Ok(found) => found,
+            Err(elsewhere) => return Ok(Redirect::found(elsewhere).into()),
+        };
+        let action = format!("/projects/{}/people", project.slug);
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            format!("{action}/new"),
+        )
+        .await;
+        layout::head("Add person");
+        let page = NewMemberPage {
+            action: &action,
+            back: &format!("/projects/{}/settings", project.slug),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            new_project_member_page::render(&page).render().into_inner()
+        });
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/tokens/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_token(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {
+        let (account, project) = match self.making(&query.project, Access::may_deploy).await? {
+            Ok(found) => found,
+            Err(elsewhere) => return Ok(Redirect::found(elsewhere).into()),
+        };
+        let action = format!("/projects/{}/tokens", project.slug);
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            format!("{action}/new"),
+        )
+        .await;
+        let verify =
+            crate::shell::auth::verify_prompt(&self.state, &self.auth, &self.asked.host).await;
+        layout::head("Create token");
+        let page = NewTokenPage {
+            action: &action,
+            back: &format!("/projects/{}/settings", project.slug),
+            verify: verify.as_ref(),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            new_project_token_page::render(&page).render().into_inner()
+        });
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/settings/environment/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_env_group(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {
+        let (account, project) = match self.making(&query.project, Access::may_deploy).await? {
+            Ok(found) => found,
+            Err(elsewhere) => return Ok(Redirect::found(elsewhere).into()),
+        };
+        let back = ProjectSettingsTab::Environment.path(&project.slug);
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            format!("{back}/new"),
+        )
+        .await;
+        layout::head("Create group");
+        let page = NewEnvGroupPage {
+            action: &format!("/projects/{}/env-groups", project.slug),
+            back: &back,
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            new_env_group_page::render(&page).render().into_inner()
+        });
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/settings/allowlists/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_allowlist_set(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {
+        let (account, project) = match self.making(&query.project, Access::may_deploy).await? {
+            Ok(found) => found,
+            Err(elsewhere) => return Ok(Redirect::found(elsewhere).into()),
+        };
+        let back = ProjectSettingsTab::Allowlists.path(&project.slug);
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            format!("{back}/new"),
+        )
+        .await;
+        layout::head("Create list");
+        let page = NewAllowlistSetPage {
+            action: &format!("/projects/{}/allowlists", project.slug),
+            back: &back,
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            new_allowlist_set_page::render(&page).render().into_inner()
+        });
         Ok(frame.render(body).into_view().into())
     }
 

@@ -605,9 +605,7 @@ mod tests {
         )
     }
 
-    /// The rules at the top level whose selector is one class and nothing
-    /// else, as (class, its declarations' property names).
-    fn bare_rules(sheet: &str) -> Vec<(String, Vec<String>)> {
+    fn uncommented(sheet: &str) -> String {
         let mut plain = String::new();
         let mut rest = sheet;
         while let Some(start) = rest.find("/*") {
@@ -617,7 +615,45 @@ mod tests {
                 .map_or("", |end| &rest[start + end + 2..]);
         }
         plain.push_str(rest);
+        plain
+    }
 
+    /// The `background` shorthand clears the image, and a select's arrow is
+    /// one. **Shipped otherwise**: `.card select` set it, so every select
+    /// on a card — which is every select — read as a text field.
+    #[test]
+    fn a_select_keeps_its_arrow() {
+        let mut reached = 0;
+        let mut cleared = Vec::new();
+        for rule in uncommented(&painted()).split('}') {
+            let Some((opening, body)) = rule.rsplit_once('{') else {
+                continue;
+            };
+            let selector = opening.rsplit('{').next().unwrap_or_default().trim();
+            let of_a_select = selector.split(',').any(|one| {
+                let last = one.split_whitespace().last().unwrap_or_default();
+                last.split([':', '.', '[']).next() == Some("select")
+            });
+            if !of_a_select {
+                continue;
+            }
+            reached += 1;
+            let shorthand = body
+                .split(';')
+                .filter_map(|declaration| declaration.split_once(':'))
+                .any(|(property, _)| property.trim() == "background");
+            if shorthand {
+                cleared.push(selector.to_string());
+            }
+        }
+        assert!(reached > 4, "the stylesheets were not read: {reached}");
+        assert!(cleared.is_empty(), "these clear it: {cleared:#?}");
+    }
+
+    /// The rules at the top level whose selector is one class and nothing
+    /// else, as (class, its declarations' property names).
+    fn bare_rules(sheet: &str) -> Vec<(String, Vec<String>)> {
+        let plain = uncommented(sheet);
         let mut rules = Vec::new();
         let mut depth = 0usize;
         let mut selector = String::new();

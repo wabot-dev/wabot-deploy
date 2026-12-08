@@ -3,6 +3,7 @@
 use crate::features::network::texts::t;
 use crate::infra::network;
 use crate::infra::network::enrolment::Enrolment;
+use crate::shell::components::confirm::{confirm, Confirm};
 use hypertext::prelude::*;
 
 /// The terms of a join, before it is a join.
@@ -281,7 +282,7 @@ pub fn enrolment_row<'a>(
                 @if !spent {
                     <form method="post"
                           action=(format!("/network/enrolments/{}/withdraw", enrolment.id))>
-                        <button class="btn btn-ghost destructive btn-sm" type="submit">
+                        <button class="btn btn-ghost btn-sm" type="submit">
                             (t("Withdraw"))
                         </button>
                     </form>
@@ -330,12 +331,13 @@ pub fn authority_row<'a>(
             </td>
             <td>
                 @if authority.live() {
-                    <form method="post"
-                          action=(format!("/network/revoke/{}", authority.node_id))>
-                        <button class="btn btn-ghost destructive btn-sm" type="submit">
-                            (t("Revoke"))
-                        </button>
-                    </form>
+                    (confirm(Confirm {
+                        action: &format!("/network/revoke/{}", authority.node_id),
+                        label: t("Revoke"),
+                        subject: name,
+                        consequence: t("It can ask this node for nothing until this node joins it again."),
+                        ..Confirm::default()
+                    }))
                 }
             </td>
         </tr>

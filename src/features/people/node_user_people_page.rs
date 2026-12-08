@@ -7,10 +7,9 @@
 use hypertext::prelude::*;
 
 use crate::domain::entities::account::Account;
-use crate::domain::entities::project::Project;
-use crate::domain::values::roles::ProjectRole;
 use crate::features::people::texts::t;
 use crate::infra::accounts::invitations::Invitation;
+use crate::shell::components::confirm::{confirm, Confirm};
 use crate::shell::components::passkey::Passkey;
 use crate::shell::layouts::layout;
 
@@ -18,7 +17,6 @@ pub struct People<'a> {
     pub account: &'a Account,
     pub people: &'a [Account],
     pub invitations: &'a [Invitation],
-    pub projects: &'a [Project],
     pub now: i64,
     pub query_error: Option<&'a str>,
     pub verify: Option<&'a crate::infra::accounts::ceremonies::Begun>,
@@ -28,7 +26,6 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
     let account = page.account;
     let people = page.people;
     let invitations = page.invitations;
-    let projects = page.projects;
     let now = page.now;
     let prompt = Passkey {
         verify: page.verify,
@@ -46,41 +43,11 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
         let rendered = prompt.around(form).render().into_inner();
         rendered
     };
-    let invite = rsx! {
-        <form method="post" action="/people/invite" class="card stack">
-            <label for="node_role">(t("On this node"))</label>
-            <select id="node_role" name="node_role">
-                <option value="member">(t("Member — their own projects"))</option>
-                <option value="admin">(t("Administrator — everything"))</option>
-            </select>
-
-            <label for="project">(t("Into a project"))</label>
-            <select id="project" name="project">
-                <option value="">(t("Nothing yet"))</option>
-                @for project in projects {
-                    <option value=(&project.slug)>(&project.name)</option>
-                }
-            </select>
-
-            <label for="project_role">(t("As"))</label>
-            <select id="project_role" name="project_role">
-                @for role in ProjectRole::ALL {
-                    <option value=(role.as_str())>(role.label())</option>
-                }
-            </select>
-            <p class="field-hint">(t("They choose their own username, and their device makes their passkey."))</p>
-
-            (prompt.fields())
-            <div class="actions">
-                <button type="submit">(t("Create invitation"))</button>
-            </div>
-        </form>
-    }
-    .render()
-    .into_inner();
-    let invite = prompt.around(invite).render().into_inner();
     rsx! {
-    <h1>(t("People"))</h1>
+    <div class="split">
+        <h1>(t("People"))</h1>
+        <a class="btn" href="/people/invite">(t("Invite somebody"))</a>
+    </div>
     @if let Some(message) = &page.query_error {
         (layout::error_note(message))
     }
@@ -111,13 +78,13 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
                                         }
                                     </button>
                                 </form>
-                                <form method="post"
-                                      action=(format!("/people/{}/delete", person.id))>
-                                    <button class="btn btn-ghost destructive btn-sm"
-                                            type="submit">
-                                        (t("Remove"))
-                                    </button>
-                                </form>
+                                (confirm(Confirm {
+                                    action: &format!("/people/{}/delete", person.id),
+                                    label: t("Remove"),
+                                    subject: &person.username,
+                                    consequence: t("Their passkeys and their place in every project go with the account. It cannot be undone."),
+                                    ..Confirm::default()
+                                }))
                                 (hypertext::Raw::dangerously_create(&link_form(&person.id)))
                                 <form method="post"
                                       action=(format!("/people/{}/sign-out", person.id))>
@@ -133,11 +100,6 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
                 }
             </tbody>
         </table>
-    </section>
-
-    <section class="stack">
-        <p class="card-label">(t("Invite somebody"))</p>
-        (hypertext::Raw::dangerously_create(&invite))
     </section>
 
     <section class="stack">
@@ -178,7 +140,7 @@ pub fn render<'a>(page: &'a People<'a>) -> impl Renderable + 'a {
                                               "/people/invitations/{}/revoke",
                                               invitation.id
                                           ))>
-                                        <button class="btn btn-ghost destructive btn-sm"
+                                        <button class="btn btn-ghost btn-sm"
                                                 type="submit">
                                             (t("Withdraw"))
                                         </button>
