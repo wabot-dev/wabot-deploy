@@ -330,7 +330,9 @@ Still open:
 | 11 | Managed nodes | A node's version travels; another node may keep it up to date, restart it, back it up, and read its copies' logs. And a node may own nothing at all | **written** |
 | 12 | Groups | Health and failover across the upstreams of one name | |
 | 13 | Paths that come back | A tunnel that died is noticed, and repaired by the node that can repair it | **built** 2026-11-23 and run between the two VMs; not yet met on node-l1 |
-| 14 | One way to start a copy | Every copy, this node's included, starts from the same instruction through the same executor | **proposed** |
+| 14 | One way to start a copy | Every copy of a plain service, this node's included, starts from the same instruction through the same executor | **proposed** 2026-12-05, reviewed 2026-12-09 |
+| 15 | Engines through the same door | A database's and a store's copies, the same way | after 14, not designed |
+| 16 | One way to answer for a name | A name's route is made from one instruction on every node serving it, the owner's included | after 15, not designed |
 
 The table used to number Groups 10 while the prose below called the
 direction-with-no-path phase 10. The prose is what anybody cites, so the
@@ -2217,7 +2219,64 @@ differs from the design above, and why:
   connections page; the never-answered concern gains the same last action;
   `doctor` prints `STALE` and a `repair` line under the path.
 
-## Phase 14: one way to start a copy — proposed 2026-12-05
+## One instruction per node, the owner's included — 2026-12-09
+
+Phase 14 below was written about one kind of errand. Read against the
+code on 2026-12-09, at Jorge's request, the fault it describes belongs to
+no kind: it is what happens wherever a node does a thing for itself by
+one path and asks another node for the same thing by a second. Every fact
+then has to be taught to both, and the path nobody watches lags. So the
+rule is for every kind, and phase 14 is the first place it is applied:
+
+**The owner builds one instruction for each node that does something for
+it, itself included, and one function on each node carries it out.** Its
+own is a call; another node's travels as an errand. What the node then
+does is built from the instruction and from nothing else.
+
+| Kind | What a node does | On the owner today | Two paths |
+|---|---|---|---|
+| `Host` | Runs copies of a service | `Deployer::deploy`, from its rows | Yes — phase 14 |
+| `Database` | Runs a primary or a standby | `deploy` and `prepare_engine`, from its rows | Yes — phase 15 |
+| `Store` | Runs a store of buckets | `deploy` and `prepare_store`, from its rows | Yes — phase 15 |
+| `Edge` | Answers for a name | `routing::sync`, from its rows; `tell_edges` skips this node | Yes — phase 16 |
+| `Zone` | Answers DNS for a zone | Its own rows; `tell_servers` skips this node | The data only: one server reads both |
+| `Directory` | Knows where a project runs | Computed from its rows | The data only: one reader, one branch on whose project it is |
+| `Certificate` | Holds a certificate for a name | It has it already | Nothing to unify |
+| `Manage` | Moves to a release | The install button | The checks, written twice |
+| `Command` | Restarts, or backs up, once | The backup button | The checks, written twice |
+
+Four kinds do the same work two ways, and three phases take them in the
+order of what they share: plain services, then the engines that start
+through the same `deploy`, then names.
+
+**Half of it is already there.** `collect::carry_out` is one door for
+every kind, and a node already carries out the errands it queued for
+itself by that door (`collect::from_here`). What is missing is each
+kind's body being safe to run on the owner, which is the next rule.
+
+**Every body is two halves, and the owner runs only the second.**
+*Record* writes what an instruction from another node leaves here: the
+rows this node's pages and reports read, and the instruction as it
+arrived. *Converge* makes the machine match the instruction. On the owner
+the rows are where the instruction came from, so recording it there would
+write a poorer copy over the original — phase 14 lists what
+`host_service` would do to them. So *record* takes the node that sent the
+instruction, and there is no way to hand it this one.
+
+**`Edge` has paid for this as `Host` has.** Who may connect (`allowed`),
+a redirect (`redirect_to`) and a store's public half (`s3_public`) each
+worked on the owner, from its rows, before the errand learned to carry
+them. `ALLOWLISTS_SINCE` is that lesson's version.
+
+**The rest needs no phase.** `Zone` and `Directory` already have one
+reader, so each gets a test that what is sent is what the owner itself
+uses. `Manage` and `Command` ask their questions in one place instead of
+two: the console's use cases (`node_user_install_release`,
+`node_user_back_up_now`) and the collector (`be_at_release`, `do_once`)
+each check today whether the node is supervised and whether an update or
+a backup is already running. `Certificate` is a transfer.
+
+## Phase 14: one way to start a copy — proposed 2026-12-05, reviewed 2026-12-09
 
 A copy on this node and a copy on another start by two paths, and every
 fact that has to reach a copy has had to be taught to both. The one that
@@ -2239,8 +2298,8 @@ the copy lands.
   quota and this node's room), takes the release, and for each of
   `mine()` runs `deploy_one` straight from the owner's rows.
   `published_ports` gives a published port to the portmap plugin as a
-  DNAT on every interface, and a named port an overlay port only when
-  something elsewhere reaches it.
+  DNAT on every interface, and every named port an overlay port once this
+  node is on an overlay.
 - **Elsewhere**: `holders()` builds one `errand::Host` per node from the
   same rows; it travels through the queue and the channel; that node's
   `collect::host_service` admits it with its own meters, writes derived
@@ -2253,99 +2312,252 @@ the copy lands.
 - **Managed engines** have errands of their own: `Database` for a standby
   or a primary elsewhere, `Store` for Garage.
 
-So the instruction exists already, and so does its executor. What is
-missing is the owner sending the instruction to itself.
+So the instruction exists already, and so does its executor. The plan of
+2026-12-05 stopped there: what is missing is the owner sending the
+instruction to itself. The review found five more things that are true,
+and each of them changes the design.
+
+### What the review found, 2026-12-09
+
+1. **Both paths end in one function, and it reads rows that are not the
+   same thing on both nodes.** `try_deploy` takes a `Service`. On the
+   owner that is the row somebody edited; on another node it is a copy
+   `host_service` made from the instruction, so whatever the instruction
+   lacks is a default there and nobody is told. Two are missing today:
+   `log_timestamps` and `log_budget` are not on `errand::Host`, so a copy
+   elsewhere writes no timestamps whatever the switch says and keeps that
+   node's own log budget. Read in the code, not seen on a node. Sending
+   the owner its own instruction would not have found it: the owner would
+   still have read its rows.
+2. **The far node's body would rewrite the owner.** `host_service` sets
+   the service's image to the digest, replaces its environment, and
+   deletes it when it is given no slots. On the owner the first breaks
+   matching the next push against the tag the row watches, the second
+   copies every group's variables into the service, and the third deletes
+   a service whose copies all run elsewhere.
+3. **An instruction that arrives is a deployment, and a boot is not.**
+   Every `host` errand ends in a `DeployService`, and a deployment removes
+   the container and makes it again. Only `would_change`, on the owner,
+   keeps a repeated instruction from restarting a copy. `reconcile` starts
+   what is not running and replaces what was started with something the
+   rows no longer say — its ports, its parent cgroup, a database's
+   archiving (`started_as_asked`) — and leaves the rest. So the Deploy
+   button restarts the copies here and says nothing to the others unless
+   something changed. Seen in wabot-dev's log of 2026-12-02: `no copy
+   here: the nodes holding this service were told to run it`, six times
+   for `whoami`, whose one copy was on wabot-dev-2 — nothing was sent and
+   nothing was deployed there. The line is false as well.
+4. **The instruction is built in two places, and placement is changed in
+   three.** `Deployer::holders` builds it, and so does `send_there` in
+   `set_service_placement_command`, field by field, with a pull token
+   minted at every submit. A placement that leaves a copy here says it
+   twice: the form queues one, and the deployment the form queues says it
+   again in the same words, because the form's carries no subject for
+   `would_change` to find. Seen in a test on 2026-12-09: two identical
+   `host` errands for one submit, and that node deploys at each. The form
+   also decides by where a copy is whether to stop it before moving its
+   row, whether dropping it is `forget_replica` or a row removed, and
+   whether to queue a deployment or only sync the routes. `drain` decides
+   again, and gets one wrong: a copy it brings to this node is not
+   started. It moves the row, which clears the address, and tells the
+   other nodes; nothing deploys here, and the watch takes a copy with no
+   address for a deployment that failed. It comes up at the next
+   deployment or boot. Read in the code, not run on a node.
+5. **The owner cannot ask itself afterwards.** `host_service` asks for
+   room before it writes the ceilings, so what that node held a moment ago
+   is still on its rows. On the owner the form has already written them,
+   so anything asking at deployment finds a promise that did not grow and
+   refuses nothing. The owner's admission is at its forms —
+   `set_service_resources_command` asks `room_for_every_copy` before it
+   writes, the placement form asks `room_for_one_more` — and only starting
+   a stopped service changes a promise inside `deploy`.
 
 ### The design
 
-- **One instruction.** `errand::Host` is the whole of what a node runs for
-  a service, and one function builds it from the owner's rows for a node:
-  image by digest, environment, every port reached from elsewhere,
-  slots, running, ceilings, process. `holders()` and the owner's own
-  start call that function; there is no second place that knows what a
-  copy needs.
-- **One executor.** `collect::host_service`'s body leaves the collector
-  and becomes `infra::deploy::hold(instruction, authority)`: admit with
-  this node's meters, write ceilings and process, declare ports, ensure
-  the slots, stop the unnamed, deploy each copy and write its address and
-  overlay ports on its row. On a far node it writes the derived rows as
-  today. On the owner the rows it would derive *are* the owner's rows, so
-  it writes only what an instruction carries and a row does not already
-  say — which, the instruction having been built from those rows, is
-  nothing; that sameness is what the tests hold.
+- **One instruction, built in one place.** `errand::Host` is the whole of
+  what a node runs for a service, and one function builds it from the
+  owner's rows for a node: image by digest, environment, every port
+  reached from elsewhere, slots, running, ceilings, process, volumes.
+  `holders()`, the placement form, `drain` and the owner's own start call
+  it, and `send_there` goes. It gains what a copy is started with and
+  never travelled — the log's timestamps and its budget — and when the
+  service was last asked to start afresh.
+- **A copy is built from the instruction and from nothing else.**
+  `try_deploy` stops taking a `Service`. It takes what the instruction
+  says, in a value only an instruction makes, beside what is this node's
+  own: the project's network, the directories, the names, the
+  authorities. A setting added later cannot then reach a copy here
+  without being on the instruction, and it is the compiler that says so.
+  Until phase 15 a managed engine's is still made from its row, by a
+  constructor that phase removes.
+- **Two halves.** `collect::host_service` leaves the collector and
+  becomes `infra::deploy::hold(instruction, from)`: *record*, then
+  *converge*. Record is what `host_service` writes today — the
+  credential, the project, the service and its ceilings and process, the
+  ports, the volumes and the slots, and the service gone when no slot is
+  named — and it keeps the instruction as it arrived. Converge stops the
+  copies the instruction does not name, starts the ones missing and
+  replaces the ones that differ, writes each one's address and overlay
+  ports on its row, and syncs the routes once. The owner calls converge
+  and never record.
+- **Converge compares.** A container carries a label saying what it was
+  started from, as it carries its ports, its parent and its archiving
+  today, and one that already matches is left alone. That is what lets an
+  instruction be said twice, and a boot go through the same function
+  without restarting the node's containers. Starting afresh is then
+  desired state too, which is the trick phase 11 used for a release: the
+  instruction says since when, and a copy started before that is
+  replaced. What the instruction does not name is asked of containerd,
+  by the service's containers, never of the rows: on the owner a copy
+  that moved has a row that already says elsewhere, which is why the form
+  stops it before it moves the row.
 - **Delivered in-process to itself.** The owner's own instruction is a
   call, not an errand: no queue, no channel, no envelope. A single-node
-  install needs no network machinery, and the button hears the refusal at
-  once, as it does today. Every other node gets the same value through
-  the queue, as today.
-- **Admission said once per question.** *Does the organisation have room
-  for every copy?* is the owner's, for the whole service, before any
-  instruction leaves — `quotas::admits`, kept where it is. *Does this
-  machine have room for its copies?* is the executor's, on whichever node
-  it runs, with that node's meters — `rooms_here().admits`, which
-  `room_for_every_copy` asks a second time today for the copies here.
-  What stays on the owner is the other half of `room_for_every_copy`:
-  each far node's *reported* capacity, read before the instruction leaves
-  so the button can refuse at once. That is a forecast, and it is named
-  as one; the far node's executor, with live meters, still decides.
+  install needs no network machinery, and a refusal lands on the
+  service's row inside the deployment the button queued, as it does
+  today. Every other node gets the same value through the queue.
+- **Placement is one call.** Whatever changes where copies run — the
+  form, `drain`, the planner — writes the rows and makes one call, which
+  queues this node's deployment and tells every node that holds a copy or
+  has just lost its last one. The form's own stop, its two ways of
+  dropping a copy and its branch for "nothing here" go.
+- **Admission asked once per question, before the rows change.** *Does
+  the organisation have room?* is the owner's, for the whole service —
+  `quotas::admits`, kept where it is. *Does this machine have room?* is
+  one function that takes the instruction a node would be left with:
+  exact for this node, from its meters, and a forecast for another, from
+  what it last reported. Whatever is about to change the rows asks it
+  first, for every node the change touches, and another node asks it
+  again when the instruction arrives, with its own meters. Inside a
+  deployment on the owner it is asked only where the deployment itself
+  changes the promise: starting a stopped service. This is also the
+  placement form asking about what the whole submit leaves on each node
+  rather than "one more" per move.
 - **Reached the same way.** A copy's row says how it is reached per
   container port: its bridge address on its own node, its overlay port
   from elsewhere. Routes and published ports read that and nothing else;
   "here or elsewhere" is a property of the row, not a branch in the
   caller.
-- **Reconciled the same way.** At boot and in the watch, a node re-runs
-  the executor on what it holds — the owner's rows for its own copies,
-  the derived rows for the rest — instead of `reconcile` walking
-  `replicas::here()` with logic of its own.
+- **Reconciled the same way.** At boot and in the watch a node converges
+  on what it holds: its own instruction, built from its rows, and each
+  one it kept for another node. A boot where everything runs restarts
+  nothing, as today.
+- **The wire gains fields and loses none.** A node older than this reads
+  past them: it writes no timestamps, as today, and deploys at every
+  instruction that arrives, as today, so `would_change` stays for it. For
+  a node that compares, saying it again costs nothing.
 
-### Decisions for Jorge
+### Decisions
+
+Jorge said to implement on 2026-12-09, with each of these as proposed.
 
 1. **A published port of a copy here: DNAT or forward.** One mechanism for
    both would be the forward this process already holds for copies
    elsewhere. It costs the client's address — the container sees the
    node's — and a copy in user space per byte. The allowlist is not lost
    either way: `WABOT-ALLOW` is in `mangle PREROUTING`, ahead of both.
-   Proposed: keep the DNAT for a copy here, chosen in the one function
+   Decided: keep the DNAT for a copy here, chosen in the one function
    that decides every published port's target. The condition stays, but
    in the data plane, at one place, where it buys something.
-2. **What a far node keeps.** Derived rows, as today, or the last
-   instruction as it arrived. Proposed: derived rows. They are what its
-   console and its reconcile already read, and the instruction is
-   recomputable from the owner whenever the owner is there to say it.
-3. **Managed engines in this phase or after.** Proposed: after. `Database`
-   and `Store` carry roles a plain copy does not have (primary, standby,
-   buckets), and folding them in is the next phase, on an executor that
-   has run ordinary copies for a release first.
+2. **What a far node keeps.** Derived rows, the last instruction as it
+   arrived, or both. Proposed on 2026-12-05: derived rows. Decided:
+   both. The rows are what its console and its reports read. The
+   instruction, kept as the JSON that arrived, is what converge reads at
+   a boot with the owner away, and a node that has just been updated
+   finds in it the fields its older version read past — node-l1 took the
+   0.47.3 instruction on 0.47.2 and bound no port until the next
+   deployment. A copy held from before this phase has none kept: one is
+   made from its rows the first time it is needed, by the only function
+   that reads a held service that way, and replaced when the owner next
+   speaks.
+3. **Managed engines in this phase or after.** Decided on 2026-12-09:
+   after, as phase 15. So `mine()` and the "no copy here" branch go for a
+   plain service and stay for an engine until then.
+4. **Deploy with nothing changed.** Today it restarts the copies here and
+   leaves the others. Decided: every copy, wherever it runs — a button
+   that restarts part of a service is what nobody means.
 
 ### What it does not do
 
 - It does not schedule. Placement stays a person's or the planner's; this
   makes moving a copy one call, which is what the planner needs.
-- It does not change the wire. `errand::Host` is the same value, so a far
-  node of any version since `ports` reads it; the change is inside the
-  owner, and in where the collector's body lives.
+- It does not decide that a node is down. Bringing copies back needs
+  that, and a rule for a node that returns still holding a slot the owner
+  has given away; neither is here.
+- It does not move a volume. A copy that keeps one stays where it is.
 
 ### Steps
 
-1. Move `collect::host_service`'s body to `infra::deploy::hold`; the
-   collector calls it. No behaviour changes; the existing tests move with
-   it.
-2. One builder for the instruction, used by `holders()`.
-3. `Deployer::deploy` builds its own instruction and calls `hold`
-   in-process; `mine()`, the "no copy here" branch and the half of
-   `room_for_every_copy` that asks about this node go.
-4. One function for every published port's target (decision 1), feeding
+1. Move `collect::host_service`'s body to `infra::deploy::hold`, as
+   record and converge; the collector calls it. No behaviour changes, and
+   the existing tests move with it.
+2. One builder for the instruction, used by `holders()` and the placement
+   form. `send_there` goes, and a placement is said once.
+3. The instruction carries the log settings and since when the service
+   starts afresh; a node keeps what arrives (decision 2).
+4. `try_deploy` takes what the instruction says. The label, and converge
+   comparing against it.
+5. `Deployer::deploy` builds its own instruction for a plain service and
+   converges in-process.
+6. One call for a change of placement, used by the form, `drain` and the
+   planner.
+7. One admission function taking an instruction, asked by the forms
+   before they write and by record.
+8. One function for every published port's target (decision 1), feeding
    both the portmap plugin and `forwards`.
-5. `reconcile` and `restart_copy` through `hold`.
+9. `reconcile` and the watch through converge.
 
 ### How it will be known to work
 
-- A test that builds the instruction for this node and for a far one from
-  the same service and gets the same value, slots aside.
-- A test that a service started here and the same service started on a
-  far node in the suite's two-database setup end with the same port
-  rows, ceilings and process.
+- `try_deploy` has no `Service` to read. That is the compiler's.
+- An instruction from this node to itself changes no row. Every table is
+  read before and after, found by asking the database which there are,
+  for a service running, stopped, and with no copy here.
+- The rows a node writes from an instruction give the same instruction
+  back, with every field set to something other than its default.
+- One submit of the placement form queues one instruction per node. The
+  probe of 2026-12-09, kept.
+- Whether a copy is left, replaced or started is a decision on values,
+  tested like `restarts::decide`, because a test cannot reach containerd.
+- On the VM, with the pid of every container read before and after: a
+  restart of the node changes none; the update to the release that
+  carries this changes none, which its notes say either way; a drain that
+  brings a copy home starts it; Deploy restarts the copy on the other VM.
+- On the VM: a node updated across this phase and restarted with its
+  owner away starts its copies.
 - The devbox: published SSH and a named HTTPS port, one copy on node-0
   and one on node-l1, both reached on their published ports from outside.
 - The VM walk: a single node with no network configured deploys, stops
   and restarts exactly as before.
+
+## Phase 15: engines through the same door — after 14
+
+`Database` and `Store` are placed by errands of their own
+(`standbys::dispatch`, `stores::dispatch`) and held by
+`collect::hold_database` and `collect::hold_store`, which write an
+engine's rows and end, as `host_service` does, in a `DeployService`. On
+the owner `try_deploy` reads the same things off its own rows through
+`prepare_engine` and `prepare_store`. The same two halves, on the
+executor phase 14 leaves, once it has run ordinary copies for a release.
+
+Not designed. What an engine's instruction carries that a plain copy's
+does not, and so what the design has to settle:
+
+- a role per slot — primary or standby;
+- where the primary answers, which exists only once it has deployed, so
+  the order the instructions leave in is part of the design;
+- credentials and a certificate that are the owner's;
+- a seed or a restore before the first start;
+- for a store, its buckets and its keys.
+
+## Phase 16: one way to answer for a name — after 15
+
+`tell_edges` builds an `errand::Edge` for every node chosen to serve a
+name and skips this one. This node's own routes come from `routing::sync`,
+out of ports, redirects and public buckets; a name served for another
+node comes from what `collect::serve_name` wrote. Two writers of one
+table, and the three fields that were late to the errand are the price.
+
+The rule here: `tell_edges` builds this node's instruction too, and a
+name's route is made from an instruction wherever it is served. Not
+designed.

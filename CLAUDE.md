@@ -564,6 +564,8 @@ happened:
   node asks again with its own meters; this node does not. It should count
   each node's copies of the service after the moves, the additions and the
   removals, and ask `fits` against what the service holds there now.
+  Phase 14 takes this: one admission function, asked with the instruction
+  each node would be left with.
 - `images::unpack` logs `unpacked` even when every layer was already
   there, so each Postgres's `ask` container writes one a minute. It should
   log only when it applied a layer, and how many.
@@ -596,16 +598,22 @@ happened:
 - A copy here starts by another path than a copy elsewhere. Here,
   `Deployer::deploy` runs `deploy_one` straight from the owner's rows;
   elsewhere, `holders()` sends an `errand::Host` and that node's
-  `collect::host` admits it with its own meters, writes its rows and
+  `collect::host_service` admits it with its own meters, writes its rows and
   queues its own deployment. So admission is written twice
-  (`room_to_start` and `collect::host`). Asked for by Jorge on 2026-11-18,
+  (`room_to_start` and `collect::host_service`). Asked for by Jorge on 2026-11-18,
   for automatic scheduling, rebalancing and bringing copies back when a
   node goes down: the owner decides placements, and every node, this one
   included, carries out its instruction through one executor. This node's
   own instruction is handed over in-process, not through the queue, so a
   single-node install needs no network machinery and the button still
   hears its reason at once. Proposed as phase 14 in `docs/network.md`;
-  agreed before any code.
+  agreed before any code. Reviewed against the code on 2026-12-09: the
+  rule is for every kind of errand — the owner builds one instruction per
+  node, its own included — in three phases: plain services (14), databases
+  and stores (15), names (16). What the review found wrong today is listed
+  there: a copy elsewhere ignores log timestamps and the log budget, one
+  placement is said twice, Deploy restarts only the copies here, and a
+  copy a drain brings home is not started.
 - Projects are kept apart by the kernel (`infra::isolation`, two chains
   from `FORWARD` and `INPUT`), verified on the VM on 2026-11-19, and its
   overlay half between the two VMs on 2026-11-20: a container reaches no
