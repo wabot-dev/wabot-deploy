@@ -438,6 +438,77 @@ pub async fn set_disk_limit(
     Ok(())
 }
 
+/// What this node was last told to run for a service another node placed
+/// here, as it arrived.
+pub async fn held(database: &SqliteDatabase, service_id: &str) -> PlatformResult<Option<String>> {
+    let id = service_id.to_string();
+    Ok(database
+        .read(move |connection| {
+            connection
+                .query_row(
+                    "SELECT \"held\" FROM service WHERE \"id\" = ?1",
+                    [id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+        })
+        .await?
+        .flatten())
+}
+
+pub async fn set_held(
+    database: &SqliteDatabase,
+    service_id: &str,
+    instruction: &str,
+) -> PlatformResult<()> {
+    let (id, instruction) = (service_id.to_string(), instruction.to_string());
+    database
+        .write(move |connection| {
+            connection.execute(
+                "UPDATE service SET \"held\" = ?2 WHERE \"id\" = ?1",
+                (id, instruction),
+            )?;
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
+/// When this service was last asked to start afresh.
+pub async fn afresh_at(database: &SqliteDatabase, service_id: &str) -> PlatformResult<Option<i64>> {
+    let id = service_id.to_string();
+    Ok(database
+        .read(move |connection| {
+            connection
+                .query_row(
+                    "SELECT \"afresh_at\" FROM service WHERE \"id\" = ?1",
+                    [id],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()
+        })
+        .await?
+        .flatten())
+}
+
+pub async fn set_afresh_at(
+    database: &SqliteDatabase,
+    service_id: &str,
+    at: i64,
+) -> PlatformResult<()> {
+    let id = service_id.to_string();
+    database
+        .write(move |connection| {
+            connection.execute(
+                "UPDATE service SET \"afresh_at\" = ?2 WHERE \"id\" = ?1",
+                (id, at),
+            )?;
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
 pub async fn set_log_budget(
     database: &SqliteDatabase,
     service_id: &str,

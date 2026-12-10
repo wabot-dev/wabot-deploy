@@ -1309,7 +1309,10 @@ impl ServiceRestController {
         // outlives the answer, and a reason carried in a query string
         // is one the next click loses anyway.
         let _ = project;
-        self.enqueue(&service.id, None).await;
+        let command = crate::infra::deploy::jobs::DeployService::afresh(&service.id);
+        if let Err(error) = wabot::async_jobs::run_command(&self.state.container, &command).await {
+            tracing::error!(service = %service.id, %error, "could not queue a deployment");
+        }
         Ok(see_other(&back))
     }
 
@@ -1531,7 +1534,6 @@ impl ServiceRestController {
         let on = crate::features::services::set_service_placement_command::On {
             database: &self.state.database,
             deployer: &self.state.deployer,
-            container: &self.state.container,
         };
         let command =
             crate::features::services::set_service_placement_command::SetServicePlacement {
@@ -1540,7 +1542,6 @@ impl ServiceRestController {
                 fields: &form,
                 replicas: field(&form, "replicas"),
                 on: field(&form, "new-on"),
-                by: &account.id,
             };
         let placed = match crate::domain::authz::node_user::belongs_here(&account) {
             true => {
@@ -2815,7 +2816,7 @@ mod tests {
                 overlay_ip: Some("10.42.0.9".into()),
                 is_self: false,
                 last_seen_at: None,
-                allows: Vec::new(),
+                allows: vec![crate::domain::values::capability::Capability::Host],
                 ca_pem: None,
             },
         )
@@ -2874,6 +2875,190 @@ mod tests {
             "a credential for this node's registry was sent to {}",
             host.registry
         );
+    }
+
+    /// The form built a `host` errand of its own and the deployment it
+    /// queued built another, in the same words, so the node holding the
+    /// copy deployed twice for one submit. A probe on 2026-12-09 counted
+    /// two; there is one builder now.
+    #[tokio::test]
+    async fn one_submit_tells_a_node_once() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        a_node_elsewhere(&console).await;
+        for form in [
+            vec![("replicas", "2")],
+            vec![
+                ("replicas", "2"),
+                ("slot-1", ""),
+                ("slot-2", "nd-elsewhere1"),
+            ],
+        ] {
+            console
+                .harness
+                .post("/projects/shared/services/web/placement")
+                .header("cookie", &cookie)
+                .form(&form)
+                .send()
+                .await
+                .assert_status(StatusCode::SEE_OTHER);
+        }
+        let told = || async {
+            crate::infra::network::errand::waiting(&console.database, "nd-elsewhere1")
+                .await
+                .expect("waiting")
+                .len()
+        };
+        assert_eq!(told().await, 1, "the form says it");
+
+        let project =
+            crate::infra::repositories::projects::find(&console.database, &service.project_id)
+                .await
+                .expect("query")
+                .expect("the project");
+        let deployer =
+            crate::infra::deploy::Deployer::new(console.database.clone(), &console.config);
+        let _ = deployer.deploy(&project, &service, None).await;
+        assert_eq!(told().await, 1, "and the deployment it queues adds nothing");
+    }
+
+    /// A drain moved the row, told the other nodes and started nothing
+    /// here: the copy it brought home waited for the next deployment or
+    /// boot, and the watch took its empty address for a deployment that
+    /// had failed. What it is started by is a deployment, which in a test
+    /// gets as far as the runtime and says so on the copy.
+    #[tokio::test]
+    async fn a_copy_a_drain_brings_home_is_deployed_here() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        a_node_elsewhere(&console).await;
+        let copy = crate::infra::repositories::replicas::of_service(&console.database, &service.id)
+            .await
+            .expect("replicas")
+            .pop()
+            .expect("one copy");
+        crate::infra::repositories::replicas::move_to(
+            &console.database,
+            &copy.id,
+            Some("nd-elsewhere1"),
+        )
+        .await
+        .expect("moved away");
+
+        console
+            .harness
+            .post("/network/nd-elsewhere1/drain")
+            .header("cookie", &cookie)
+            .form(&[("draining", "on")])
+            .send()
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+
+        let mut said = None;
+        for _ in 0..200 {
+            let home = crate::infra::repositories::replicas::find(&console.database, &copy.id)
+                .await
+                .expect("query")
+                .expect("the copy");
+            assert!(home.is_here(), "it was not brought home");
+            said = home.last_error;
+            if said.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            said.as_deref()
+                .is_some_and(|said| said.contains("containerd")),
+            "nothing tried to start it: {said:?}"
+        );
+    }
+
+    /// Each copy moved asked that node for "one more", so two moved to a
+    /// node with room for one both passed. It is asked once, for both.
+    #[tokio::test]
+    async fn two_copies_sent_to_a_node_with_room_for_one_are_refused_together() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        let each = service.memory_limit.expect("born with a ceiling");
+        a_node_elsewhere(&console).await;
+        let mut node = crate::infra::network::find(&console.database, "nd-elsewhere1")
+            .await
+            .expect("query")
+            .expect("the node");
+        node.capacity = Some(crate::infra::network::Capacity {
+            memory_allocatable: each + each / 2,
+            memory_committed: 0,
+            cpu_allocatable: 8000,
+            cpu_committed: 0,
+            unbounded: 0,
+        });
+        crate::infra::network::save(&console.database, &node)
+            .await
+            .expect("it said what it has");
+        let submit = |form: Vec<(&'static str, &'static str)>| {
+            let (harness, cookie) = (&console.harness, cookie.clone());
+            async move {
+                harness
+                    .post("/projects/shared/services/web/placement")
+                    .header("cookie", &cookie)
+                    .form(&form)
+                    .send()
+                    .await
+                    .header("location")
+                    .unwrap_or_default()
+                    .to_string()
+            }
+        };
+        submit(vec![("replicas", "2")]).await;
+
+        let both = submit(vec![
+            ("replicas", "2"),
+            ("slot-1", "nd-elsewhere1"),
+            ("slot-2", "nd-elsewhere1"),
+        ])
+        .await;
+        assert!(both.contains("does+not+fit"), "{both}");
+
+        let one = submit(vec![
+            ("replicas", "2"),
+            ("slot-1", ""),
+            ("slot-2", "nd-elsewhere1"),
+        ])
+        .await;
+        assert!(!one.contains("error="), "{one}");
+    }
+
+    /// The instruction leaves only for a node that agreed to run this
+    /// node's containers, so a copy put on one that has not would wait for
+    /// a word that is never sent.
+    #[tokio::test]
+    async fn a_copy_is_not_put_on_a_node_that_never_agreed_to_run_it() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let service = placed_service(&console, &cookie).await;
+        a_node_elsewhere(&console).await;
+        crate::infra::network::accept_allows(&console.database, "nd-elsewhere1", &[])
+            .await
+            .expect("revoked");
+
+        let response = console
+            .harness
+            .post("/projects/shared/services/web/placement")
+            .header("cookie", &cookie)
+            .form(&[("replicas", "1"), ("slot-1", "nd-elsewhere1")])
+            .send()
+            .await;
+        let location = response.header("location").unwrap_or_default();
+        assert!(location.contains("has+not+agreed"), "{location}");
+        let placements =
+            crate::infra::repositories::replicas::of_service(&console.database, &service.id)
+                .await
+                .expect("replicas");
+        assert!(placements.iter().all(|replica| replica.is_here()));
     }
 
     /// A copy placed on another node is sent the release it should run,
@@ -3512,7 +3697,7 @@ mod tests {
                 overlay_ip: Some("10.42.0.12".into()),
                 is_self: false,
                 last_seen_at: None,
-                allows: Vec::new(),
+                allows: vec![crate::domain::values::capability::Capability::Host],
                 ca_pem: None,
             },
         )
@@ -3721,7 +3906,7 @@ mod tests {
                 overlay_ip: Some("10.42.0.9".into()),
                 is_self: false,
                 last_seen_at: None,
-                allows: Vec::new(),
+                allows: vec![crate::domain::values::capability::Capability::Host],
                 ca_pem: None,
             },
         )
@@ -3794,7 +3979,7 @@ mod tests {
                 overlay_ip: Some("10.42.0.10".into()),
                 is_self: false,
                 last_seen_at: None,
-                allows: Vec::new(),
+                allows: vec![crate::domain::values::capability::Capability::Host],
                 ca_pem: None,
             },
         )
@@ -3852,7 +4037,7 @@ mod tests {
                 overlay_ip: Some("10.42.0.9".into()),
                 is_self: false,
                 last_seen_at: None,
-                allows: Vec::new(),
+                allows: vec![crate::domain::values::capability::Capability::Host],
                 ca_pem: None,
             },
         )
@@ -3923,6 +4108,7 @@ mod tests {
         let console = Console::new().await;
         let cookie = console.signed_in().await;
         let service = placed_service(&console, &cookie).await;
+        a_node_elsewhere(&console).await;
         crate::infra::repositories::replicas::place(
             &console.database,
             &service.id,

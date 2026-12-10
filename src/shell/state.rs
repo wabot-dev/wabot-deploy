@@ -122,7 +122,8 @@ impl ConsoleState {
         let deployer = Arc::new(
             crate::infra::deploy::Deployer::new(database.clone(), &config)
                 .with_routes(routes)
-                .with_certificates(certificates.clone()),
+                .with_certificates(certificates.clone())
+                .with_jobs(container.clone()),
         );
         Self {
             database,

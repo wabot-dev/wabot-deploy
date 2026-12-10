@@ -556,16 +556,6 @@ happened:
   records and blobs stay for ever too; either collection recognises the
   node's old registry names as the same repository, or Node › Resources
   lists the repositories no service names, with their size and a button.
-- Placement asks each target node for "one more" per move
-  (`room_for_one_more`), never for what the whole submit leaves there. So
-  it refuses what fits — moving #1 to a node while the same submit drops
-  #2 from it — and admits what does not: two copies moved to one node, or
-  several added to a chosen node, ask once each and all pass. A remote
-  node asks again with its own meters; this node does not. It should count
-  each node's copies of the service after the moves, the additions and the
-  removals, and ask `fits` against what the service holds there now.
-  Phase 14 takes this: one admission function, asked with the instruction
-  each node would be left with.
 - `images::unpack` logs `unpacked` even when every layer was already
   there, so each Postgres's `ask` container writes one a minute. It should
   log only when it applied a layer, and how many.
@@ -595,25 +585,15 @@ happened:
   The forgetting, which is also the only cure for a dialler whose clock
   went back, has run only in a test: the two VMs are one network, and on
   its own network the waiting side judges nothing by age.
-- A copy here starts by another path than a copy elsewhere. Here,
-  `Deployer::deploy` runs `deploy_one` straight from the owner's rows;
-  elsewhere, `holders()` sends an `errand::Host` and that node's
-  `collect::host_service` admits it with its own meters, writes its rows and
-  queues its own deployment. So admission is written twice
-  (`room_to_start` and `collect::host_service`). Asked for by Jorge on 2026-11-18,
-  for automatic scheduling, rebalancing and bringing copies back when a
-  node goes down: the owner decides placements, and every node, this one
-  included, carries out its instruction through one executor. This node's
-  own instruction is handed over in-process, not through the queue, so a
-  single-node install needs no network machinery and the button still
-  hears its reason at once. Proposed as phase 14 in `docs/network.md`;
-  agreed before any code. Reviewed against the code on 2026-12-09: the
-  rule is for every kind of errand — the owner builds one instruction per
-  node, its own included — in three phases: plain services (14), databases
-  and stores (15), names (16). What the review found wrong today is listed
-  there: a copy elsewhere ignores log timestamps and the log budget, one
-  placement is said twice, Deploy restarts only the copies here, and a
-  copy a drain brings home is not started.
+- One instruction per node (`docs/network.md`, phase 14) is built for
+  plain services and has run between the two VMs, not on node-0 and
+  node-l1. Left of it: one function for every published port's target
+  (step 8), and stopping what an instruction does not name by asking
+  containerd — the placement form still stops a copy before it moves its
+  row. Databases and stores still start from their rows (phase 15), and a
+  name's route is still built two ways (phase 16); neither is designed.
+  `errand::LOG_SETTINGS_SINCE` is 0.50.0 for the reason `DIRECTORY_SINCE`
+  was: it has to be the version this ships in.
 - Projects are kept apart by the kernel (`infra::isolation`, two chains
   from `FORWARD` and `INPUT`), verified on the VM on 2026-11-19, and its
   overlay half between the two VMs on 2026-11-20: a container reaches no
@@ -693,6 +673,36 @@ happened:
 All four, and the rest of what the VM walk of 2026-10-14 left, with how
 to reproduce each and how to re-test what it fixed:
 [`docs/vm-walk.md`](docs/vm-walk.md).
+
+**A copy is started from its instruction, on every node.** Asked for by
+Jorge on 2026-11-18 and built on 2026-12-09. A copy here was built from
+the owner's rows and a copy elsewhere from the rows an errand wrote, so
+whatever the errand did not carry worked on one node and silently not on
+the other: ceilings, the release, the ports, the volumes and the log's
+timestamps each went that way. Now `Deployer::said` builds the one
+instruction, the owner starts its own copies from it
+(`instruction::instructed`), and another node starts from the one it was
+sent and kept (`service.held`). Three things follow for whoever adds a
+setting:
+
+- **A field added to `Service` does not compile** until
+  `instruction::instructed` says whether it is who the service is or
+  something a copy is started with, and the second has to be on
+  `errand::Host` to be said.
+- **A container carries what it was started from** (`wabot.instruction`),
+  and a deployment leaves one that already matches. So an instruction may
+  be said twice, a boot restarts nothing, and "start it again" is
+  something the instruction says (`afresh_since`, the Deploy button). A
+  field that starts no container goes in `instruction::STARTS_NOTHING`,
+  or changing it restarts every copy.
+- **A release that adds a field restarts the copies whose instruction
+  sets it**, once, at its first start, because the digest is of the
+  instruction as that version reads it. That is the point — a node that
+  was too old to read a field takes it up — and its notes have to say so.
+
+`Deployer::placed` is the one call for a change of placement, and
+`Deployer::room_on` the one question about a machine's room.
+`docs/network.md`, phase 14.
 
 **A copy that stops on its own is started again, and a deployment that
 failed is not.** Decided by Jorge on 2026-10-17: restart with a growing

@@ -284,6 +284,32 @@ pub struct Host {
     /// another, which is why a copy that keeps one is never moved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<KeptVolume>,
+    /// Whether each line the copy writes is stamped, and how much of its
+    /// log is kept.
+    ///
+    /// **Neither travelled**, and nothing said so: `try_deploy` read both
+    /// off the service's row, which on the node holding the copy is a row
+    /// this errand wrote, so a copy elsewhere wrote no timestamps whatever
+    /// its owner's switch said and kept that node's own budget. Found by
+    /// reading both paths side by side on 2026-12-09, not by anybody
+    /// missing a timestamp. A node older than [`LOG_SETTINGS_SINCE`] reads
+    /// past them, and the form names it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_timestamps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_budget: Option<u64>,
+    /// Since when the service is to have started afresh, in milliseconds:
+    /// a copy started before this is replaced.
+    ///
+    /// A deployment leaves alone a copy that already runs what this says,
+    /// which is what lets it be said twice. So "start it again" is said
+    /// here, as desired state — the way [`Manage`] says a release — and
+    /// reaches every node holding a copy. Deploy used to restart the
+    /// copies on the owner and tell nobody else. A node older than this
+    /// field deploys at every instruction that arrives, and so restarts
+    /// too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afresh_since: Option<i64>,
 }
 
 /// One directory a [`Host`] copy keeps, as the owner declared it.
@@ -471,6 +497,14 @@ pub fn reads_allowlists(version: Option<&str>) -> bool {
 /// unknown version taken for one that cannot, for the reason above.
 pub fn knows_valkey(version: Option<&str>) -> bool {
     at_least(version, VALKEY_SINCE)
+}
+
+/// The first release that reads [`Host::log_timestamps`] and
+/// [`Host::log_budget`]. It has to be the version this ships in.
+pub const LOG_SETTINGS_SINCE: &str = "0.50.0";
+
+pub fn keeps_log_settings(version: Option<&str>) -> bool {
+    at_least(version, LOG_SETTINGS_SINCE)
 }
 
 /// The first release that runs [`Host::entrypoint`] and [`Host::command`].

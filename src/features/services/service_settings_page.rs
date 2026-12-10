@@ -192,7 +192,9 @@ pub enum Panel {
         /// command whatever this one says.
         ignored_by: Vec<String>,
     },
-    Logs,
+    Logs {
+        ignored_by: Vec<String>,
+    },
     Access {
         allowlist: Allowlist,
         admitted: Allowlist,
@@ -462,7 +464,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                     </form>
                 </section>
             }
-            Panel::Logs => {
+            Panel::Logs { ignored_by } => {
                 <section class="stack" id="logs">
                     <p class="card-label">(t("Logs"))</p>
                     (wabot::ui::hypertext::island_bare("fields", rsx! {
@@ -484,6 +486,10 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                             <li>(t("Lines it cannot write are lost."))</li>
                         </ul>
                         <p class="field-hint">(t("Applies at the next deployment."))</p>
+                        @if !ignored_by.is_empty() {
+                            <p class="note">(t("Too old to read this, and keeping their own log settings until updated to "))(crate::infra::network::errand::LOG_SETTINGS_SINCE)
+                                 (t(" or later: "))<span class="mono">(ignored_by.join(", "))</span></p>
+                        }
 
                         <label for="log_budget">(t("Keep at most"))</label>
                         <input id="log_budget" name="log_budget" type="text" autocomplete="off"

@@ -7,7 +7,6 @@ use crate::domain::entities::service::Service;
 use crate::infra::deploy::quotas;
 use crate::infra::deploy::Deployer;
 use crate::infra::repositories::replicas;
-use wabot::prelude::Container;
 
 /// Where copies added by the count control go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +27,6 @@ pub enum Placement {
 pub struct On<'a> {
     pub database: &'a SqliteDatabase,
     pub deployer: &'a Deployer,
-    pub container: &'a Container,
 }
 
 /// Where a service's copies run, and how many there are.
@@ -43,7 +41,6 @@ pub struct SetServicePlacement<'a> {
     pub replicas: &'a str,
     /// `ANYWHERE`, empty for here, or a node id.
     pub on: &'a str,
-    pub by: &'a str,
 }
 
 impl SetServicePlacement<'_> {
@@ -144,7 +141,7 @@ impl SetServicePlacement<'_> {
             }
             _ if !adds => Placement::Named(None),
             node => {
-                room_on(database, deployer, self.service, node).await?;
+                agreed(database, self.service, node).await?;
                 if keeps {
                     keeps_volumes_on(database, node).await?;
                 }
@@ -153,7 +150,26 @@ impl SetServicePlacement<'_> {
         };
         for (_, node) in &moves {
             if let Some(node) = node {
-                room_on(database, deployer, self.service, node).await?;
+                agreed(database, self.service, node).await?;
+            }
+        }
+        for (node, copies) in left_holding_more(&placements, &moves, wanted, &placement) {
+            let row = match &node {
+                Some(id) => crate::infra::network::find(database, id)
+                    .await
+                    .map_err(|error| error.to_string())?,
+                None => None,
+            };
+            if let Some(reason) = deployer
+                .room_on(
+                    row.as_ref(),
+                    self.service,
+                    self.service.memory_limit,
+                    copies,
+                )
+                .await
+            {
+                return Err(reason);
             }
         }
 
@@ -213,28 +229,93 @@ impl SetServicePlacement<'_> {
         .await?;
         touched.extend(added);
 
-        dispatch(on, self.project, self.service, self.by, touched).await
+        on.deployer
+            .placed(self.project, self.service, &touched)
+            .await;
+        Ok(())
     }
 }
 
-async fn room_on(
-    database: &SqliteDatabase,
-    deployer: &Deployer,
-    service: &Service,
-    node: &str,
-) -> Result<(), String> {
+/// Every node that would hold more copies once the whole submit is done,
+/// with how many: the moves, then the copies dropped, then the ones added
+/// to a named node. `None` is this node.
+///
+/// Asked per node rather than per copy. One question per move refused what
+/// fitted — a copy moved to a node the same submit took another off — and
+/// admitted what did not: two copies moved to one node asked once each and
+/// both passed. A copy placed anywhere is not counted here: the planner
+/// asks for each as it chooses.
+fn left_holding_more(
+    placements: &[crate::domain::entities::replica::Replica],
+    moves: &[(&crate::domain::entities::replica::Replica, Option<String>)],
+    wanted: u32,
+    placement: &Placement,
+) -> Vec<(Option<String>, u64)> {
+    let count = |copies: &[(u32, bool, Option<String>)]| {
+        let mut held: std::collections::BTreeMap<Option<String>, u64> = Default::default();
+        for (_, evicted, node) in copies {
+            if !evicted {
+                *held.entry(node.clone()).or_default() += 1;
+            }
+        }
+        held
+    };
+    let now: Vec<(u32, bool, Option<String>)> = placements
+        .iter()
+        .map(|copy| (copy.slot, copy.evicted(), copy.node_id.clone()))
+        .collect();
+    let before = count(&now);
+
+    // A move clears an eviction: the copy is being put somewhere it may
+    // run.
+    let mut after: Vec<(u32, bool, Option<String>)> = placements
+        .iter()
+        .map(
+            |copy| match moves.iter().find(|(moved, _)| moved.id == copy.id) {
+                Some((_, to)) => (copy.slot, false, to.clone()),
+                None => (copy.slot, copy.evicted(), copy.node_id.clone()),
+            },
+        )
+        .collect();
+    // Dropped in the order `resize` drops them: the evicted, then the
+    // highest slots.
+    after.sort_by_key(|(slot, evicted, _)| (*evicted, *slot));
+    after.truncate((wanted as usize).min(after.len()));
+    if let Placement::Named(node) = placement {
+        for _ in after.len()..wanted as usize {
+            after.push((0, false, node.clone()));
+        }
+    }
+
+    count(&after)
+        .into_iter()
+        .filter(|(node, copies)| *copies > before.get(node).copied().unwrap_or(0))
+        .collect()
+}
+
+/// A node that exists and has agreed to run this for this node.
+///
+/// The instruction is sent only to a node that agreed, so a copy put on
+/// one that has not would wait for a word that never leaves.
+async fn agreed(database: &SqliteDatabase, service: &Service, node: &str) -> Result<(), String> {
     let Some(row) = crate::infra::network::find(database, node)
         .await
         .map_err(|error| error.to_string())?
     else {
         return Err("no such node".into());
     };
-    match deployer
-        .room_for_one_more(Some(&row), service.memory_limit)
-        .await
-    {
-        Some(reason) => Err(reason),
-        None => Ok(()),
+    let agreed =
+        crate::infra::network::candidates_for(database, service.kind.placement_capability())
+            .await
+            .map_err(|error| error.to_string())?
+            .iter()
+            .any(|candidate| candidate.id == row.id);
+    match agreed {
+        true => Ok(()),
+        false => Err(format!(
+            "{} has not agreed to run this for this node",
+            row.name
+        )),
     }
 }
 
@@ -402,213 +483,6 @@ async fn resize(
     )
 }
 
-/// Ask every node holding a replica of this service to run it, and
-/// deploy the ones that are here.
-///
-/// Convergent on both sides: a `host` errand sent twice points one
-/// service at one image there, and a local deploy is the deploy the
-/// button already queues.
-async fn dispatch(
-    on: On<'_>,
-    project: &Project,
-    service: &Service,
-    by: &str,
-    touched: BTreeSet<String>,
-) -> Result<(), String> {
-    let (database, deployer, container) = (on.database, on.deployer, on.container);
-    let placements = crate::infra::repositories::replicas::of_service(database, &service.id)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    // Every node that holds a replica *or has just stopped holding
-    // one*. The second half is why the set is passed in: a node
-    // losing its last copy is exactly the one nothing points at any
-    // more, and it is the one that most needs telling.
-    let mut continue_managed = false;
-    let touched_all = touched.clone();
-    // The digest, not the tag: a node pulls a tag once, and what it
-    // pulled stays what that name means there — see `Deployer::deploy`.
-    let released = deployer.released(service).await;
-    for node_id in touched {
-        // Every slot that node holds, in the service's numbering:
-        // a node running two copies is told about both in one
-        // errand rather than being sent the same instruction twice
-        // with no way to tell the copies apart.
-        //
-        // An **empty** list is a real instruction, not a reason to
-        // skip: it says "you run none of this now", which is how a
-        // node finds out that its last replica went home.
-        let slots: Vec<u32> = placements
-            .iter()
-            .filter(|replica| replica.node_id.as_deref() == Some(node_id.as_str()))
-            .filter(|replica| !replica.evicted())
-            .map(|replica| replica.slot)
-            .collect();
-
-        // A managed database is **not** sent this way. A `host`
-        // errand says "run this image here", and a receiving node
-        // obeying it starts a Postgres with no volume, no engine
-        // row and no TLS — initialising into a layer thrown away at
-        // the next deployment, and looking like it worked. Its own
-        // errand carries the rest, and `crate::infra::deploy::standbys::dispatch` queues
-        // it after the primary deploys, which is when the address it
-        // has to carry exists.
-        //
-        // Found on a node: the placement page sent both, and the
-        // database errand only won because it happened to arrive
-        // second and is convergent.
-        if service.kind.is_managed() {
-            continue_managed = true;
-            continue;
-        }
-        if let Err(error) = send_there(database, project, &released, &node_id, by, slots).await {
-            // Reported and not fatal: the other placements are
-            // still worth making, and the page shows a replica
-            // nobody has answered for.
-            tracing::warn!(node = %node_id, %error, "could not queue a host errand");
-        }
-    }
-
-    // A database's own errand, including to the nodes that just lost
-    // their last copy — the `host` path above uses `touched` for
-    // exactly that and this one had no equivalent, so a database
-    // reduced from three copies to one left a Postgres running on the
-    // other machine with nothing pointing at it.
-    if continue_managed {
-        deployer
-            .dispatch_standbys_including(service, &touched_all)
-            .await;
-    }
-
-    if placements.iter().any(|replica| replica.is_here()) {
-        enqueue(container, &service.id, None).await;
-    } else {
-        // Nothing here to deploy, and the routes are wrong anyway:
-        // a service whose last copy just left this node has a name
-        // pointing at a container that is gone. The deployment is
-        // what usually recomputes them, so with no deployment to
-        // queue this has to say so itself — otherwise the name
-        // proxies to an address nothing answers on, silently.
-        deployer.sync_routes().await;
-    }
-
-    dispatch_edges(deployer, service, &placements).await?;
-    Ok(())
-}
-
-/// One `host` errand, with a credential for this node's registry.
-async fn send_there(
-    database: &SqliteDatabase,
-    project: &crate::domain::entities::project::Project,
-    service: &Service,
-    node_id: &str,
-    by: &str,
-    slots: Vec<u32>,
-) -> Result<(), String> {
-    let Some(registry) =
-        crate::domain::values::image_reference::ImageReference::parse(&service.image)
-            .ok()
-            .and_then(|r| r.host())
-    else {
-        return Err(
-            "that image does not name a registry, so there is nothing to pull it from".into(),
-        );
-    };
-
-    // A token for **this node's** registry, and only when the image
-    // is in it.
-    //
-    // The registry in the reference used to be sent a credential
-    // whatever it was, which for `docker.io/library/postgres` means
-    // handing a wabot push token to Docker Hub. It never happened
-    // because nobody had placed a public image on another node —
-    // and that is the ordinary case for a database, so it would
-    // have.
-    //
-    // No credential is the honest payload for a registry that
-    // serves anybody: the far node pulls anonymously, which is what
-    // it would do with a credential Docker Hub does not know.
-    let secret = match crate::infra::registry::answers_as(database, &registry).await {
-        true => Some(
-            crate::infra::repositories::tokens::create(
-                database,
-                &project.id,
-                &crate::domain::entities::push_token::PushToken::name_for_node(node_id),
-                Some(by),
-            )
-            .await
-            .map_err(|error| error.to_string())?
-            .1,
-        ),
-        false => None,
-    };
-
-    let ports = crate::infra::repositories::ports::of_service(database, &service.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    let kept = crate::infra::repositories::volumes::of_service(database, &service.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    let payload = serde_json::to_value(crate::infra::network::errand::Host {
-        project: project.name.clone(),
-        service: service.name.clone(),
-        image: service.image.clone(),
-        registry,
-        // Both or neither: a username with no secret is a
-        // credential that cannot authenticate, and the collector
-        // reads the pair.
-        username: secret.as_ref().map(|_| "errand".to_string()),
-        secret,
-        env: crate::infra::repositories::env_groups::environment(database, service)
-            .await
-            .map_err(|error| error.to_string())?,
-        // The ports something outside that node reaches, so it has each
-        // of them to bind on its overlay address. Left empty when none
-        // has a name or is published: nothing would reach that service
-        // anyway, so a port there would be one nobody asked for.
-        port: ports
-            .iter()
-            .find(|port| port.hostname.is_some())
-            .map(|port| port.container_port),
-        ports: ports
-            .iter()
-            .filter(|port| port.reached_from_elsewhere())
-            .map(|port| port.container_port)
-            .collect(),
-        slots,
-        // Placing a copy is asking for it to run. Whether the service
-        // stays running afterwards travels on its own, derived from
-        // the row — see `Deployer::tell_holders`.
-        running: true,
-        // The ceilings it runs under. Sent from the first
-        // instruction rather than left for the derived pass to
-        // correct, so the copy is never started once without them.
-        memory_limit: service.memory_limit,
-        cpu_millicores: service.cpu_millicores,
-        disk_limit: service.disk_limit,
-        entrypoint: service
-            .entrypoint
-            .as_ref()
-            .map(|line| line.words().to_vec()),
-        command: service.command.as_ref().map(|line| line.words().to_vec()),
-        volumes: kept
-            .iter()
-            .map(crate::infra::network::errand::KeptVolume::from)
-            .collect(),
-    })
-    .map_err(|error| error.to_string())?;
-
-    crate::infra::network::errand::queue(
-        database,
-        node_id,
-        crate::infra::network::errand::Kind::Host,
-        &payload,
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
-}
-
 /// Tell every node serving a name where its replicas are now.
 ///
 /// Sent whenever the placement changes, because that is when the
@@ -647,11 +521,91 @@ pub(crate) async fn dispatch_edges(
     Ok(())
 }
 
-async fn enqueue(container: &Container, service_id: &str, release_id: Option<&str>) {
-    let command = crate::infra::deploy::jobs::DeployService::new(service_id, release_id);
-    if let Err(error) = wabot::async_jobs::run_command(container, &command).await {
-        // Nothing else can report this: there is no job to carry the
-        // reason, because making one is what failed.
-        tracing::error!(%service_id, %error, "could not queue a deployment");
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::entities::replica::Replica;
+
+    fn copy(slot: u32, node: Option<&str>) -> Replica {
+        Replica {
+            id: format!("rep-{slot}"),
+            service_id: "svc".into(),
+            node_id: node.map(str::to_string),
+            slot,
+            address: None,
+            overlay_port: None,
+            overlay_ports: Default::default(),
+            last_error: None,
+            evicted_at: None,
+            reserved_host: None,
+            memory_bytes: None,
+            disk_bytes: None,
+            cpu_millicores: None,
+            following: None,
+            wal_held: None,
+            placed_by: None,
+            placed_note: None,
+        }
+    }
+
+    fn far() -> Option<String> {
+        Some("nd-far".to_string())
+    }
+
+    /// One question per move refused this: the node asked for "one more"
+    /// was the one the same submit took a copy off.
+    #[test]
+    fn two_copies_changing_places_ask_nothing_of_either_node() {
+        let placements = [copy(1, None), copy(2, Some("nd-far"))];
+        let moves = [(&placements[0], far()), (&placements[1], None)];
+
+        assert!(left_holding_more(&placements, &moves, 2, &Placement::Named(None)).is_empty());
+    }
+
+    /// And admitted this: each asked for one more, and each fitted.
+    #[test]
+    fn two_copies_moved_to_one_node_are_asked_for_together() {
+        let placements = [copy(1, None), copy(2, None)];
+        let moves = [(&placements[0], far()), (&placements[1], far())];
+
+        assert_eq!(
+            left_holding_more(&placements, &moves, 2, &Placement::Named(None)),
+            vec![(far(), 2)]
+        );
+    }
+
+    /// Neither was asked about at all: only a copy sent to another node
+    /// was.
+    #[test]
+    fn a_copy_brought_home_and_a_copy_added_here_are_asked_of_this_node() {
+        let placements = [copy(1, Some("nd-far"))];
+        let home = [(&placements[0], None)];
+        assert_eq!(
+            left_holding_more(&placements, &home, 1, &Placement::Named(None)),
+            vec![(None, 1)]
+        );
+
+        let here = [copy(1, None)];
+        assert_eq!(
+            left_holding_more(&here, &[], 3, &Placement::Named(None)),
+            vec![(None, 3)]
+        );
+        assert_eq!(
+            left_holding_more(&here, &[], 3, &Placement::Named(far())),
+            vec![(far(), 2)]
+        );
+    }
+
+    /// The copies that go are the ones `resize` takes: the highest slots.
+    /// A node that keeps what it had is asked nothing.
+    #[test]
+    fn dropping_copies_asks_nothing() {
+        let placements = [
+            copy(1, None),
+            copy(2, Some("nd-far")),
+            copy(3, Some("nd-far")),
+        ];
+
+        assert!(left_holding_more(&placements, &[], 1, &Placement::Named(None)).is_empty());
     }
 }

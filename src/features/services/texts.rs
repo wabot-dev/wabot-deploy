@@ -168,6 +168,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Timestamp every line, and mark which stream it came from", "Poner estampa de tiempo en cada línea, y marcar de qué flujo viene"),
     ("To", "A"),
     ("To move a copy, change the node in its row.", "Para mover una copia, cambia el nodo en su fila."),
+    ("Too old to read this, and keeping their own log settings until updated to ", "Muy antiguos para leer esto; mantienen sus propios ajustes de logs hasta actualizarse a "),
     ("Too old to read this, and running the image's own command until updated to ", "Muy antiguos para leer esto; ejecutan el comando de la imagen hasta actualizarse a "),
     ("Variables several services share go in ", "Las variables que comparten varios servicios van en "),
     ("Volumes", "Volúmenes"),

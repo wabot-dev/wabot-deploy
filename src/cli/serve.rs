@@ -124,7 +124,8 @@ pub async fn run(config: Config) -> anyhow::Result<i32> {
         deployer: Arc::new(
             crate::infra::deploy::Deployer::new(database.clone(), &config)
                 .with_routes(routes.clone())
-                .with_certificates(wake.clone()),
+                .with_certificates(wake.clone())
+                .with_jobs(container.clone()),
         ),
     });
     crate::web::registry_rest_controller::register(&container, registry_state);
@@ -159,7 +160,8 @@ pub async fn run(config: Config) -> anyhow::Result<i32> {
     let deployer = Arc::new(
         crate::infra::deploy::Deployer::new(database.clone(), &config)
             .with_routes(routes)
-            .with_certificates(wake.clone()),
+            .with_certificates(wake.clone())
+            .with_jobs(container.clone()),
     );
     // The job handler resolves this one rather than building a third.
     container.register_instance::<crate::infra::deploy::Deployer>(deployer.clone());

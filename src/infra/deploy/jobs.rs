@@ -69,6 +69,11 @@ pub struct DeployService {
     /// job queued by a version without it.
     #[serde(default)]
     pub asked_at: Option<i64>,
+    /// Whether every copy is to start again, though nothing about it
+    /// changed: the Deploy button. A deployment otherwise leaves a copy
+    /// that already runs what was asked.
+    #[serde(default)]
+    pub afresh: bool,
 }
 
 impl DeployService {
@@ -77,6 +82,14 @@ impl DeployService {
             service_id: service_id.to_string(),
             release_id: release_id.map(str::to_string),
             asked_at: Some(crate::infra::clock::distinct_now_ms()),
+            afresh: false,
+        }
+    }
+
+    pub fn afresh(service_id: &str) -> Self {
+        Self {
+            afresh: true,
+            ..Self::new(service_id, None)
         }
     }
 }
@@ -138,6 +151,16 @@ impl DeployHandler {
         // it tells those nodes to run it. This returned before reaching it,
         // so Deploy on the owner did nothing for a service placed entirely
         // elsewhere (Jorge, `nubo-testing` on node-0, 2026-11-14).
+        // Written on the row, so that every node holding a copy is told
+        // the same thing by the instruction built from it. When it was
+        // asked, not now: a retry of this job asks for nothing newer.
+        if data.afresh && service.is_ours() {
+            let at = data.asked_at.unwrap_or_else(crate::infra::clock::now_ms);
+            services::set_afresh_at(&self.database, &service.id, at)
+                .await
+                .map_err(|error| AsyncError::Handler(error.to_string()))?;
+        }
+
         let nothing_here = replicas::here_for(&self.database, &service.id)
             .await
             .map_err(|error| AsyncError::Handler(error.to_string()))?
@@ -296,6 +319,49 @@ mod tests {
                 .desired_state,
             DesiredState::Running
         );
+    }
+
+    /// Deploy restarted the copies on its own node and told nobody else:
+    /// the instruction had not changed, so nothing was sent. Seen in
+    /// wabot-dev's log of 2026-12-02, six times for a service whose one
+    /// copy ran on wabot-dev-2. Starting again is something the
+    /// instruction says now, and a deployment that asks for nothing new
+    /// still says nothing.
+    #[tokio::test]
+    async fn deploy_asks_the_copies_elsewhere_to_start_again_and_a_deployment_does_not() {
+        let (database, _, service) = super::super::tests::placed_elsewhere().await;
+        let database = Arc::new(database);
+        let handler = DeployHandler {
+            deployer: Arc::new(super::super::Deployer::new(
+                database.clone(),
+                &crate::infra::config::Config::default(),
+            )),
+            database: database.clone(),
+            container: Container::new(),
+        };
+        let told = || async {
+            crate::infra::network::errand::waiting(&database, "nd-far")
+                .await
+                .expect("errands")
+        };
+
+        handler
+            .handle(DeployService::new(&service.id, None))
+            .await
+            .expect("deployed");
+        handler
+            .handle(DeployService::new(&service.id, None))
+            .await
+            .expect("deployed");
+        assert_eq!(told().await.len(), 1, "the same thing, said once");
+        assert!(told().await[0].payload.get("afresh_since").is_none());
+
+        let pressed = DeployService::afresh(&service.id);
+        let at = pressed.asked_at.expect("when");
+        handler.handle(pressed).await.expect("deployed");
+        let said = told().await;
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[1].payload["afresh_since"], serde_json::json!(at));
     }
 
     /// A deployment that failed is tried again 15 and 60 seconds later,

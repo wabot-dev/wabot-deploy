@@ -899,29 +899,12 @@ impl ServiceUiController {
             Tab::Image => {
                 let registry =
                     crate::infra::registry::name_of(&self.state.database, &project).await;
-                let holders: Vec<String> = crate::infra::repositories::replicas::of_service(
-                    &self.state.database,
-                    &service.id,
-                )
-                .await?
-                .into_iter()
-                .filter(|replica| !replica.evicted())
-                .filter_map(|replica| replica.node_id)
-                .collect();
-                let mut ignored_by: Vec<String> = Vec::new();
-                if !holders.is_empty() {
-                    for node in crate::infra::network::all(&self.state.database).await? {
-                        if !node.is_self
-                            && holders.contains(&node.id)
-                            && !crate::infra::network::errand::runs_chosen_commands(
-                                node.version.as_deref(),
-                            )
-                            && !ignored_by.contains(&node.name)
-                        {
-                            ignored_by.push(node.name);
-                        }
-                    }
-                }
+                let ignored_by = self
+                    .holders_older_than(
+                        &service,
+                        crate::infra::network::errand::runs_chosen_commands,
+                    )
+                    .await?;
                 Panel::Image {
                     push: crate::features::services::service_push_component::push(
                         &service,
@@ -932,7 +915,11 @@ impl ServiceUiController {
                     ignored_by,
                 }
             }
-            Tab::Logs => Panel::Logs,
+            Tab::Logs => Panel::Logs {
+                ignored_by: self
+                    .holders_older_than(&service, crate::infra::network::errand::keeps_log_settings)
+                    .await?,
+            },
             Tab::Access => {
                 let door = crate::domain::values::allowlist::Door::Service(service.id.clone());
                 let allowlist =
@@ -1174,5 +1161,37 @@ impl ServiceUiController {
         });
 
         Ok(frame.render(body).into_view().into())
+    }
+}
+
+impl ServiceUiController {
+    /// The nodes holding a copy of this service that are too old to read
+    /// something its instruction carries, by name, for the form to say.
+    async fn holders_older_than(
+        &self,
+        service: &crate::domain::entities::service::Service,
+        reads: fn(Option<&str>) -> bool,
+    ) -> UiResult<Vec<String>> {
+        let holders: Vec<String> =
+            crate::infra::repositories::replicas::of_service(&self.state.database, &service.id)
+                .await?
+                .into_iter()
+                .filter(|replica| !replica.evicted())
+                .filter_map(|replica| replica.node_id)
+                .collect();
+        let mut older: Vec<String> = Vec::new();
+        if holders.is_empty() {
+            return Ok(older);
+        }
+        for node in crate::infra::network::all(&self.state.database).await? {
+            if !node.is_self
+                && holders.contains(&node.id)
+                && !reads(node.version.as_deref())
+                && !older.contains(&node.name)
+            {
+                older.push(node.name);
+            }
+        }
+        Ok(older)
     }
 }

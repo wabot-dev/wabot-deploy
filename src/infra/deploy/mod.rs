@@ -25,7 +25,9 @@ pub mod dns;
 pub mod edge_withdrawals;
 pub mod egress;
 pub mod forwards;
+pub mod hold;
 pub mod hosts;
+pub mod instruction;
 pub mod jobs;
 pub mod logs;
 mod measure;
@@ -51,13 +53,13 @@ use crate::domain::entities::project::Project;
 use crate::domain::entities::release::Release;
 use crate::domain::entities::replica::Replica;
 use crate::domain::policies::{mysql, postgres, valkey};
+use crate::infra::network::errand;
 use crate::infra::repositories::databases;
 use crate::infra::repositories::ports;
 use crate::infra::repositories::releases;
 use crate::infra::repositories::replicas;
 
 use crate::domain::entities::service::{DesiredState, Kind, Service};
-use crate::domain::entities::volume::Volume;
 use crate::domain::errors::PlatformError;
 use crate::infra::repositories::services;
 use crate::infra::repositories::volumes;
@@ -149,6 +151,9 @@ pub struct Deployer {
     routes: Option<Arc<crate::infra::edge::routes::RouteTable>>,
     /// How to tell the certificate loop that a hostname appeared.
     certificates: Option<Arc<crate::infra::edge::acme::Wake>>,
+    /// Where this node's own deployments are queued. `None` where nothing
+    /// runs jobs, and then a change of placement queues none.
+    jobs: Option<wabot::prelude::Container>,
 }
 
 /// What an instruction to a node holding copies says about the placement.
@@ -396,7 +401,13 @@ impl Deployer {
             config: config.clone(),
             routes: None,
             certificates: None,
+            jobs: None,
         }
+    }
+
+    pub fn with_jobs(mut self, container: wabot::prelude::Container) -> Self {
+        self.jobs = Some(container);
+        self
     }
 
     /// What this node is configured with — the data directory, mainly, for
@@ -873,7 +884,14 @@ impl Deployer {
         // `nubo-testing:latest` on every start, and the copy came up older
         // than the release node-0 was on (Jorge, 2026-11-16).
         let released = self.released(service).await;
-        let service = &released;
+        // What the copies here are started from, which is what every other
+        // node holding one is told. `None` for a managed engine.
+        let said = self.instruction_here(project, &released).await?;
+        let wanted = match &said {
+            Some(said) => instruction::instructed(&released, said),
+            None => released,
+        };
+        let service = &wanted;
 
         let mine = self.mine(service).await?;
         let Some(first) = mine.first().cloned() else {
@@ -895,8 +913,25 @@ impl Deployer {
         let mut first_address = None;
         let mut failure = None;
         let mut stopped = false;
+        let mut left = false;
         for replica in &mine {
-            match self.deploy_one(project, service, replica).await {
+            // A copy that already runs what was said is left as it is,
+            // which is what lets an instruction be said twice. Starting it
+            // again is something the instruction says: `afresh_since`.
+            if said.is_some() && self.runs_what_was_said(project, service, replica).await {
+                left = true;
+                if replica.id == first.id {
+                    first_address = replica
+                        .address
+                        .as_deref()
+                        .and_then(|address| address.parse().ok());
+                }
+                continue;
+            }
+            match self
+                .deploy_one(project, service, replica, said.as_ref())
+                .await
+            {
                 Ok(Some(address)) if replica.id == first.id => first_address = Some(address),
                 Ok(Some(_)) => {}
                 Ok(None) => stopped = true,
@@ -928,7 +963,7 @@ impl Deployer {
         match (first_address, failure) {
             (Some(address), _) => Ok(Some(address)),
             (None, Some(error)) => Err(error),
-            (None, None) if stopped => Ok(None),
+            (None, None) if stopped || left => Ok(None),
             (None, None) => Err(DeployError::Refused(format!(
                 "{} did not start anywhere",
                 service.slug
@@ -946,8 +981,9 @@ impl Deployer {
         project: &Project,
         service: &Service,
         replica: &Replica,
+        said: Option<&errand::Host>,
     ) -> DeployResult<Option<Ipv4Addr>> {
-        let result = self.try_deploy(project, service, replica).await;
+        let result = self.try_deploy(project, service, replica, said).await;
 
         match &result {
             Ok(address) => {
@@ -1161,6 +1197,60 @@ impl Deployer {
             .is_none_or(|now| now.desired_state == DesiredState::Stopped))
     }
 
+    /// The instruction this node starts a plain service's copies from: the
+    /// one it builds for a service of its own, and the one another node
+    /// sent for a service held for it. A copy held since before
+    /// instructions were kept has none, and its rows say as much as the
+    /// instruction that wrote them did.
+    ///
+    /// `None` for a managed engine, still started from its rows
+    /// (`docs/network.md`, phase 15).
+    async fn instruction_here(
+        &self,
+        project: &Project,
+        service: &Service,
+    ) -> DeployResult<Option<errand::Host>> {
+        if service.kind.is_managed() {
+            return Ok(None);
+        }
+        if !service.is_ours() {
+            let kept = services::held(&self.database, &service.id)
+                .await?
+                .and_then(|kept| serde_json::from_str::<errand::Host>(&kept).ok());
+            if let Some(kept) = kept {
+                return Ok(Some(kept));
+            }
+        }
+        Ok(Some(self.said(project, service).await?))
+    }
+
+    /// Whether this copy already runs what its instruction says.
+    ///
+    /// A container with no label was started before there was one, and a
+    /// deployment replaces it as every deployment used to.
+    async fn runs_what_was_said(
+        &self,
+        project: &Project,
+        service: &Service,
+        replica: &Replica,
+    ) -> bool {
+        if !matches!(
+            self.observe(project, service, replica).await,
+            Observed::Running { .. }
+        ) {
+            return false;
+        }
+        let Ok(client) = Containerd::connect().await else {
+            return false;
+        };
+        let id = replica.container_id(&project.slug, &service.slug);
+        let labelled = matches!(
+            containers::labels(&client, &id).await,
+            Ok(Some(labels)) if labels.contains_key(instruction::LABEL)
+        );
+        labelled && self.started_as_asked(project, service, replica).await
+    }
+
     /// The copies of a service this node is the one running.
     async fn mine(&self, service: &Service) -> DeployResult<Vec<Replica>> {
         Ok(replicas::of_service(&self.database, &service.id)
@@ -1286,6 +1376,7 @@ impl Deployer {
         project: &Project,
         service: &Service,
         replica: &Replica,
+        said: Option<&errand::Host>,
     ) -> DeployResult<Option<Ipv4Addr>> {
         let client = Containerd::connect().await?;
         let id = replica.container_id(&project.slug, &service.slug);
@@ -1335,7 +1426,18 @@ impl Deployer {
         // down on a failure: a bind of a directory that is not there
         // fails inside the shim, where the message is about a mount
         // rather than about the directory nobody created.
-        let declared = volumes::of_service(&self.database, &service.id).await?;
+        let declared: Vec<(String, String)> = match said {
+            Some(said) => said
+                .volumes
+                .iter()
+                .map(|kept| (kept.name.clone(), kept.path.clone()))
+                .collect(),
+            None => volumes::of_service(&self.database, &service.id)
+                .await?
+                .into_iter()
+                .map(|volume| (volume.name, volume.path))
+                .collect(),
+        };
         let mut mounts = self.mounts_for(&id, &declared)?;
 
         // The names of this project. The file has to exist before the
@@ -1438,11 +1540,16 @@ impl Deployer {
         let address = network::attach(&net, &id, &published, wanted).await?;
 
         self.write_resolv_conf()?;
-        let mut env: Vec<(String, String)> =
-            crate::infra::repositories::env_groups::environment(&self.database, service)
-                .await?
-                .into_iter()
-                .collect();
+        // Said already holds its groups' variables, and a held service has
+        // no groups here to read.
+        let mut env: Vec<(String, String)> = match said {
+            Some(said) => said.env.clone(),
+            None => {
+                crate::infra::repositories::env_groups::environment(&self.database, service).await?
+            }
+        }
+        .into_iter()
+        .collect();
         // After the operator's, so the engine's own settings win. A
         // managed database's environment is the node's to write, and a
         // `POSTGRES_PASSWORD` from anywhere else is one the console
@@ -1491,7 +1598,10 @@ impl Deployer {
                         false => String::new(),
                     },
                 ),
-            ]),
+            ])
+            .into_iter()
+            .chain(said.map(|said| (instruction::LABEL.to_string(), instruction::digest(said))))
+            .collect(),
             shm_size: prepared.as_ref().and_then(|prepared| prepared.shm_size),
             cgroups_path: None,
         };
@@ -1752,6 +1862,18 @@ impl Deployer {
             Ok(None) | Err(_) => return true,
         };
 
+        // A container from before the label carries none and is left as it
+        // is, so the release that brought it recreates nothing at its first
+        // start. One started by a version that read less of its
+        // instruction is replaced: this is where a node that has just been
+        // updated takes up what it used to read past.
+        let released = self.released(service).await;
+        if let Ok(Some(said)) = self.instruction_here(project, &released).await {
+            if instruction::started(&labels, &said) == instruction::Started::Otherwise {
+                return false;
+            }
+        }
+
         // Once per container, at the first boot of a version with the guard:
         // the label names the parent, never its limits, so a later boot or
         // a changed reserve recreates nothing.
@@ -1868,55 +1990,79 @@ impl Deployer {
         service: &Service,
         memory: Option<u64>,
     ) -> Option<String> {
-        let (Ok(here), Ok(elsewhere)) = (
-            replicas::here(&self.database).await,
-            replicas::elsewhere(&self.database).await,
-        ) else {
+        let Ok(copies) = replicas::of_service(&self.database, &service.id).await else {
             return None;
         };
-        let ours = |replica: &&Replica| replica.service_id == service.id && !replica.evicted();
-        let copies_here = here.iter().filter(ours).count() as u64;
-        if copies_here > 0 {
-            let held = self.held_here(&service.id).await;
-            if let Some(refusal) =
-                self.rooms_here(held)
-                    .await
-                    .admits(memory, copies_here, "this node")
-            {
-                return Some(refusal);
-            }
+        let mut by_node: std::collections::BTreeMap<Option<&str>, u64> = Default::default();
+        for copy in copies.iter().filter(|copy| !copy.evicted()) {
+            *by_node.entry(copy.node_id.as_deref()).or_default() += 1;
         }
-        let mut nodes: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
-        for replica in elsewhere.iter().filter(ours) {
-            if let Some(node) = replica.node_id.as_deref() {
-                *nodes.entry(node).or_default() += 1;
-            }
-        }
-        for (node_id, copies) in nodes {
-            let Ok(Some(node)) = crate::infra::network::find(&self.database, node_id).await else {
-                continue;
-            };
-            let Some(capacity) = node.capacity.as_ref() else {
-                continue;
-            };
-            let held = match services::find(&self.database, &service.id).await {
-                Ok(Some(stored)) if stored.promises() => Committed {
-                    memory: stored.memory_limit.unwrap_or(0).saturating_mul(copies),
-                    cpu: stored
-                        .cpu_millicores
-                        .unwrap_or(0)
-                        .saturating_mul(u32::try_from(copies).unwrap_or(u32::MAX)),
-                    unbounded: 0,
+        for (node_id, copies) in by_node {
+            let node = match node_id {
+                None => None,
+                Some(id) => match crate::infra::network::find(&self.database, id).await {
+                    Ok(Some(node)) => Some(node),
+                    _ => continue,
                 },
-                _ => Committed::default(),
             };
-            if let Some(refusal) =
-                Rooms::reported(capacity, held).admits(memory, copies, &node.name)
-            {
+            if let Some(refusal) = self.room_on(node.as_ref(), service, memory, copies).await {
                 return Some(refusal);
             }
         }
         None
+    }
+
+    /// Whether `node` — `None` is this one — has room for `copies` copies of
+    /// this service at `memory` each, counting what it holds of it now.
+    ///
+    /// **The one question about a machine's room**, asked with what the
+    /// node would be left holding, before the rows change. A ceiling, a
+    /// start and a placement each asked in their own way, and the placement
+    /// form asked "one more" per copy it moved: two copies moved to one
+    /// node asked once each and both passed, a copy brought to this node
+    /// was not asked about at all, and neither was a copy added here.
+    ///
+    /// Of this node it is exact, from its meters. Of another it is a
+    /// forecast from what that node last reported, and that node asks the
+    /// same function again, with its own meters, when the instruction
+    /// arrives. `None` back from one that has not reported: what cannot be
+    /// measured is not enforced.
+    pub async fn room_on(
+        &self,
+        node: Option<&crate::infra::network::Node>,
+        service: &Service,
+        memory: Option<u64>,
+        copies: u64,
+    ) -> Option<String> {
+        let Some(node) = node.filter(|node| !node.is_self) else {
+            let held = self.held_here(&service.id).await;
+            return self
+                .rooms_here(held)
+                .await
+                .admits(memory, copies, "this node");
+        };
+        let capacity = node.capacity.as_ref()?;
+        let there = replicas::of_service(&self.database, &service.id)
+            .await
+            .ok()?
+            .iter()
+            .filter(|copy| !copy.evicted() && copy.node_id.as_deref() == Some(&*node.id))
+            .count();
+        let held = match services::find(&self.database, &service.id).await {
+            Ok(Some(stored)) if stored.promises() => Committed {
+                memory: stored
+                    .memory_limit
+                    .unwrap_or(0)
+                    .saturating_mul(there as u64),
+                cpu: stored
+                    .cpu_millicores
+                    .unwrap_or(0)
+                    .saturating_mul(u32::try_from(there).unwrap_or(u32::MAX)),
+                unbounded: 0,
+            },
+            _ => Committed::default(),
+        };
+        Rooms::reported(capacity, held).admits(memory, copies, &node.name)
     }
 
     /// Whether `node` can take one more copy this size — `None` or this
@@ -3032,7 +3178,20 @@ impl Deployer {
     /// Under the service's lock, which the watch already holds.
     async fn restart_copy(&self, project: &Project, service: &Service, replica: &Replica) -> bool {
         let pinned = self.released(service).await;
-        let outcome = self.deploy_one(project, &pinned, replica).await;
+        let said = match self.instruction_here(project, &pinned).await {
+            Ok(said) => said,
+            Err(error) => {
+                tracing::warn!(service = %service.slug, %error, "could not build its instruction");
+                return false;
+            }
+        };
+        let wanted = match &said {
+            Some(said) => instruction::instructed(&pinned, said),
+            None => pinned,
+        };
+        let outcome = self
+            .deploy_one(project, &wanted, replica, said.as_ref())
+            .await;
         self.sync_routes().await;
         self.dispatch_standbys(service).await;
         outcome.is_ok()
@@ -3535,11 +3694,43 @@ impl Deployer {
                 // set built from the rows — the one that most needs
                 // telling.
                 let also = std::collections::BTreeSet::from([node_id.to_string()]);
-                self.tell_holders_including(project, service, &also).await;
-                self.dispatch_standbys_including(service, &also).await;
+                self.placed(project, service, &also).await;
             }
         }
         drained
+    }
+
+    /// Say where a service's copies are now: to every node that holds one
+    /// or has just lost its last, and to this one.
+    ///
+    /// One call for whatever changed the rows. The form and the drain each
+    /// decided for themselves what a copy here needs and what a copy
+    /// elsewhere does, and the drain left out the first: a copy it brought
+    /// to this node was not started until the next deployment or boot.
+    pub async fn placed(
+        &self,
+        project: &Project,
+        service: &Service,
+        touched: &std::collections::BTreeSet<String>,
+    ) {
+        self.tell_holders_including(project, service, touched).await;
+        self.dispatch_standbys_including(service, touched).await;
+        if let Err(error) = self.tell_directory(project).await {
+            tracing::warn!(project = %project.slug, %error, "could not tell the nodes where this project runs");
+        }
+
+        let here = self.mine(service).await.is_ok_and(|mine| !mine.is_empty());
+        if let (true, Some(jobs)) = (here, &self.jobs) {
+            let command = jobs::DeployService::new(&service.id, None);
+            if let Err(error) = wabot::async_jobs::run_command(jobs, &command).await {
+                tracing::error!(service = %service.slug, %error, "could not queue a deployment");
+            }
+        }
+
+        // A service whose last copy just left this node has a name pointing
+        // at a container that is gone, and no deployment to recompute it.
+        self.tell_edges(service).await;
+        self.sync_routes().await;
     }
 
     /// The set exists for one reason: `by_node` is built from the rows, so
@@ -3796,59 +3987,14 @@ impl Deployer {
         self.tell_edges(service).await;
     }
 
-    async fn holders(
-        &self,
-        project: &Project,
-        service: &Service,
-        holding: Holding,
-        also: &std::collections::BTreeSet<String>,
-    ) {
-        if service.kind.is_managed() || !service.is_ours() {
-            return;
-        }
-        // A digest, whoever called. The boot's reconcile and a stop hand
-        // over the row, which names a tag, and a node told a tag runs
-        // whatever it first pulled under that name.
-        let released = self.released(service).await;
-        let service = &released;
-        let Some(registry) =
-            crate::domain::values::image_reference::ImageReference::parse(&service.image)
-                .ok()
-                .and_then(|r| r.host())
-        else {
-            return;
-        };
-        let (placements, ports, kept) = match (
-            replicas::of_service(&self.database, &service.id).await,
-            crate::infra::repositories::ports::of_service(&self.database, &service.id).await,
-            volumes::of_service(&self.database, &service.id).await,
-        ) {
-            (Ok(placements), Ok(ports), Ok(kept)) => (placements, ports, kept),
-            _ => {
-                tracing::warn!(service = %service.slug, "could not read who holds a copy");
-                return;
-            }
-        };
-
-        // Which node holds which slots. One instruction per node, naming
-        // every copy it holds: an errand *is* the whole of what that node
-        // runs for this service, which is what lets a copy be taken away
-        // and the far side find out.
-        let mut by_node: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
-        // Nodes to tell even with nothing to give them, which is how one
-        // learns that its last copy went home.
-        for node_id in also {
-            by_node.entry(node_id.clone()).or_default();
-        }
-        for replica in placements.iter().filter(|replica| !replica.evicted()) {
-            if let Some(node_id) = &replica.node_id {
-                by_node
-                    .entry(node_id.clone())
-                    .or_default()
-                    .push(replica.slot);
-            }
-        }
-
+    /// What every node holding a copy of this service is told, this one
+    /// included: everything but which copies, and what to pull them with.
+    ///
+    /// The one place that knows what a copy needs. `service` is already
+    /// pointed at its release, so the image is a digest.
+    async fn said(&self, project: &Project, service: &Service) -> DeployResult<errand::Host> {
+        let ports = ports::of_service(&self.database, &service.id).await?;
+        let kept = volumes::of_service(&self.database, &service.id).await?;
         // The intent comes from the row, never from the caller's copy of
         // it. `stop` writes the state and then calls this with the struct
         // it was handed, which still says `Running` — so the instruction
@@ -3870,19 +4016,99 @@ impl Deployer {
             .map_or(service.desired_state, |row| row.desired_state)
             == DesiredState::Running;
         let ceilings = fresh.as_ref().unwrap_or(service);
-        let env = match crate::infra::repositories::env_groups::environment(
-            &self.database,
-            ceilings,
-        )
-        .await
-        {
-            Ok(env) => env,
+        let env =
+            crate::infra::repositories::env_groups::environment(&self.database, ceilings).await?;
+        Ok(errand::Host {
+            project: project.name.clone(),
+            service: service.name.clone(),
+            image: service.image.clone(),
+            // Empty for an image that names none. This node still runs it;
+            // another has nowhere to pull it from, and is not told.
+            registry: crate::domain::values::image_reference::ImageReference::parse(&service.image)
+                .ok()
+                .and_then(|reference| reference.host())
+                .unwrap_or_default(),
+            username: None,
+            secret: None,
+            env,
+            port: ports
+                .iter()
+                .find(|port| port.hostname.is_some())
+                .map(|port| port.container_port),
+            ports: ports
+                .iter()
+                .filter(|port| port.reached_from_elsewhere())
+                .map(|port| port.container_port)
+                .collect(),
+            slots: Vec::new(),
+            running,
+            memory_limit: ceilings.memory_limit,
+            cpu_millicores: ceilings.cpu_millicores,
+            disk_limit: ceilings.disk_limit,
+            entrypoint: ceilings
+                .entrypoint
+                .as_ref()
+                .map(|line| line.words().to_vec()),
+            command: ceilings.command.as_ref().map(|line| line.words().to_vec()),
+            volumes: kept.iter().map(errand::KeptVolume::from).collect(),
+            log_timestamps: ceilings.log_timestamps,
+            log_budget: ceilings.log_budget,
+            afresh_since: services::afresh_at(&self.database, &service.id).await?,
+        })
+    }
+
+    async fn holders(
+        &self,
+        project: &Project,
+        service: &Service,
+        holding: Holding,
+        also: &std::collections::BTreeSet<String>,
+    ) {
+        if service.kind.is_managed() || !service.is_ours() {
+            return;
+        }
+        // A digest, whoever called. The boot's reconcile and a stop hand
+        // over the row, which names a tag, and a node told a tag runs
+        // whatever it first pulled under that name.
+        let released = self.released(service).await;
+        let service = &released;
+        let said = match self.said(project, service).await {
+            Ok(said) => said,
             Err(error) => {
-                tracing::warn!(%error, service = %service.slug, "could not read its environment");
+                tracing::warn!(%error, service = %service.slug, "could not build its instruction");
                 return;
             }
         };
+        // Nothing to pull it from is nothing another node can run.
+        if said.registry.is_empty() {
+            return;
+        }
+        let registry = said.registry.clone();
+        let Ok(placements) = replicas::of_service(&self.database, &service.id).await else {
+            tracing::warn!(service = %service.slug, "could not read who holds a copy");
+            return;
+        };
 
+        // Which node holds which slots. One instruction per node, naming
+        // every copy it holds: an errand *is* the whole of what that node
+        // runs for this service, which is what lets a copy be taken away
+        // and the far side find out.
+        let mut by_node: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
+        // Nodes to tell even with nothing to give them, which is how one
+        // learns that its last copy went home.
+        for node_id in also {
+            by_node.entry(node_id.clone()).or_default();
+        }
+        for replica in placements.iter().filter(|replica| !replica.evicted()) {
+            if let Some(node_id) = &replica.node_id {
+                by_node
+                    .entry(node_id.clone())
+                    .or_default()
+                    .push(replica.slot);
+            }
+        }
+
+        let running = said.running;
         let ours = crate::infra::registry::answers_as(&self.database, &registry).await;
 
         // Worked out once rather than per row, through the same function
@@ -3918,36 +4144,9 @@ impl Deployer {
 
             let pulls = running && !slots.is_empty();
             let mut payload = match serde_json::to_value(crate::infra::network::errand::Host {
-                project: project.name.clone(),
-                service: service.name.clone(),
-                image: service.image.clone(),
-                registry: registry.clone(),
-                username: None,
-                secret: None,
-                env: env.clone(),
-                port: ports
-                    .iter()
-                    .find(|port| port.hostname.is_some())
-                    .map(|port| port.container_port),
-                ports: ports
-                    .iter()
-                    .filter(|port| port.reached_from_elsewhere())
-                    .map(|port| port.container_port)
-                    .collect(),
                 slots,
                 running,
-                memory_limit: ceilings.memory_limit,
-                cpu_millicores: ceilings.cpu_millicores,
-                disk_limit: ceilings.disk_limit,
-                entrypoint: ceilings
-                    .entrypoint
-                    .as_ref()
-                    .map(|line| line.words().to_vec()),
-                command: ceilings.command.as_ref().map(|line| line.words().to_vec()),
-                volumes: kept
-                    .iter()
-                    .map(crate::infra::network::errand::KeptVolume::from)
-                    .collect(),
+                ..said.clone()
             }) {
                 Ok(payload) => payload,
                 Err(error) => {
@@ -3990,22 +4189,27 @@ impl Deployer {
                 }
             }
 
-            match crate::infra::network::errand::queue_about(
+            // Asked again inside the write. The question above is what
+            // spares a token; this is what keeps two callers from both
+            // finding nothing said and both saying it — a placement and the
+            // deployment it queues do exactly that.
+            match crate::infra::network::errand::queue_if_changed(
                 &self.database,
                 &node_id,
                 kind,
-                Some(&subject),
+                &subject,
                 &payload,
             )
             .await
             {
-                Ok(_) => tracing::info!(
+                Ok(Some(_)) => tracing::info!(
                     service = %service.slug,
                     node = %node_id,
                     running,
                     letting_go = holding == Holding::LetGo,
                     "told a node what it holds for this service"
                 ),
+                Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(%error, node = %node_id, "could not queue a placement")
                 }
@@ -5476,15 +5680,18 @@ impl Deployer {
     /// directories — the rule `platform::volumes` exists to hold, and
     /// the one that stops two database servers writing one data
     /// directory.
-    fn mounts_for(&self, container_id: &str, declared: &[Volume]) -> DeployResult<Vec<BindMount>> {
+    fn mounts_for(
+        &self,
+        container_id: &str,
+        declared: &[(String, String)],
+    ) -> DeployResult<Vec<BindMount>> {
         declared
             .iter()
-            .map(|volume| {
-                let source =
-                    volumes::ensure(&self.config.node.data_dir, container_id, &volume.name)?;
+            .map(|(name, path)| {
+                let source = volumes::ensure(&self.config.node.data_dir, container_id, name)?;
                 Ok(BindMount {
                     source,
-                    destination: volume.path.clone(),
+                    destination: path.clone(),
                     read_only: false,
                 })
             })
@@ -6762,6 +6969,101 @@ mod tests {
         assert_eq!(
             waiting[0].payload["volumes"],
             serde_json::json!([{ "name": "dev", "path": "/home/dev" }])
+        );
+    }
+
+    /// A copy held for another node is started from what that node said,
+    /// not from the rows the saying left: the rows are for this node's
+    /// pages, and say only what this version knew how to write.
+    #[tokio::test]
+    async fn a_held_copy_is_started_from_what_its_owner_said() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let project = crate::infra::repositories::projects::create(&database, "shared")
+            .await
+            .expect("project");
+        let service = crate::infra::repositories::services::create(
+            &database,
+            &project.id,
+            "web",
+            "registry.example/web@sha256:abc",
+            &[],
+        )
+        .await
+        .expect("service");
+        services::set_origin(&database, &service.id, "nd-owner")
+            .await
+            .expect("held");
+        let held = services::find(&database, &service.id)
+            .await
+            .expect("query")
+            .expect("there");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        let by_its_rows = deployer
+            .instruction_here(&project, &held)
+            .await
+            .expect("built")
+            .expect("a plain service");
+        assert!(!by_its_rows.log_timestamps);
+
+        services::set_held(
+            &database,
+            &service.id,
+            &serde_json::json!({
+                "project": "shared",
+                "service": "web",
+                "image": "registry.example/web@sha256:def",
+                "registry": "registry.example",
+                "log_timestamps": true,
+            })
+            .to_string(),
+        )
+        .await
+        .expect("kept");
+        let said = deployer
+            .instruction_here(&project, &held)
+            .await
+            .expect("read")
+            .expect("a plain service");
+        let wanted = instruction::instructed(&held, &said);
+        assert!(wanted.log_timestamps);
+        assert_eq!(wanted.image, "registry.example/web@sha256:def");
+        assert_eq!(wanted.id, held.id);
+    }
+
+    /// Neither travelled: a copy elsewhere wrote no timestamps whatever
+    /// the switch said, and kept that node's own budget.
+    #[tokio::test]
+    async fn a_node_holding_a_copy_is_told_how_its_log_is_kept() {
+        let (database, project, service) = placed_elsewhere().await;
+        services::set_log_timestamps(&database, &service.id, true)
+            .await
+            .expect("stamped");
+        services::set_log_budget(&database, &service.id, Some(64 << 20))
+            .await
+            .expect("budget");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        deployer
+            .tell_holders(&project, &service, Holding::AsPlaced)
+            .await;
+
+        let waiting = crate::infra::network::errand::waiting(&database, "nd-far")
+            .await
+            .expect("errands");
+        assert_eq!(
+            waiting[0].payload["log_timestamps"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            waiting[0].payload["log_budget"],
+            serde_json::json!(64u64 << 20)
         );
     }
 

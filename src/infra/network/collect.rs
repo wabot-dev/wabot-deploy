@@ -828,9 +828,8 @@ async fn carry_out(
 
     match order.kind {
         Kind::Host => {
-            let host: errand::Host = serde_json::from_value(order.payload)
-                .map_err(|error| format!("that is not a host errand: {error}"))?;
-            host_service(database, config, container, authority, host).await
+            let arrived = crate::infra::deploy::hold::Arrived::read(order.payload)?;
+            host_service(database, config, container, authority, arrived).await
         }
         Kind::Database => {
             // `Store`, not `Host`. Keeping somebody's data is a
@@ -1202,7 +1201,7 @@ pub(crate) async fn allowed(
 /// certificate may be signed by nothing but the authority's CA — the one
 /// kept at the join. Written each time, so a CA that arrived later, or one
 /// that went, is what the next pull trusts.
-async fn trust_the_authoritys_registry(
+pub(crate) async fn trust_the_authoritys_registry(
     database: &SqliteDatabase,
     config: &Config,
     authority: &str,
@@ -1218,276 +1217,14 @@ async fn trust_the_authoritys_registry(
         })
 }
 
-/// Run a service here, on this node's own rows.
 async fn host_service(
     database: &SqliteDatabase,
     config: &Config,
     container: &Container,
     authority: &str,
-    host: errand::Host,
+    arrived: impl Into<crate::infra::deploy::hold::Arrived>,
 ) -> Result<(), String> {
-    let chosen = |words: Option<Vec<String>>| {
-        words
-            .map(crate::domain::values::command_line::CommandLine::from_words)
-            .transpose()
-            .map_err(|error| error.to_string())
-    };
-    let (entrypoint, command) = (
-        chosen(host.entrypoint.clone())?,
-        chosen(host.command.clone())?,
-    );
-
-    // The credential first: without it the deploy fails at the pull,
-    // and the pull is the last thing to run.
-    //
-    // When there is one. An errand naming a registry that serves
-    // anybody — Docker Hub, for every managed database — carries none,
-    // and storing an empty one would turn an anonymous pull that works
-    // into an authenticated one that does not.
-    if let (Some(username), Some(secret)) = (&host.username, &host.secret) {
-        registry_credentials::set(
-            database,
-            &host.registry,
-            &Credential {
-                username: username.clone(),
-                secret: secret.clone(),
-                hosts_dir: None,
-            },
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        trust_the_authoritys_registry(database, config, authority, &host.registry).await?;
-    }
-
-    let project = ensure_project(database, &host.project, authority).await?;
-
-    // Looked up by slug, which is what the row is keyed on — two names
-    // that differ only in punctuation are one service, and creating a
-    // second would be this errand's retry making a mess.
-    let existing = services::in_project(
-        database,
-        &project.id,
-        crate::domain::values::slug::Slug::of(&host.service).as_str(),
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-
-    let service = match existing {
-        // Convergent: the same errand twice points one service at the
-        // image rather than making a second one beside it.
-        Some(service) => {
-            services::set_image(database, &service.id, &host.image)
-                .await
-                .map_err(|error| error.to_string())?;
-            services::set_env(database, &service.id, &host.env)
-                .await
-                .map_err(|error| error.to_string())?;
-            service
-        }
-        None => {
-            let env: Vec<(String, String)> = host.env.clone().into_iter().collect();
-            let made = crate::infra::repositories::services::create(
-                database,
-                &project.id,
-                &host.service,
-                &host.image,
-                &env,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            // Marked before anything else touches it. A service that
-            // existed for even a moment without its origin is one this
-            // node's console would have offered to edit.
-            services::set_origin(database, &made.id, authority)
-                .await
-                .map_err(|error| error.to_string())?;
-            made
-        }
-    };
-
-    // **Whether this machine can keep the promise**, asked before the
-    // ceilings are written so `held` is still what this node had
-    // undertaken for this service a moment ago — the same arithmetic the
-    // local form does, from the same function.
-    //
-    // This is the admission that cannot be fooled. The console that
-    // placed the copy asks too, against what this node last reported,
-    // and that answer is an estimate by construction: it was true when
-    // the report was sent. Here the meters are the machine's own.
-    //
-    // **It refuses taking work on, never putting it down.** An errand
-    // with no slots, or one that says stop, is obeyed whatever the
-    // numbers say — a full node that could not be emptied is a node with
-    // no way out, and this is the shape the edge revocation already
-    // taught: consent is for taking work on. `slots` is what to run, so
-    // an empty one is a withdrawal.
-    if host.running && !host.slots.is_empty() {
-        if let Ok(deployer) = container.try_resolve::<crate::infra::deploy::Deployer>() {
-            let wanted = host.slots.len() as u64;
-            let held = deployer.held_here(&service.id).await;
-            if let Some(refusal) =
-                deployer
-                    .rooms_here(held)
-                    .await
-                    .admits(host.memory_limit, wanted, "this node")
-            {
-                return Err(refusal);
-            }
-        }
-    }
-
-    // The ceilings the copy runs under, written straight through
-    // whatever they say — including `None`, which is the owner clearing
-    // one and has to travel like any other change.
-    //
-    // Before this they did not travel at all: a copy placed here ran
-    // with no `memory.max` and no `cpu.max`, able to take this machine,
-    // and `committed` could not count what it had never been told about.
-    // Written before the replicas, so the copy cannot be reconciled into
-    // existence for even a moment without its ceiling.
-    services::set_memory_limit(database, &service.id, host.memory_limit)
-        .await
-        .map_err(|error| error.to_string())?;
-    services::set_cpu_limit(database, &service.id, host.cpu_millicores)
-        .await
-        .map_err(|error| error.to_string())?;
-    services::set_disk_limit(database, &service.id, host.disk_limit)
-        .await
-        .map_err(|error| error.to_string())?;
-    services::set_process(database, &service.id, entrypoint.as_ref(), command.as_ref())
-        .await
-        .map_err(|error| error.to_string())?;
-
-    // What the container listens on, so this node has something to
-    // bind on its overlay address for the edge that will proxy to it,
-    // and for the owner carrying a port it publishes.
-    //
-    // Not published and with no hostname, and neither is an omission:
-    // the name belongs to the node that placed this, and answering for
-    // it here would be two nodes claiming one hostname. A published
-    // port is the owner's address, and opening it here too would put
-    // the copy on a private node's interfaces nobody chose. Reaching
-    // this copy goes through the ports its own node opens on the
-    // overlay, which is the only address that is unique across nodes.
-    let declared = ports::of_service(database, &service.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut wanted: Vec<u16> = host
-        .port
-        .into_iter()
-        .chain(host.ports.iter().copied())
-        .collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    for container_port in wanted {
-        if !declared
-            .iter()
-            .any(|port| port.container_port == container_port)
-        {
-            ports::create(database, &service.id, container_port, false, None, &[])
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-    }
-
-    // Before the deployment is queued, which mounts what the rows say.
-    keep_volumes(database, &service.id, &host.volumes).await?;
-
-    // Exactly the copies it was told to run, in the service's own
-    // numbering — and **only** those. A `host` errand is the whole of
-    // what this node runs for that service, not an addition to it:
-    // that is what lets the other node move a replica away, or bring
-    // it home, and have this one find out. Before this, a copy whose
-    // slot stopped being named kept running for ever, invisible from
-    // both sides.
-    replicas::ensure_slots(database, &service.id, &host.slots)
-        .await
-        .map_err(|error| error.to_string())?;
-    stop_unnamed(database, config, &project, &service, &host.slots).await?;
-
-    // Nothing left to run: the other node has taken the whole service
-    // off this machine, so the rows go too. Not a tombstone — an
-    // eviction leaves one because the *authority* has to be told, and
-    // here the authority is the one that asked.
-    if host.slots.is_empty() {
-        services::delete(database, &service.id)
-            .await
-            .map_err(|error| error.to_string())?;
-        return Ok(());
-    }
-
-    // Stopped, and still placed here. Distinct from the branch above in
-    // the way that matters: the rows stay, so the copies come back where
-    // they were when the owner starts the service again, with their
-    // volumes and their slots. Written as this node's own intent — a
-    // `desired_state` the local reconciliation reads — because otherwise
-    // the next boot here would start back what the other node just said
-    // to stop.
-    if !host.running {
-        return match container.try_resolve::<crate::infra::deploy::Deployer>() {
-            Ok(deployer) => deployer
-                .stop(&project, &service)
-                .await
-                .map_err(|error| error.to_string()),
-            // No deployer is no containerd: the intent is still worth
-            // recording, and the next start here will read it.
-            Err(_) => services::set_desired_state(
-                database,
-                &service.id,
-                crate::domain::entities::service::DesiredState::Stopped,
-            )
-            .await
-            .map_err(|error| error.to_string()),
-        };
-    }
-    // Its own job, on its own queue. This is the whole of "deploying is
-    // local": the authority asked, and what runs is this node's own
-    // deployment, indistinguishable from one somebody clicked here.
-    let command = crate::infra::deploy::jobs::DeployService::new(&service.id, None);
-    wabot::async_jobs::run_command(container, &command)
-        .await
-        .map_err(|error| format!("could not queue the deployment: {error}"))?;
-
-    tracing::info!(service = %service.id, image = %host.image, "an errand queued a deployment");
-    Ok(())
-}
-
-/// Make the volume rows of a hosted service exactly the ones its owner
-/// declared.
-///
-/// A row the owner dropped goes and its directory stays, as it does on the
-/// owner: what the next deployment mounts is one decision, throwing away
-/// what a copy wrote is another, and nobody made the second one here.
-/// Dropped before any is added, so a name that moved to another path is
-/// not refused as a duplicate of itself.
-async fn keep_volumes(
-    database: &SqliteDatabase,
-    service_id: &str,
-    wanted: &[errand::KeptVolume],
-) -> Result<(), String> {
-    let held = crate::infra::repositories::volumes::of_service(database, service_id)
-        .await
-        .map_err(|error| error.to_string())?;
-    let same = |volume: &crate::domain::entities::volume::Volume, kept: &errand::KeptVolume| {
-        volume.name == kept.name && volume.path == kept.path
-    };
-    for volume in held
-        .iter()
-        .filter(|volume| !wanted.iter().any(|kept| same(volume, kept)))
-    {
-        crate::infra::repositories::volumes::delete(database, &volume.id)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    for kept in wanted
-        .iter()
-        .filter(|kept| !held.iter().any(|volume| same(volume, kept)))
-    {
-        crate::infra::repositories::volumes::create(database, service_id, &kept.name, &kept.path)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    crate::infra::deploy::hold::hold(database, config, container, authority, arrived.into()).await
 }
 
 /// Keep a read-only copy of somebody's database here.
@@ -2272,7 +2009,7 @@ async fn reload_routes(container: &Container) {
 /// asked to run is not evicted — nobody threw it out, the node that
 /// placed it changed its mind — so there is nothing to report and
 /// nothing to keep.
-async fn stop_unnamed(
+pub(crate) async fn stop_unnamed(
     database: &SqliteDatabase,
     config: &Config,
     project: &crate::domain::entities::project::Project,
@@ -2302,7 +2039,7 @@ async fn stop_unnamed(
 
 /// The project named by the errand, made if this node has never heard
 /// of it.
-async fn ensure_project(
+pub(crate) async fn ensure_project(
     database: &SqliteDatabase,
     name: &str,
     authority: &str,
@@ -4348,6 +4085,9 @@ mod tests {
             port: None,
             ports: Vec::new(),
             volumes: Vec::new(),
+            log_timestamps: false,
+            log_budget: None,
+            afresh_since: None,
             slots,
             running,
             memory_limit: Some(512 * 1024 * 1024),
@@ -4374,6 +4114,120 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What this version reads past is kept all the same, so the next one
+    /// finds it: node-l1 took an instruction carrying `ports` on 0.47.2 and
+    /// had nowhere to find them once it was updated. The credential is not
+    /// kept twice.
+    #[tokio::test]
+    async fn an_instruction_is_kept_as_it_arrived_without_its_credential() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let container = Container::new();
+        crate::infra::network::capability::grant(
+            &database,
+            "nd-a",
+            &[crate::domain::values::capability::Capability::Host],
+        )
+        .await
+        .expect("grant");
+        let order = Errand {
+            id: "er-one".into(),
+            kind: Kind::Host,
+            payload: serde_json::json!({
+                "project": "shared",
+                "service": "web",
+                "image": "registry.example/web@sha256:abc",
+                "registry": "registry.example",
+                "username": "errand",
+                "secret": "s3cret",
+                "slots": [1],
+                "running": false,
+                "said_by_a_later_version": 7,
+            }),
+        };
+
+        carry_out(&database, &Config::default(), &container, "nd-a", order)
+            .await
+            .expect("carried out");
+
+        let service = services::all(&database, None)
+            .await
+            .expect("services")
+            .pop()
+            .expect("the service the errand made");
+        let kept: serde_json::Value = serde_json::from_str(
+            &services::held(&database, &service.id)
+                .await
+                .expect("query")
+                .expect("kept"),
+        )
+        .expect("JSON");
+        assert_eq!(kept["said_by_a_later_version"], serde_json::json!(7));
+        assert_eq!(kept["slots"], serde_json::json!([1]));
+        assert!(kept.get("secret").is_none() && kept.get("username").is_none());
+    }
+
+    /// And said again without them, the copy goes back to writing plain
+    /// lines under this node's own budget: an owner turning the switch off
+    /// is an instruction like turning it on.
+    #[tokio::test]
+    async fn a_copy_keeps_its_log_as_its_owner_said() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let config = Config::default();
+        let container = Container::new();
+        let errand = |log_timestamps, log_budget| errand::Host {
+            project: "shared".into(),
+            service: "web".into(),
+            image: "hub.example.com/proj/app@sha256:aaa".into(),
+            registry: "hub.example.com".into(),
+            username: None,
+            secret: None,
+            env: Default::default(),
+            port: None,
+            ports: Vec::new(),
+            volumes: Vec::new(),
+            log_timestamps,
+            log_budget,
+            afresh_since: None,
+            slots: vec![1],
+            running: false,
+            memory_limit: None,
+            cpu_millicores: None,
+            disk_limit: None,
+            entrypoint: None,
+            command: None,
+        };
+        let kept = || async {
+            let service = services::all(&database, None)
+                .await
+                .expect("services")
+                .pop()
+                .expect("the service the errand made");
+            (service.log_timestamps, service.log_budget)
+        };
+
+        host_service(
+            &database,
+            &config,
+            &container,
+            "nd-authority",
+            errand(true, Some(64 << 20)),
+        )
+        .await
+        .expect("carried out");
+        assert_eq!(kept().await, (true, Some(64 << 20)));
+
+        host_service(
+            &database,
+            &config,
+            &container,
+            "nd-authority",
+            errand(false, None),
+        )
+        .await
+        .expect("carried out");
+        assert_eq!(kept().await, (false, None));
     }
 
     /// A copy placed here runs under the ceilings it was placed with.
@@ -4411,6 +4265,9 @@ mod tests {
             port: None,
             ports: Vec::new(),
             volumes: Vec::new(),
+            log_timestamps: false,
+            log_budget: None,
+            afresh_since: None,
             slots: vec![1],
             running: false,
             memory_limit: memory,
@@ -4481,6 +4338,9 @@ mod tests {
             port: None,
             ports: Vec::new(),
             volumes: Vec::new(),
+            log_timestamps: false,
+            log_budget: None,
+            afresh_since: None,
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4587,6 +4447,9 @@ mod tests {
             port: None,
             ports: Vec::new(),
             volumes: Vec::new(),
+            log_timestamps: false,
+            log_budget: None,
+            afresh_since: None,
             slots: vec![1],
             running: false,
             memory_limit: None,
@@ -4657,6 +4520,9 @@ mod tests {
                 port: None,
                 ports: Vec::new(),
                 volumes: Vec::new(),
+                log_timestamps: false,
+                log_budget: None,
+                afresh_since: None,
                 slots: vec![1],
                 running: true,
                 memory_limit: None,

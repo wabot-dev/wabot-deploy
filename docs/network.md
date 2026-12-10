@@ -330,7 +330,7 @@ Still open:
 | 11 | Managed nodes | A node's version travels; another node may keep it up to date, restart it, back it up, and read its copies' logs. And a node may own nothing at all | **written** |
 | 12 | Groups | Health and failover across the upstreams of one name | |
 | 13 | Paths that come back | A tunnel that died is noticed, and repaired by the node that can repair it | **built** 2026-11-23 and run between the two VMs; not yet met on node-l1 |
-| 14 | One way to start a copy | Every copy of a plain service, this node's included, starts from the same instruction through the same executor | **proposed** 2026-12-05, reviewed 2026-12-09 |
+| 14 | One way to start a copy | Every copy of a plain service, this node's included, starts from the same instruction through the same executor | **built** 2026-12-09 and run between the two VMs; step 8 left |
 | 15 | Engines through the same door | A database's and a store's copies, the same way | after 14, not designed |
 | 16 | One way to answer for a name | A name's route is made from one instruction on every node serving it, the owner's included | after 15, not designed |
 
@@ -2276,7 +2276,7 @@ two: the console's use cases (`node_user_install_release`,
 each check today whether the node is supervised and whether an update or
 a backup is already running. `Certificate` is a transfer.
 
-## Phase 14: one way to start a copy — proposed 2026-12-05, reviewed 2026-12-09
+## Phase 14: one way to start a copy — proposed 2026-12-05, built 2026-12-09
 
 A copy on this node and a copy on another start by two paths, and every
 fact that has to reach a copy has had to be taught to both. The one that
@@ -2529,6 +2529,88 @@ Jorge said to implement on 2026-12-09, with each of these as proposed.
   and one on node-l1, both reached on their published ports from outside.
 - The VM walk: a single node with no network configured deploys, stops
   and restarts exactly as before.
+
+### What was built, 2026-12-09
+
+Steps 1 to 7 and 9. Step 8 is not: `published_ports` and
+`forwards_wanted` already decide between them that a copy here is a DNAT
+and a copy elsewhere a forward, and folding them into one function
+changes what is written on a container's ports label, which is what a
+boot compares — so done carelessly it recreates every container at the
+first start of the release that carries it. It waits for a change that
+needs it.
+
+- **`Deployer::said`** is the one builder. `holders()` adds the slots and
+  the credential per node; `instruction_here` is what this node starts
+  from: `said` for a service of its own, the kept instruction for one it
+  holds. `send_there` is gone.
+- **`infra::deploy::instruction`**: `instructed(row, said)` is the
+  `Service` a copy is started from — who it is from the row, everything
+  else from what was said, in a literal with no `..row`, so a field added
+  to `Service` does not compile until somebody says which it is. The
+  environment and the volumes are read off the instruction too. So this
+  is not the separate value the design asked for: `try_deploy` still
+  takes a `Service`, and the guarantee is in how that one is made. The
+  ports are still read from rows, which is step 8's.
+- **`infra::deploy::hold`**: `record`, then `converge`, reached only from
+  the collector. It keeps what arrived in `service.held` (migration
+  0088), without the credential.
+- **The label is `wabot.instruction`**, a digest of the instruction as
+  this version reads it, less what starts no container
+  (`STARTS_NOTHING`). `deploy` leaves a copy that is running, labelled and
+  as said; a boot leaves one with no label and replaces one whose label
+  says otherwise. Managed engines are deployed as before.
+- **Starting afresh** is `Host::afresh_since`, from `service.afresh_at`,
+  written by the deployment the Deploy button queues
+  (`DeployService::afresh`). The page offers that button only while a
+  service is not running, so what this changed in practice is everything
+  else that deploys with nothing new to say — a settings form saved
+  unchanged, a release already running, a placement — which now restarts
+  nothing, here or elsewhere.
+- **`Deployer::placed`** is the one call for a change of placement, from
+  the form and from `drain`. The form still stops a copy before it moves
+  its row, and still drops one by where it ran: what the instruction does
+  not name is asked of the rows, not yet of containerd.
+- **`Deployer::room_on`** is the one question about a machine's room. The
+  ceiling form, the receiving node and the placement form ask it; the
+  form asks once per node, for what the whole submit leaves there
+  (`left_holding_more`), this node included. A new service's first copy
+  still asks `room_for_one_more`, which is what it is.
+- **`holders()` queues inside the write that reads the last instruction.**
+  A placement and the deployment it queued could each find nothing said
+  and both say it; found by a test that failed one run in a few.
+- **The log's timestamps and budget travel** (`LOG_SETTINGS_SINCE`), and
+  the form names a holder too old to read them.
+
+### What the VMs said
+
+wabot-dev as owner and wabot-dev-2 as holder, with the pid of every
+container read before and after each step:
+
+- The owner's first start on this code restarted nothing, there or on a
+  holder still on 0.46.3.
+- With the holder on 0.46.3: Deploy restarted its copy; a copy added on
+  the owner started and left the holder's alone; the same placement
+  submitted again restarted nothing; a drain brought the holder's copy
+  home and it was running here in seconds; moving it back was one
+  deployment there.
+- The holder updated from 0.46.3: nothing restarted.
+- With both on this code: Deploy replaced the holder's unlabelled copy
+  and labelled it; an instruction that changed only the disk reservation
+  arrived, was written on the holder's row, and left the copy with the
+  same pid; timestamps turned on at the owner were on the holder's lines
+  after the next Deploy; a restart of the holder restarted nothing; a
+  copy killed there was started again by the watch, with the same label
+  and its timestamps.
+
+- The owner at 144 MB promised of 210: two more copies of 64 MB here
+  were refused by this node's own meters, one was admitted and started.
+  Adding copies here used to be asked of nobody.
+- `scripts/vm.sh suite`: 1875 passed as root, and nothing on the machine
+  changed.
+
+Not yet: any of it on node-0 and node-l1, where the instruction crosses
+a real network, nor the devbox.
 
 ## Phase 15: engines through the same door — after 14
 
