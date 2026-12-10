@@ -352,6 +352,7 @@ mod tests {
             redirect_to: Some("localhost".into()),
             allowed: None,
             s3_public: None,
+            unrouted: false,
         })
         .expect("payload");
         errand::queue(

@@ -758,6 +758,7 @@ impl RemoteNodeRestController {
             &crate::infra::network::api::Heard {
                 settled: true,
                 allows: Some(allows),
+                version: Some(crate::infra::update::VERSION.to_string()),
             },
         ))
     }

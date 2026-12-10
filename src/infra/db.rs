@@ -352,6 +352,10 @@ fn migrations() -> Vec<Migration> {
             "0088_instruction",
             include_str!("../../migrations/0088_instruction.sql"),
         ),
+        Migration::new(
+            "0089_name_said",
+            include_str!("../../migrations/0089_name_said.sql"),
+        ),
     ]
 }
 

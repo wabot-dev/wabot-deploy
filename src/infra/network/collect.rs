@@ -24,13 +24,9 @@ use wabot::sqlite::SqliteDatabase;
 use super::errand::{self, Errand, Kind};
 use crate::domain::values::destinations::Destinations;
 use crate::infra::config::Config;
-use crate::infra::repositories::databases;
 use crate::infra::repositories::egress;
-use crate::infra::repositories::ports;
-use crate::infra::repositories::registry_credentials;
 use crate::infra::repositories::replicas;
 use crate::infra::repositories::services;
-use crate::infra::runtime::images::Credential;
 
 /// How often a node asks. Short enough that a deployment somebody
 /// queued does not feel queued for ever, long enough that a hundred
@@ -513,6 +509,15 @@ async fn report_to(
 
 /// What an authority said back to a report.
 async fn hear(database: &SqliteDatabase, authority: &str, heard: &super::api::Heard) {
+    if let Some(version) = &heard.version {
+        match super::accept_version(database, authority, version).await {
+            Ok(true) => tracing::info!(%authority, %version, "learned what an authority runs"),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, %authority, "could not record what an authority runs")
+            }
+        }
+    }
     let Some(allows) = &heard.allows else {
         return;
     };
@@ -828,7 +833,7 @@ async fn carry_out(
 
     match order.kind {
         Kind::Host => {
-            let arrived = crate::infra::deploy::hold::Arrived::read(order.payload)?;
+            let arrived = crate::infra::deploy::hold::Arrived::read(order.payload, "a host")?;
             host_service(database, config, container, authority, arrived).await
         }
         Kind::Database => {
@@ -841,23 +846,18 @@ async fn carry_out(
                 crate::domain::values::capability::Capability::Store,
             )
             .await?;
-            let told: errand::Database = serde_json::from_value(order.payload)
-                .map_err(|error| format!("that is not a database errand: {error}"))?;
-            hold_database(database, config, container, authority, told).await
+            let arrived = crate::infra::deploy::hold::Arrived::read(order.payload, "a database")?;
+            crate::infra::deploy::hold::database(database, config, container, authority, arrived)
+                .await
         }
         Kind::Store => {
-            let told: errand::Store = serde_json::from_value(order.payload)
-                .map_err(|error| format!("that is not a store errand: {error}"))?;
-            let named = (told.project.clone(), told.service.clone());
-            let held = hold_store(database, config, container, authority, told).await;
-            if let Err(reason) = &held {
-                note_on_copies(database, authority, &named.0, &named.1, reason).await;
-            }
-            held
+            let arrived = crate::infra::deploy::hold::Arrived::read(order.payload, "a store")?;
+            crate::infra::deploy::hold::store(database, config, container, authority, arrived).await
         }
         Kind::Edge => {
-            let edge: errand::Edge = serde_json::from_value(order.payload)
-                .map_err(|error| format!("that is not an edge errand: {error}"))?;
+            let arrived: crate::infra::deploy::names::Arrived =
+                crate::infra::deploy::hold::Arrived::read(order.payload, "an edge")?;
+            let edge = &arrived.said;
             // **A withdrawal needs no permission.** An edge errand with
             // no upstreams asks this node to *stop* answering for a
             // name, and consent is for taking work on, not for putting
@@ -879,7 +879,7 @@ async fn carry_out(
                 )
                 .await?;
             }
-            serve_name(database, config, container, authority, edge).await
+            serve_name(database, config, container, authority, arrived).await
         }
         Kind::Manage => {
             let manage: errand::Manage = serde_json::from_value(order.payload)
@@ -1222,463 +1222,9 @@ async fn host_service(
     config: &Config,
     container: &Container,
     authority: &str,
-    arrived: impl Into<crate::infra::deploy::hold::Arrived>,
+    arrived: impl Into<crate::infra::deploy::hold::Arrived<errand::Host>>,
 ) -> Result<(), String> {
     crate::infra::deploy::hold::hold(database, config, container, authority, arrived.into()).await
-}
-
-/// Keep a read-only copy of somebody's database here.
-///
-/// The same shape as `host_service` and a different set of rows: a
-/// database needs its engine row, its volume and its port before the
-/// deploy path will do anything but refuse. Convergent throughout, like
-/// every other errand — carried out twice it means what it meant once.
-///
-/// **The primary's address is stored, not derived.** This node has no
-/// row for the primary and never will; what it has is what it was told.
-/// See migration `0031`.
-async fn hold_database(
-    database: &SqliteDatabase,
-    config: &Config,
-    container: &Container,
-    authority: &str,
-    told: errand::Database,
-) -> Result<(), String> {
-    let engine = crate::domain::entities::database::Engine::parse(&told.engine);
-    if !crate::domain::entities::database::Engine::OFFERED.contains(&engine) {
-        return Err(format!(
-            "a copy of a {} database is not something this node can hold",
-            told.engine
-        ));
-    }
-    let holds_the_primary = told.slots.contains(&told.primary_slot);
-    let holds_a_standby = told.slots.iter().any(|slot| *slot != told.primary_slot);
-    if !engine.has_standbys() && holds_a_standby {
-        return Err(format!(
-            "a {} database has no read-only copies to hold",
-            engine.label()
-        ));
-    }
-    // Two ways for one instruction to describe a second primary, and both
-    // are refused rather than obeyed: two databases taking writes under
-    // one name is something nothing downstream could reconcile. A primary
-    // told to follow somebody is one; a standby told to follow nobody, on
-    // a node not holding the primary, would come up as the other.
-    if holds_the_primary && !told.primary.is_empty() {
-        return Err(format!(
-            "slot {} is the primary's, and a primary follows nobody — this instruction \
-             names {} for it to follow",
-            told.primary_slot, told.primary
-        ));
-    }
-    if holds_a_standby && !holds_the_primary && told.primary.is_empty() {
-        return Err("a read-only copy was sent with no primary to follow".into());
-    }
-    if let (Some(username), Some(secret)) = (&told.username, &told.secret) {
-        registry_credentials::set(
-            database,
-            &told.registry,
-            &Credential {
-                username: username.clone(),
-                secret: secret.clone(),
-                hosts_dir: None,
-            },
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        trust_the_authoritys_registry(database, config, authority, &told.registry).await?;
-    }
-
-    let project = ensure_project(database, &told.project, authority).await?;
-    let slug = crate::domain::values::slug::Slug::of(&told.service);
-    let slug = slug.as_str();
-    let existing = services::in_project(database, &project.id, slug)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    let service = match existing {
-        Some(service) => {
-            services::set_image(database, &service.id, &told.image)
-                .await
-                .map_err(|error| error.to_string())?;
-            service
-        }
-        None => {
-            let made = crate::infra::repositories::services::create(
-                database,
-                &project.id,
-                &told.service,
-                &told.image,
-                &[],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            services::set_origin(database, &made.id, authority)
-                .await
-                .map_err(|error| error.to_string())?;
-            made
-        }
-    };
-
-    services::set_kind(database, &service.id, engine.kind())
-        .await
-        .map_err(|error| error.to_string())?;
-    services::set_memory_limit(database, &service.id, Some(told.memory_limit))
-        .await
-        .map_err(|error| error.to_string())?;
-    databases::adopt(database, &service.id, &told)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    // The volume and the port, which the deploy path reads rather than
-    // assumes. Both convergent: a second errand finds them there.
-    let keeps_data = crate::domain::entities::database::Mode::parse(&told.mode).keeps_data();
-    if keeps_data
-        && crate::infra::repositories::volumes::of_service(database, &service.id)
-            .await
-            .map_err(|error| error.to_string())?
-            .is_empty()
-    {
-        crate::infra::repositories::volumes::create(
-            database,
-            &service.id,
-            crate::domain::policies::postgres::VOLUME,
-            engine.data_mount(),
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    }
-    let declared = ports::of_service(database, &service.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    if declared.is_empty() {
-        ports::create(database, &service.id, engine.port(), false, None, &[])
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-
-    replicas::ensure_slots(database, &service.id, &told.slots)
-        .await
-        .map_err(|error| error.to_string())?;
-    stop_unnamed(database, config, &project, &service, &told.slots).await?;
-
-    if told.slots.is_empty() {
-        // Nothing left to hold. The rows go, and so does the copy. Safe
-        // for a primary held here too, because the owner never moves one:
-        // the only instruction that empties the primary's node is the
-        // database being deleted, where losing it is what was asked.
-        services::delete(database, &service.id)
-            .await
-            .map_err(|error| error.to_string())?;
-        return Ok(());
-    }
-
-    // Stopped, and still held. The volume stays where it is, so starting
-    // the database again resumes from the copy on this disk rather than
-    // seeding a new one over the network — which for a database is the
-    // difference between a restart and a base backup.
-    if !told.running {
-        return match container.try_resolve::<crate::infra::deploy::Deployer>() {
-            Ok(deployer) => deployer
-                .stop(&project, &service)
-                .await
-                .map_err(|error| error.to_string()),
-            Err(_) => services::set_desired_state(
-                database,
-                &service.id,
-                crate::domain::entities::service::DesiredState::Stopped,
-            )
-            .await
-            .map_err(|error| error.to_string()),
-        };
-    }
-
-    let command = crate::infra::deploy::jobs::DeployService::new(&service.id, None);
-    wabot::async_jobs::run_command(container, &command)
-        .await
-        .map_err(|error| format!("could not queue the deployment: {error}"))?;
-
-    tracing::info!(
-        service = %service.slug,
-        slots = ?told.slots,
-        primary = %told.primary,
-        holds_the_primary,
-        "an errand asked this node to hold copies of a database"
-    );
-    Ok(())
-}
-
-/// Keep a store of buckets for the node that owns it.
-///
-/// **What lands is derived**: the rows say what the owner said, and the next
-/// errand replaces them. A change to buckets or keys alone is converged into
-/// the running Garage, because restarting a store to add a bucket would cut
-/// every upload in flight; a new version, secret, image or ceiling needs a
-/// new container, and gets a deployment.
-async fn hold_store(
-    database: &SqliteDatabase,
-    config: &Config,
-    container: &Container,
-    authority: &str,
-    told: errand::Store,
-) -> Result<(), String> {
-    use crate::domain::policies::garage;
-    let refused = |error: crate::domain::errors::PlatformError| error.to_string();
-
-    let project = ensure_project(database, &told.project, authority).await?;
-    let slug = crate::domain::values::slug::Slug::of(&told.service);
-    let existing = services::in_project(database, &project.id, slug.as_str())
-        .await
-        .map_err(refused)?;
-
-    if told.slots.is_empty() {
-        if let Some(service) = existing {
-            stop_unnamed(database, config, &project, &service, &[]).await?;
-            services::delete(database, &service.id)
-                .await
-                .map_err(refused)?;
-        }
-        return Ok(());
-    }
-    if !garage::is_rpc_secret(&told.rpc_secret) {
-        return Err("that store's secret is not one Garage reads".into());
-    }
-
-    let service = match existing {
-        Some(service) => service,
-        None => {
-            let made = services::create(database, &project.id, &told.service, &told.image, &[])
-                .await
-                .map_err(refused)?;
-            services::set_origin(database, &made.id, authority)
-                .await
-                .map_err(refused)?;
-            made
-        }
-    };
-    let restart = service.image != told.image
-        || service.kind != crate::domain::entities::service::Kind::Garage
-        || service.memory_limit != told.memory_limit
-        || service.disk_limit != told.disk_limit;
-    services::set_image(database, &service.id, &told.image)
-        .await
-        .map_err(refused)?;
-    services::set_kind(
-        database,
-        &service.id,
-        crate::domain::entities::service::Kind::Garage,
-    )
-    .await
-    .map_err(refused)?;
-    services::set_memory_limit(database, &service.id, told.memory_limit)
-        .await
-        .map_err(refused)?;
-    services::set_disk_limit(database, &service.id, told.disk_limit)
-        .await
-        .map_err(refused)?;
-    let secrets = crate::infra::repositories::object_stores::keep(
-        database,
-        &crate::domain::entities::object_store::ObjectStore {
-            service_id: service.id.clone(),
-            version: told.version.clone(),
-            rpc_secret: told.rpc_secret.clone(),
-            admin_token: told.admin_token.clone(),
-            domain: told.domain.clone(),
-            restored_from: None,
-        },
-    )
-    .await
-    .map_err(refused)?;
-
-    if crate::infra::repositories::volumes::of_service(database, &service.id)
-        .await
-        .map_err(refused)?
-        .is_empty()
-    {
-        crate::infra::repositories::volumes::create(
-            database,
-            &service.id,
-            garage::DATA_VOLUME,
-            garage::DATA_MOUNT,
-        )
-        .await
-        .map_err(refused)?;
-    }
-    let declared = ports::of_service(database, &service.id)
-        .await
-        .map_err(refused)?;
-    for port in [garage::S3_PORT, garage::WEB_PORT] {
-        if !declared.iter().any(|held| held.container_port == port) {
-            ports::create(database, &service.id, port, false, None, &[])
-                .await
-                .map_err(refused)?;
-        }
-    }
-
-    let gone: Vec<String> =
-        crate::infra::repositories::object_stores::buckets(database, &service.id)
-            .await
-            .map_err(refused)?
-            .into_iter()
-            .map(|bucket| bucket.name.as_str().to_string())
-            .filter(|name| !told.buckets.iter().any(|told| &told.name == name))
-            .collect();
-    let (buckets, keys) = store_contents(&service.id, &told);
-    crate::infra::repositories::object_stores::replace_contents(
-        database,
-        &service.id,
-        buckets,
-        keys,
-    )
-    .await
-    .map_err(refused)?;
-
-    replicas::ensure_slots(database, &service.id, &told.slots)
-        .await
-        .map_err(refused)?;
-    stop_unnamed(database, config, &project, &service, &told.slots).await?;
-
-    // Checked once the copy's row exists, so the refusal has somewhere to
-    // land that travels home: the owner reads it on its own page.
-    if told.running && !crate::infra::node::settings::buckets_enabled(database).await {
-        return Err(garage::OFF.into());
-    }
-
-    if !told.running {
-        return match container.try_resolve::<crate::infra::deploy::Deployer>() {
-            Ok(deployer) => deployer
-                .stop(&project, &service)
-                .await
-                .map_err(|error| error.to_string()),
-            Err(_) => services::set_desired_state(
-                database,
-                &service.id,
-                crate::domain::entities::service::DesiredState::Stopped,
-            )
-            .await
-            .map_err(refused),
-        };
-    }
-
-    // Garage refuses to delete a bucket that holds an object, so one its
-    // owner deleted on a report that said it was empty, and that took an
-    // upload since, stays here holding it — named, rather than lost.
-    let mut kept = Vec::new();
-    if let (false, Ok(admin)) = (
-        gone.is_empty(),
-        crate::infra::garage::admin_for(database, &service.id).await,
-    ) {
-        for name in &gone {
-            if let Err(reason) = admin.delete_bucket(name).await {
-                kept.push(format!("{name} ({reason})"));
-            }
-        }
-    }
-    let kept = match kept.is_empty() {
-        true => Ok(()),
-        false => Err(format!(
-            "the store kept buckets its owner deleted, because Garage would not delete them: {}",
-            kept.join(", ")
-        )),
-    };
-
-    let running = crate::infra::garage::running_here(database, &service.id)
-        .await
-        .is_some();
-    if restart || secrets || !running {
-        let command = crate::infra::deploy::jobs::DeployService::new(&service.id, None);
-        wabot::async_jobs::run_command(container, &command)
-            .await
-            .map_err(|error| format!("could not queue the deployment: {error}"))?;
-        tracing::info!(service = %service.slug, "an errand asked this node to keep a store");
-        return kept;
-    }
-    crate::infra::garage::converge_if_running(database, &service.id)
-        .await
-        .map_err(|reason| format!("the store did not take its buckets and keys: {reason}"))?;
-    kept
-}
-
-/// Put an errand's refusal on the copies it was about, which is what the
-/// report carries home. An errand's own outcome reaches only the owner's
-/// journal, and a store that never started with the reason only there is a
-/// store that never started for no reason anybody can see.
-async fn note_on_copies(
-    database: &SqliteDatabase,
-    authority: &str,
-    project: &str,
-    service: &str,
-    reason: &str,
-) {
-    let Ok(projects) = crate::infra::repositories::projects::all(database).await else {
-        return;
-    };
-    let Some(project) = projects
-        .into_iter()
-        .find(|held| held.name == project && held.origin_node_id.as_deref() == Some(authority))
-    else {
-        return;
-    };
-    let slug = crate::domain::values::slug::Slug::of(service);
-    let Ok(Some(service)) = services::in_project(database, &project.id, slug.as_str()).await else {
-        return;
-    };
-    for replica in replicas::of_service(database, &service.id)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|replica| replica.is_here())
-    {
-        let _ = replicas::set_last_error(database, &replica.id, Some(reason)).await;
-    }
-}
-
-/// The rows a store errand describes, with ids of this node's own.
-fn store_contents(
-    service_id: &str,
-    told: &errand::Store,
-) -> (
-    Vec<crate::domain::entities::bucket::Bucket>,
-    Vec<(String, crate::domain::entities::bucket_key::BucketKey)>,
-) {
-    use crate::domain::values::cors_origin::CorsOrigin;
-    let buckets = told
-        .buckets
-        .iter()
-        .map(|bucket| crate::domain::entities::bucket::Bucket {
-            id: format!("bkt-{}", wabot::prelude::password::generate(12)),
-            service_id: service_id.to_string(),
-            name: crate::domain::values::bucket_name::BucketName::stored(&bucket.name),
-            max_size: bucket.max_size,
-            public: bucket.public || bucket.public_hostname.is_some(),
-            public_hostname: bucket.public_hostname.clone(),
-            cors_origins: bucket
-                .cors_origins
-                .iter()
-                .filter_map(|origin| CorsOrigin::parse(origin).ok())
-                .collect(),
-            expire_days: bucket.expire_days,
-            abort_uploads_days: bucket.abort_uploads_days,
-        })
-        .collect();
-    let keys = told
-        .keys
-        .iter()
-        .map(|key| {
-            (
-                key.bucket.clone(),
-                crate::domain::entities::bucket_key::BucketKey {
-                    id: format!("bk-{}", wabot::prelude::password::generate(12)),
-                    bucket_id: String::new(),
-                    name: key.name.clone(),
-                    access_key_id: key.access_key_id.clone(),
-                    secret_key: key.secret_key.clone(),
-                    access: crate::domain::entities::bucket_key::Access::parse(&key.access),
-                },
-            )
-        })
-        .collect();
-    (buckets, keys)
 }
 
 /// Answer for a name here, proxying to the replicas the errand named.
@@ -1698,127 +1244,9 @@ async fn serve_name(
     config: &Config,
     container: &Container,
     authority: &str,
-    edge: errand::Edge,
+    arrived: impl Into<crate::infra::deploy::names::Arrived>,
 ) -> Result<(), String> {
-    if edge.hostname.trim().is_empty() {
-        return Err("that errand names no hostname".into());
-    }
-
-    match crate::infra::network::claim(database, &edge.hostname, Some(authority))
-        .await
-        .map_err(|error| error.to_string())?
-    {
-        Ok(()) => {}
-        Err(refused) => return Err(refused.to_string()),
-    }
-
-    // Who else answers for this name, and what to reach them with.
-    //
-    // **Before the route**, because it is what makes the certificate
-    // possible: an HTTP-01 token lives in the ordering node's own table,
-    // and without these this node would order alone for a name the
-    // authority may ask somebody else about. Learned narrowly —
-    // `learn_peer` fills in an address, a key and an authority and
-    // touches no judgement about the node — because a co-edge may be a
-    // machine this one already knows well.
-    for peer in &edge.peers {
-        if let Err(error) = crate::infra::network::learn_peer(
-            database,
-            &peer.node_id,
-            &peer.name,
-            &peer.overlay_ip,
-            &peer.public_key,
-            &peer.ca_pem,
-        )
-        .await
-        {
-            tracing::warn!(%error, node = %peer.node_id, "could not record a co-edge");
-        }
-    }
-    let peer_ids: Vec<String> = edge.peers.iter().map(|peer| peer.node_id.clone()).collect();
-    if let Err(error) =
-        crate::infra::repositories::edges::remember_peers(database, &edge.hostname, &peer_ids).await
-    {
-        tracing::warn!(%error, hostname = %edge.hostname, "could not record who else serves it");
-    }
-    if let Some(secret) = &edge.secret {
-        if let Err(error) =
-            crate::infra::repositories::edges::accept_secret(database, &edge.hostname, secret).await
-        {
-            tracing::warn!(%error, hostname = %edge.hostname, "could not store the relay secret");
-        }
-    }
-    // And the session those addresses need. The interface compares before
-    // it rebuilds — a restart must not cost a healthy overlay its keys —
-    // so this is a no-op on every pass that learned nothing new.
-    if !edge.peers.is_empty() {
-        if let Err(error) = crate::infra::network::tunnel::ensure(database, config).await {
-            tracing::warn!(%error, "could not add the co-edges to the overlay");
-        }
-    }
-
-    let upstreams: Vec<std::net::SocketAddr> = edge
-        .upstreams
-        .iter()
-        .filter_map(|address| match address.parse() {
-            Ok(parsed) => Some(parsed),
-            Err(_) => {
-                tracing::warn!(%address, "upstream skipped: not an address");
-                None
-            }
-        })
-        .collect();
-
-    // Nothing to send it to is not a route. Answering 404 is truthful;
-    // a name pointing at an empty list is a hung request waiting to
-    // happen.
-    if upstreams.is_empty() {
-        crate::infra::edge::routes::forget_for_other(database, &edge.hostname)
-            .await
-            .map_err(|error| error.to_string())?;
-        crate::infra::network::release(database, &edge.hostname)
-            .await
-            .map_err(|error| error.to_string())?;
-        reload_routes(container).await;
-        return Ok(());
-    }
-
-    // `None` for the service: there is no local service behind this
-    // name, and that absence is exactly what stops the local sync from
-    // pruning the row — see `routes::retain_proxies`.
-    let upstream = match (&edge.redirect_to, &edge.s3_public) {
-        (Some(target), _) => crate::infra::edge::routes::Upstream::Redirect(target.clone()),
-        (None, Some(public)) => crate::infra::edge::routes::Upstream::S3 {
-            api: upstreams,
-            public: public
-                .iter()
-                .filter_map(|address| address.parse().ok())
-                .collect(),
-        },
-        (None, None) => crate::infra::edge::routes::Upstream::Proxy(upstreams),
-    };
-    let allowed: Option<Vec<ipnet::IpNet>> = edge
-        .allowed
-        .as_ref()
-        .map(|lines| crate::infra::repositories::allowlists::uncarried(&lines.join(",")));
-    crate::infra::edge::routes::upsert_for_other(
-        database,
-        &edge.hostname,
-        &upstream,
-        allowed.as_deref(),
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-
-    reload_routes(container).await;
-
-    tracing::info!(
-        hostname = %edge.hostname,
-        upstreams = edge.upstreams.len(),
-        %authority,
-        "serving a name for another node"
-    );
-    Ok(())
+    crate::infra::deploy::names::hold(database, config, container, authority, arrived.into()).await
 }
 
 /// Answer DNS for a zone another node administers, or stop.
@@ -1983,26 +1411,6 @@ async fn serve_zone(
     tracing::info!(zone = %name, serial = zone.serial, %authority, "answering DNS for another node");
     Ok(())
 }
-
-/// Put the table the listener reads in step with the rows.
-///
-/// Writing the route row is not serving the name: the edge answers from
-/// a table held in memory, and until something reloads it the node keeps
-/// proxying to whatever it had. It took a restart to see that — the row
-/// was right the whole time and the requests were going somewhere else
-/// entirely.
-///
-/// The deployer out of the container, not a new one: a `Deployer::new`
-/// has no handle on the live table, so it would write the database again
-/// and change nothing. A node with no deployer registered has no
-/// listener either, which is every test in this file.
-async fn reload_routes(container: &Container) {
-    match container.try_resolve::<crate::infra::deploy::Deployer>() {
-        Ok(deployer) => deployer.sync_routes().await,
-        Err(_) => tracing::debug!("no deployer here; the routes stay as they are"),
-    }
-}
-
 /// Stop every copy of this service here that the errand did not name.
 ///
 /// The rows go with the containers. A replica this node is no longer
@@ -2095,6 +1503,9 @@ pub(crate) async fn ensure_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::repositories::ports;
+    use crate::infra::repositories::registry_credentials;
+    use crate::infra::runtime::images::Credential;
 
     /// The directory names who may open a door into the project here, so
     /// a node that could write the directory of a project it did not place
@@ -2253,6 +1664,62 @@ mod tests {
         assert_eq!(directory.members, vec!["10.42.0.9"]);
     }
 
+    /// A member asked every question about its authority's age of a node
+    /// whose release it had never been told, and the answer was always
+    /// "too old": a name with a list of who may connect was withdrawn from
+    /// the public node answering for it. Seen between the two VMs.
+    #[tokio::test]
+    async fn a_node_learns_what_its_authority_runs_from_its_answer() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        crate::infra::network::save(
+            &database,
+            &crate::infra::network::Node {
+                update_note: None,
+                version: None,
+                wanted_version: None,
+                usage: None,
+                draining_at: None,
+                capacity: None,
+                id: "nd-up".into(),
+                name: "up.example".into(),
+                kind: crate::infra::network::Kind::Public,
+                endpoint: Some("up.example:443".into()),
+                public_key: None,
+                overlay_ip: Some("10.42.0.1".into()),
+                is_self: false,
+                last_seen_at: None,
+                allows: Vec::new(),
+                ca_pem: None,
+            },
+        )
+        .await
+        .expect("saved");
+        let runs = || async {
+            crate::infra::network::find(&database, "nd-up")
+                .await
+                .expect("query")
+                .expect("there")
+                .version
+        };
+        let answer = |version: Option<&str>| super::super::api::Heard {
+            settled: true,
+            allows: None,
+            version: version.map(str::to_string),
+        };
+        assert!(!errand::reads_allowlists(runs().await.as_deref()));
+
+        hear(&database, "nd-up", &answer(Some("0.50.0"))).await;
+        assert_eq!(runs().await.as_deref(), Some("0.50.0"));
+        assert!(errand::reads_allowlists(runs().await.as_deref()));
+
+        hear(&database, "nd-up", &answer(None)).await;
+        assert_eq!(
+            runs().await.as_deref(),
+            Some("0.50.0"),
+            "an older authority's answer took away what it had said"
+        );
+    }
+
     /// **What an authority grants a member reaches the member.** It was
     /// written once, from the join token, and never again: an authority
     /// that granted `edge` afterwards was never offered for a name on the
@@ -2295,6 +1762,7 @@ mod tests {
         let answer = |allows: Option<&str>| super::super::api::Heard {
             settled: true,
             allows: allows.map(str::to_string),
+            version: None,
         };
 
         hear(&database, "nd-up", &answer(Some("host,edge"))).await;
@@ -3060,6 +2528,7 @@ mod tests {
                 redirect_to: None,
                 allowed: None,
                 s3_public: None,
+                unrouted: false,
             },
         )
         .await
@@ -3109,6 +2578,7 @@ mod tests {
             redirect_to: None,
             allowed: None,
             s3_public: Some(vec!["10.42.0.3:30002".into()]),
+            unrouted: false,
         };
         serve_name(
             &database,
@@ -3159,6 +2629,7 @@ mod tests {
             redirect_to: Some("teresaasprilla.com".into()),
             allowed: None,
             s3_public: None,
+            unrouted: false,
         };
         serve_name(
             &database,
@@ -3216,6 +2687,7 @@ mod tests {
             redirect_to: None,
             allowed,
             s3_public: None,
+            unrouted: false,
         };
         for told in [
             edge("office.example", Some(vec!["203.0.113.5".into()])),
@@ -3264,6 +2736,7 @@ mod tests {
             redirect_to: None,
             allowed: None,
             s3_public: None,
+            unrouted: false,
         };
 
         serve_name(
@@ -3338,6 +2811,7 @@ mod tests {
                 redirect_to: None,
                 allowed: None,
                 s3_public: None,
+                unrouted: false,
             },
         )
         .await
@@ -3797,6 +3271,246 @@ mod tests {
         )
         .await
         .expect("grant");
+    }
+
+    fn a_whole_database_instruction() -> errand::Database {
+        errand::Database {
+            project: "shop".into(),
+            service: "orders".into(),
+            image: "docker.io/library/postgres:17".into(),
+            registry: "docker.io".into(),
+            username: None,
+            secret: None,
+            memory_limit: 256 << 20,
+            engine: "postgres".into(),
+            version: "17".into(),
+            mode: "store".into(),
+            database_name: "orders".into(),
+            admin_user: "orders".into(),
+            admin_password: "secret".into(),
+            replication_user: "wabot_replication".into(),
+            replication_password: "also-secret".into(),
+            primary: String::new(),
+            slots: vec![1],
+            primary_slot: 1,
+            replication_from: vec!["10.42.0.7/32".into()],
+            qualified_domain: Some("owner.example".into()),
+            name: Some("orders.shop.owner.example".into()),
+            published: true,
+            running: false,
+            cpu_millicores: Some(2000),
+            disk_limit: Some(1 << 30),
+            log_timestamps: true,
+            log_budget: Some(64 << 20),
+            afresh_since: Some(1_700_000_000_000),
+        }
+    }
+
+    /// A database's copy here ran under the half core its row was born
+    /// with whatever its owner set, and kept this node's own log settings.
+    /// An owner too old to say a ceiling takes none away.
+    #[tokio::test]
+    async fn a_database_held_here_runs_under_what_its_owner_said() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        keeping_stores_for(&database, "nd-a").await;
+        let (config, container) = (Config::default(), Container::new());
+        let told = a_whole_database_instruction();
+        crate::infra::deploy::hold::database(
+            &database,
+            &config,
+            &container,
+            "nd-a",
+            told.clone().into(),
+        )
+        .await
+        .expect("held");
+
+        let held = services::all(&database, None)
+            .await
+            .expect("services")
+            .pop()
+            .expect("one");
+        assert_eq!(held.cpu_millicores, Some(2000));
+        assert_eq!(held.disk_limit, Some(1 << 30));
+        assert!(held.log_timestamps);
+        assert_eq!(held.log_budget, Some(64 << 20));
+
+        crate::infra::deploy::hold::database(
+            &database,
+            &config,
+            &container,
+            "nd-a",
+            errand::Database {
+                cpu_millicores: None,
+                ..told
+            }
+            .into(),
+        )
+        .await
+        .expect("held again, by an owner that says no ceiling");
+        assert_eq!(
+            services::find(&database, &held.id)
+                .await
+                .expect("query")
+                .expect("there")
+                .cpu_millicores,
+            Some(2000)
+        );
+    }
+
+    /// Kept whole, so the version after this one finds what this one read
+    /// past, and read back as what the copies here are started from.
+    #[tokio::test]
+    async fn a_databases_instruction_is_kept_as_it_arrived() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        keeping_stores_for(&database, "nd-a").await;
+        let mut payload =
+            serde_json::to_value(a_whole_database_instruction()).expect("an instruction");
+        payload["a_field_from_a_newer_owner"] = true.into();
+        payload["username"] = "errand".into();
+        payload["secret"] = "pull-secret".into();
+        carry_out(
+            &database,
+            &Config::default(),
+            &Container::new(),
+            "nd-a",
+            Errand {
+                id: "er-1".into(),
+                kind: Kind::Database,
+                payload,
+            },
+        )
+        .await
+        .expect("held");
+
+        let held = services::all(&database, None)
+            .await
+            .expect("services")
+            .pop()
+            .expect("one");
+        let kept = services::held(&database, &held.id)
+            .await
+            .expect("query")
+            .expect("kept");
+        assert!(kept.contains("a_field_from_a_newer_owner"), "{kept}");
+        assert!(!kept.contains("pull-secret"), "{kept}");
+        let read: errand::Database = serde_json::from_str(&kept).expect("an instruction");
+        assert_eq!(read, a_whole_database_instruction());
+    }
+
+    /// A copy held since before instructions were kept is started from its
+    /// rows, by the one function that reads them that way. What comes back
+    /// is what arrived, so nothing an instruction says is lost on the way
+    /// through this node's rows — but when to start afresh, which no row
+    /// keeps.
+    #[tokio::test]
+    async fn what_a_node_keeps_of_a_database_gives_its_instruction_back() {
+        for told in [
+            a_whole_database_instruction(),
+            errand::Database {
+                slots: vec![2, 3],
+                primary: "10.42.0.1:30002".into(),
+                replication_from: Vec::new(),
+                published: false,
+                ..a_whole_database_instruction()
+            },
+        ] {
+            let database = crate::infra::db::open_in_memory().await.expect("open");
+            keeping_stores_for(&database, "nd-a").await;
+            crate::infra::deploy::hold::database(
+                &database,
+                &Config::default(),
+                &Container::new(),
+                "nd-a",
+                told.clone().into(),
+            )
+            .await
+            .expect("held");
+            let held = services::all(&database, None)
+                .await
+                .expect("services")
+                .pop()
+                .expect("one");
+
+            let back = crate::infra::deploy::standbys::said_here(&database, &held, None, None)
+                .await
+                .expect("read")
+                .expect("an engine row");
+            assert_eq!(
+                back,
+                errand::Database {
+                    afresh_since: None,
+                    ..told
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_node_keeps_of_a_store_gives_its_instruction_back() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        keeping_stores_for(&database, "nd-a").await;
+        let told = errand::Store {
+            project: "shop".into(),
+            service: "files".into(),
+            image: crate::domain::policies::garage::image_for("2").expect("image"),
+            version: "2".into(),
+            memory_limit: Some(256 << 20),
+            disk_limit: Some(10 << 30),
+            rpc_secret: "ab".repeat(32),
+            admin_token: "token".into(),
+            domain: Some("files.example".into()),
+            slots: vec![1],
+            running: false,
+            buckets: vec![errand::StoreBucket {
+                name: "uploads".into(),
+                max_size: 1 << 20,
+                public: true,
+                public_hostname: Some("cdn.example".into()),
+                cors_origins: vec!["https://app.example".into()],
+                expire_days: Some(30),
+                abort_uploads_days: Some(7),
+            }],
+            keys: vec![errand::StoreKey {
+                bucket: "uploads".into(),
+                name: "web".into(),
+                access_key_id: "GK1".into(),
+                secret_key: "s".repeat(64),
+                access: "read_only".into(),
+            }],
+            cpu_millicores: Some(2000),
+            log_timestamps: true,
+            log_budget: Some(64 << 20),
+            afresh_since: Some(1_700_000_000_000),
+        };
+        crate::infra::deploy::hold::store(
+            &database,
+            &Config::default(),
+            &Container::new(),
+            "nd-a",
+            told.clone().into(),
+        )
+        .await
+        .expect("kept");
+        let held = services::all(&database, None)
+            .await
+            .expect("services")
+            .pop()
+            .expect("one");
+        assert_eq!(held.cpu_millicores, Some(2000));
+        assert!(held.log_timestamps);
+
+        let back = crate::infra::deploy::stores::said_here(&database, &held)
+            .await
+            .expect("read")
+            .expect("a store row");
+        assert_eq!(
+            back,
+            errand::Store {
+                afresh_since: None,
+                ..told
+            }
+        );
     }
 
     /// A store kept for another node is the owner's rows, landed: Garage's

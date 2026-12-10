@@ -165,6 +165,7 @@ pub async fn dispatch(
     let buckets = object_stores::buckets(database, &service.id).await?;
     let keys = object_stores::keys_of_store(database, &service.id).await?;
     let contents = Contents::of(&buckets, &keys);
+    let afresh_since = services::afresh_at(database, &service.id).await?;
     let allowed: Vec<String> =
         crate::infra::network::candidates_for(database, service.kind.placement_capability())
             .await
@@ -189,7 +190,14 @@ pub async fn dispatch(
             }
             continue;
         }
-        let payload = instruction(&project.name, &service, &store, slots, &contents)?;
+        let payload = written(&instruction(
+            &project.name,
+            &service,
+            &store,
+            slots,
+            &contents,
+            afresh_since,
+        ))?;
         let queued = errand::queue_if_changed(
             database,
             &node_id,
@@ -222,13 +230,14 @@ pub async fn withdraw(database: &SqliteDatabase, service: &Service) -> PlatformR
     let project = projects::find(database, &service.project_id)
         .await?
         .ok_or_else(|| PlatformError::Refused("no project for this store".into()))?;
-    let payload = instruction(
+    let payload = written(&instruction(
         &project.name,
         service,
         &store,
         Vec::new(),
         &Contents::default(),
-    )?;
+        None,
+    ))?;
     let mut sent = 0;
     for node_id in replicas::of_service(database, &service.id)
         .await?
@@ -297,8 +306,9 @@ fn instruction(
     store: &crate::domain::entities::object_store::ObjectStore,
     slots: Vec<u32>,
     contents: &Contents,
-) -> PlatformResult<serde_json::Value> {
-    serde_json::to_value(errand::Store {
+    afresh_since: Option<i64>,
+) -> errand::Store {
+    errand::Store {
         project: project.to_string(),
         service: service.name.clone(),
         image: service.image.clone(),
@@ -312,6 +322,45 @@ fn instruction(
         running: service.desired_state == DesiredState::Running,
         buckets: contents.buckets.clone(),
         keys: contents.keys.clone(),
-    })
-    .map_err(|error| PlatformError::Refused(error.to_string()))
+        cpu_millicores: service.cpu_millicores,
+        log_timestamps: service.log_timestamps,
+        log_budget: service.log_budget,
+        afresh_since,
+    }
+}
+
+fn written(told: &errand::Store) -> PlatformResult<serde_json::Value> {
+    serde_json::to_value(told).map_err(|error| PlatformError::Refused(error.to_string()))
+}
+
+/// What this node starts its own copy of a store from: the instruction it
+/// would send a node holding the same slots, from the same rows. A store
+/// held for another node has those rows too, written from that node's
+/// last instruction. `None` when there is no store row to say anything.
+pub async fn said_here(
+    database: &SqliteDatabase,
+    service: &Service,
+) -> PlatformResult<Option<errand::Store>> {
+    let Some(store) = object_stores::of_service(database, &service.id).await? else {
+        return Ok(None);
+    };
+    let project = projects::find(database, &service.project_id)
+        .await?
+        .ok_or_else(|| PlatformError::Refused("no project for this store".into()))?;
+    let slots = replicas::of_service(database, &service.id)
+        .await?
+        .iter()
+        .filter(|replica| replica.is_here() && !replica.evicted())
+        .map(|replica| replica.slot)
+        .collect();
+    let buckets = object_stores::buckets(database, &service.id).await?;
+    let keys = object_stores::keys_of_store(database, &service.id).await?;
+    Ok(Some(instruction(
+        &project.name,
+        service,
+        &store,
+        slots,
+        &Contents::of(&buckets, &keys),
+        services::afresh_at(database, &service.id).await?,
+    )))
 }

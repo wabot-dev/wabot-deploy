@@ -10,7 +10,6 @@
 //! handful of rows; the alternative is bookkeeping that has to be
 //! right in six places instead of one.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use wabot::sqlite::SqliteDatabase;
@@ -19,93 +18,6 @@ use crate::domain::errors::PlatformResult;
 use crate::infra::edge::routes::{self, RouteTable, Upstream};
 use crate::infra::repositories::ports;
 use crate::infra::repositories::services;
-
-/// Where the edge sends a request for each copy of one service, and
-/// which copy each address belongs to.
-///
-/// **Two different questions live one word apart here**, and both are
-/// answered in this list. A copy *here* is reached at the container's
-/// own address on the port it listens on. A copy *elsewhere* is reached
-/// at that node's overlay address and the port bound there — never the
-/// container's own, because a CNI bridge subnet is identical on every
-/// node, so a container address names a different container on each
-/// machine that reads it.
-///
-/// One entry per replica, which is the whole of the load balancing: a
-/// node running two copies appears twice and takes twice the traffic,
-/// and nothing carries a weight.
-///
-/// Keyed by replica so the console can say *which copy* is not
-/// answering. That is why this is one function rather than the two
-/// halves it used to be: the page and the router have to derive the
-/// same address, and a second derivation is a second answer.
-pub fn upstreams_of(
-    here: &[crate::domain::entities::replica::Replica],
-    elsewhere: &[crate::domain::entities::replica::Replica],
-    nodes: &[crate::infra::network::Node],
-    service_id: &str,
-    container_port: u16,
-) -> Vec<(String, SocketAddr)> {
-    // No address means no copy is running there. Left out rather than
-    // guessed at: a proxy attempt to a dead address is a hung request,
-    // where a name with nothing behind it is a truthful 404.
-    let mut upstreams: Vec<(String, SocketAddr)> = here
-        .iter()
-        .filter(|replica| replica.service_id == service_id)
-        .filter_map(|replica| {
-            let address = replica.address.as_deref()?;
-            match format!("{address}:{container_port}").parse::<SocketAddr>() {
-                Ok(upstream) => Some((replica.id.clone(), upstream)),
-                Err(_) => {
-                    tracing::warn!(%address, port = container_port, "unroutable");
-                    None
-                }
-            }
-        })
-        .collect();
-
-    for replica in elsewhere
-        .iter()
-        .filter(|replica| replica.service_id == service_id)
-        .filter(|replica| !replica.evicted())
-    {
-        // A copy that has reported no port yet is unreachable, and an
-        // invented address here is a request that hangs rather than one
-        // that fails over.
-        let Some(port) = reaching(replica, container_port) else {
-            continue;
-        };
-        let overlay = replica
-            .node_id
-            .as_ref()
-            .and_then(|node_id| nodes.iter().find(|node| &node.id == node_id))
-            .and_then(|node| node.overlay_ip.as_deref());
-        let Some(overlay) = overlay else {
-            continue;
-        };
-        match format!("{overlay}:{port}").parse::<SocketAddr>() {
-            Ok(upstream) => upstreams.push((replica.id.clone(), upstream)),
-            Err(_) => tracing::warn!(%overlay, port, "upstream skipped: not an address"),
-        }
-    }
-    upstreams
-}
-
-/// The overlay port that reaches one container port of a copy elsewhere.
-///
-/// A node older than per-port reports sent one port, which reached its
-/// first named port, so that one is all there is to use. One that reports
-/// per port and lists none for this container port does not answer on it,
-/// and the copy is left out rather than sent somebody else's traffic.
-pub fn reaching(
-    replica: &crate::domain::entities::replica::Replica,
-    container_port: u16,
-) -> Option<u16> {
-    match replica.overlay_ports.is_empty() {
-        true => replica.overlay_port,
-        false => replica.overlay_ports.get(&container_port).copied(),
-    }
-}
 
 /// Recompute every route and hand the new set to the edge.
 ///
@@ -119,155 +31,23 @@ pub async fn sync(
 ) -> PlatformResult<usize> {
     let ports = ports::all(database).await?;
     let services = services::all(database, None).await?;
-    // Addresses are per replica now: a service is *n* running copies,
-    // and which of them a name reaches is the route table's question.
-    let placements = crate::infra::repositories::replicas::here(database).await?;
-    // And the copies that are *not* here: a name this node answers for
-    // reaches every copy of its service, wherever it runs, or placing
-    // one elsewhere would quietly halve what the name serves rather
-    // than doubling it.
-    let nodes = crate::infra::network::all(database)
-        .await
-        .unwrap_or_default();
-    let elsewhere = crate::infra::repositories::replicas::elsewhere(database).await?;
-    // Which of this node's own names it was asked to answer for.
+    // The names of this node's own services that it was chosen to answer
+    // for, each routed from what any other node chosen for it is told.
     //
-    // It used to answer for all of them, automatically, because the
-    // node that owns a service was assumed to be the one exposing it.
-    // That is not the model: the only thing separating a private node
-    // from a public one is whether it exposes its own address, so a
-    // node can perfectly well own a service that is served from
-    // somewhere else — and building a route here for a name pointing at
-    // another machine would mean this node answering for a name it was
-    // not chosen for.
-    let me = crate::infra::network::me(database).await.ok().flatten();
-    let serving =
-        crate::infra::repositories::edges::of_node(database, me.as_ref().map(|node| &*node.id))
-            .await
-            .unwrap_or_default();
-
-    let public_buckets = crate::infra::repositories::object_stores::public_bucket_names(database)
-        .await
-        .unwrap_or_default();
-
-    let mut hosts = Vec::new();
-    for port in &ports {
-        let Some(hostname) = &port.hostname else {
-            continue;
-        };
-        if !serving.contains(hostname) {
-            continue;
-        }
-        let Some(service) = services.iter().find(|s| s.id == port.service_id) else {
-            continue;
-        };
-        // **A database's name is not an HTTP name.**
-        //
-        // An edge terminates TLS and proxies HTTP; Postgres speaks its
-        // own protocol on a TCP socket, and a request forwarded to 5432
-        // arrives as a startup packet whose length is the ASCII of
-        // `GET `. `docs/databases.md` says a database gets no hostname
-        // for exactly this reason — and then the naming work gave it
-        // one, because a database's name is what `verify-full` checks,
-        // and this loop builds a route for *any* port that has one.
-        //
-        // Found on the node: `orders.db-test.…` in the route table,
-        // proxying to `10.42.2.200:5432`. Nothing could work through it
-        // and the door was public.
-        //
-        // Only the route goes. The `service_edge` row stays and is what
-        // `acme::wanted_names` reads, so the certificate is still
-        // ordered and still served — by the database itself, on its
-        // published port, which is where it was always presented from.
-        if service.kind.is_database() {
-            continue;
-        }
-        // Where each copy of this service answers, wherever it runs.
-        //
-        // One function for both halves — see `upstreams_of`. They used
-        // to be built here in two, and the console needed the same
-        // answer to say which copy is out of rotation: a third place
-        // deriving one address is how the three come to disagree.
-        let upstreams: Vec<SocketAddr> = upstreams_of(
-            &placements,
-            &elsewhere,
-            &nodes,
-            &service.id,
-            port.container_port,
-        )
-        .into_iter()
-        .map(|(_, address)| address)
-        .collect();
-
-        // Nothing running: the route is dropped rather than kept
-        // pointing at where it used to be. A 404 from the edge is a
-        // truthful answer; a proxy attempt to a dead address is a hung
-        // request.
-        if upstreams.is_empty() {
-            continue;
-        }
-
-        let upstream = match service.kind.is_store()
-            && port.container_port == crate::domain::policies::garage::S3_PORT
-        {
-            true => Upstream::S3 {
-                api: upstreams,
-                public: match public_buckets.contains(hostname) {
-                    true => upstreams_of(
-                        &placements,
-                        &elsewhere,
-                        &nodes,
-                        &service.id,
-                        crate::domain::policies::garage::WEB_PORT,
-                    )
-                    .into_iter()
-                    .map(|(_, address)| address)
-                    .collect(),
-                    false => Vec::new(),
-                },
-            },
-            false => Upstream::Proxy(upstreams),
-        };
-        routes::upsert(database, hostname, &upstream, Some(&service.id)).await?;
-        hosts.push(hostname.clone());
-    }
-
+    // It used to answer for all of them, automatically, because the node
+    // that owns a service was assumed to be the one exposing it. That is
+    // not the model: a node can own a service that is served from
+    // somewhere else, and building a route here for a name pointing at
+    // another machine would be this node answering for a name it was not
+    // chosen for.
+    //
+    // A name with nothing running behind it gets no route: a 404 from the
+    // edge is a truthful answer, and a proxy attempt to a dead address is
+    // a request that hangs. A database's gets none either, and keeps its
+    // `service_edge` row, which is what `acme::wanted_names` reads: the
+    // certificate is still ordered and served, by the database itself.
+    let (hosts, redirected) = crate::infra::deploy::names::route_own(database, &services).await?;
     routes::retain_proxies(database, &hosts).await?;
-
-    // The names that send their requests to one of these. Answered here
-    // when this node was chosen for the redirect's own name — not its
-    // target's, which may be served somewhere else entirely — and only
-    // while the target has something running: a redirect to a name that
-    // answers 404 is a longer way to the same nothing, and it keeps this
-    // node and the ones told about it in agreement.
-    let mut redirected = Vec::new();
-    for redirect in crate::infra::repositories::redirects::all(database).await? {
-        if !serving.contains(&redirect.hostname) {
-            continue;
-        }
-        let Some(port) = ports.iter().find(|port| port.id == redirect.port_id) else {
-            continue;
-        };
-        let running = !upstreams_of(
-            &placements,
-            &elsewhere,
-            &nodes,
-            &redirect.service_id,
-            port.container_port,
-        )
-        .is_empty();
-        if !running {
-            continue;
-        }
-        routes::upsert(
-            database,
-            &redirect.hostname,
-            &Upstream::Redirect(redirect.target.clone()),
-            Some(&redirect.service_id),
-        )
-        .await?;
-        redirected.push(redirect.hostname);
-    }
     routes::retain_redirects(database, &redirected).await?;
 
     // The console keeps its own names whatever the services do. The
@@ -425,12 +205,24 @@ mod tests {
             .expect("replicas")[0]
             .clone();
         replica.overlay_port = Some(30001);
-        assert_eq!(reaching(&replica, 3902), Some(30001));
+        assert_eq!(
+            crate::infra::deploy::upstreams::reaching(&replica, 3902),
+            Some(30001)
+        );
 
         replica.overlay_ports = std::collections::BTreeMap::from([(3900, 30001), (3902, 30002)]);
-        assert_eq!(reaching(&replica, 3900), Some(30001));
-        assert_eq!(reaching(&replica, 3902), Some(30002));
-        assert_eq!(reaching(&replica, 80), None);
+        assert_eq!(
+            crate::infra::deploy::upstreams::reaching(&replica, 3900),
+            Some(30001)
+        );
+        assert_eq!(
+            crate::infra::deploy::upstreams::reaching(&replica, 3902),
+            Some(30002)
+        );
+        assert_eq!(
+            crate::infra::deploy::upstreams::reaching(&replica, 80),
+            None
+        );
     }
 
     /// A node with a name of its own, which is what makes it able to
@@ -612,7 +404,7 @@ mod tests {
             .await
             .expect("sync");
 
-        let at = |port: u16| SocketAddr::from(([10, 42, 1, 5], port));
+        let at = |port: u16| std::net::SocketAddr::from(([10, 42, 1, 5], port));
         assert_eq!(
             table.resolve("uploads.files.example"),
             Some(Upstream::S3 {

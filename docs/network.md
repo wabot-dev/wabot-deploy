@@ -330,9 +330,9 @@ Still open:
 | 11 | Managed nodes | A node's version travels; another node may keep it up to date, restart it, back it up, and read its copies' logs. And a node may own nothing at all | **written** |
 | 12 | Groups | Health and failover across the upstreams of one name | |
 | 13 | Paths that come back | A tunnel that died is noticed, and repaired by the node that can repair it | **built** 2026-11-23 and run between the two VMs; not yet met on node-l1 |
-| 14 | One way to start a copy | Every copy of a plain service, this node's included, starts from the same instruction through the same executor | **built** 2026-12-09 and run between the two VMs; step 8 left |
-| 15 | Engines through the same door | A database's and a store's copies, the same way | after 14, not designed |
-| 16 | One way to answer for a name | A name's route is made from one instruction on every node serving it, the owner's included | after 15, not designed |
+| 14 | One way to start a copy | Every copy of a plain service, this node's included, starts from the same instruction through the same executor | **built** 2026-12-09 and run between the two VMs |
+| 15 | Engines through the same door | A database's and a store's copies, the same way | **built** 2026-12-09; a database run between the two VMs, a store not |
+| 16 | One way to answer for a name | A name's route is made from one instruction on every node serving it, the owner's included | **built** 2026-12-09 and run between the two VMs |
 
 The table used to number Groups 10 while the prose below called the
 direction-with-no-path phase 10. The prose is what anybody cites, so the
@@ -2276,6 +2276,11 @@ two: the console's use cases (`node_user_install_release`,
 each check today whether the node is supervised and whether an update or
 a backup is already running. `Certificate` is a transfer.
 
+**Where it stands, 2026-12-09.** The three phases are built and each has
+run between the two VMs. Of this last paragraph nothing is: the two
+tests for `Zone` and `Directory`, and the one place for `Manage`'s and
+`Command`'s questions.
+
 ## Phase 14: one way to start a copy — proposed 2026-12-05, built 2026-12-09
 
 A copy on this node and a copy on another start by two paths, and every
@@ -2532,13 +2537,20 @@ Jorge said to implement on 2026-12-09, with each of these as proposed.
 
 ### What was built, 2026-12-09
 
-Steps 1 to 7 and 9. Step 8 is not: `published_ports` and
-`forwards_wanted` already decide between them that a copy here is a DNAT
-and a copy elsewhere a forward, and folding them into one function
-changes what is written on a container's ports label, which is what a
-boot compares — so done carelessly it recreates every container at the
-first start of the release that carries it. It waits for a change that
-needs it.
+Steps 1 to 7 and 9 first. Step 8 was left that morning — `published_ports`
+and `forwards_wanted` already decided between them that a copy here is a
+DNAT and a copy elsewhere a forward, and folding them into one function
+risked changing what is written on a container's ports label, which is
+what a boot compares — and built that afternoon, when Jorge asked for it
+with phases 15 and 16.
+
+- **`infra::deploy::publish::targets`** is step 8: the one function for
+  every published port. For each it answers the copies here the kernel
+  rewrites it to, or the address this process carries it to, and never
+  both. `published_ports` and `forwards_wanted` read it, where each
+  decided its own half. The label did not change: a test writes it for a
+  service with a published port and a named one and was run on the code
+  before and after, so the release recreates no container for this.
 
 - **`Deployer::said`** is the one builder. `holders()` adds the slots and
   the credential per node; `instruction_here` is what this node starts
@@ -2608,38 +2620,266 @@ container read before and after each step:
   Adding copies here used to be asked of nobody.
 - `scripts/vm.sh suite`: 1875 passed as root, and nothing on the machine
   changed.
+- Step 8, the same day: a database published on the owner with its
+  primary on the other VM was answered on the owner's port by this
+  process and reached the primary; one with its primary here was the
+  kernel's, with no listener; both stayed closed until their list named
+  the caller. Neither VM recreated a container when it took the build.
 
 Not yet: any of it on node-0 and node-l1, where the instruction crosses
 a real network, nor the devbox.
 
-## Phase 15: engines through the same door — after 14
+## Phase 15: engines through the same door — designed and built 2026-12-09
 
 `Database` and `Store` are placed by errands of their own
-(`standbys::dispatch`, `stores::dispatch`) and held by
-`collect::hold_database` and `collect::hold_store`, which write an
-engine's rows and end, as `host_service` does, in a `DeployService`. On
-the owner `try_deploy` reads the same things off its own rows through
-`prepare_engine` and `prepare_store`. The same two halves, on the
-executor phase 14 leaves, once it has run ordinary copies for a release.
+(`standbys::dispatch`, `stores::dispatch`) and were held by
+`collect::hold_database` and `collect::hold_store`, which wrote an
+engine's rows and ended, as `host_service` did, in a `DeployService`. On
+the owner `try_deploy` read the same things off its own rows through
+`prepare_engine` and `prepare_store`. Asked for by Jorge on 2026-12-09,
+with step 8 and phase 16.
 
-Not designed. What an engine's instruction carries that a plain copy's
-does not, and so what the design has to settle:
+### What reading the code found
 
-- a role per slot — primary or standby;
-- where the primary answers, which exists only once it has deployed, so
-  the order the instructions leave in is part of the design;
-- credentials and a certificate that are the owner's;
-- a seed or a restore before the first start;
-- for a store, its buckets and its keys.
+The same fault phase 14 describes, in the five places an engine's
+instruction is poorer than a plain service's:
 
-## Phase 16: one way to answer for a name — after 15
+1. **A database's CPU ceiling never travelled.** `errand::Database` and
+   `errand::Store` carry memory and no CPU, and the row a holder makes is
+   born with half a core. The resources form sets both for an engine, so
+   a database given two cores ran with two on its owner and half of one
+   on every other node. Seen on the VMs: `cpu.max` read `50000 100000`
+   there whatever the owner said.
+2. **Nor how its log is kept**, for either engine, nor a database's disk
+   reservation. The log form is offered for an engine and its page said
+   nothing about the copies it did not reach.
+3. **Deploy reached no copy elsewhere, and the log said it had.** With no
+   copy here `deploy` said the same instruction again, which
+   `queue_if_changed` drops: `no copy here: the nodes holding this service
+   were told to run it`, for a database nothing was sent to.
+4. **Every instruction that arrived was a restart, and so was every
+   deployment on the owner.** A database has no way to be told the same
+   thing twice: saving a form with nothing changed restarted the primary
+   here, and anything that made the payload differ restarted it
+   elsewhere.
+5. **Nobody asked the receiving node whether it had room.** A plain copy
+   is admitted by the holder's own meters when its instruction arrives; a
+   database or a store was written straight through.
 
-`tell_edges` builds an `errand::Edge` for every node chosen to serve a
-name and skips this one. This node's own routes come from `routing::sync`,
-out of ports, redirects and public buckets; a name served for another
-node comes from what `collect::serve_name` wrote. Two writers of one
-table, and the three fields that were late to the errand are the price.
+### The design
 
-The rule here: `tell_edges` builds this node's instruction too, and a
-name's route is made from an instruction wherever it is served. Not
-designed.
+What an engine's instruction carries that a plain copy's does not, and
+what each turned out to need:
+
+- **A role per slot.** Already there: the instruction names the slots
+  and which is the primary's, and a copy's role is whether its slot is
+  that one. Nothing to add, and the reason a database's slots are part of
+  what a copy is compared on (below).
+- **Where the primary answers**, which exists only once it has deployed.
+  The order stays as it was: the node holding the primary is told at
+  once, a node holding only standbys is told nothing until the primary's
+  port is known, and `primary_reported` says it again when the port
+  arrives. This node's own instruction is built either way, and a standby
+  here with nowhere to follow is refused by the deployment in the words it
+  always used.
+- **Credentials and a certificate that are the owner's.** The credentials
+  are in the instruction. The certificate stays its own errand, because a
+  renewal is a signal and not a restart.
+- **A seed or a restore before the first start.** Not in the instruction:
+  a restore is something the node holding the primary did to it, and a
+  backup is that node's. It is the one thing an engine's row keeps that no
+  instruction says, beside who the row belongs to.
+- **For a store, its buckets and its keys.** In the instruction, and put
+  into the running Garage rather than into a new container.
+
+And the design is phase 14's:
+
+- **One builder, and this node gets one too.** `standbys::said_here` and
+  `stores::said_here` build this node's instruction with the function
+  that builds every other node's. Who may follow the primary is worked
+  out once, for whichever node holds it: the owner used to work its own
+  out from its rows and send the other node's.
+- **A copy is started from the instruction.** `instruction::Said` is what
+  a node starts a service's copies from, for all three kinds. The
+  `Service` comes from it — ceilings and log settings included — and so
+  do the engine's row (`instruction::engine`) and the store's
+  (`instruction::store`), each written out with no `..row`. A node
+  holding a copy writes that same value as its row
+  (`databases::adopt`), so its row cannot say what the instruction did
+  not.
+- **Two halves.** `hold::database` and `hold::store` are *record*, then
+  *converge*, as `hold::hold` is for a plain service, and the collector
+  only calls them. Record keeps the instruction as it arrived, and asks
+  this machine whether it has room before it writes the ceilings.
+- **Converge compares.** A database's and a store's container carries
+  `wabot.instruction` too. What starts no container differs by kind: a
+  database is replaced when its slots change, because a primary admits
+  the standbys beside it by a file it reads at its start; a store is not
+  replaced for its buckets and keys. A store's container from before the
+  label is judged as it always was, by what its rows said before the
+  instruction, so the release that brings the label restarts no store to
+  add a bucket.
+- **Starting afresh** is `afresh_since` here too, so Deploy reaches every
+  copy.
+
+### What it does not do
+
+- It does not put a store's buckets and keys through the instruction on
+  the owner: a form there writes the rows and puts them into the running
+  Garage, and the node holding a store elsewhere writes its rows from the
+  instruction and does the same. What a node keeps gives the instruction
+  back, by a test.
+- It does not move a primary, promote a standby or carry a backup. Each
+  is what it was.
+- An engine's volume and its port are still rows, written by whoever made
+  the row, from the engine's kind.
+
+### What was built
+
+- **The instruction carries** `cpu_millicores`, `disk_limit` (a
+  database's; a store's already travelled), `log_timestamps`,
+  `log_budget` and `afresh_since`, for both engines. A holder writes a
+  CPU ceiling only when one is said: an owner older than this says none,
+  and clearing the half core the row was born with would leave the copy
+  the node's whole share.
+- **`instruction::Said`**, its three digests and the three lists of what
+  starts nothing; `Deployer::instruction_here` answers for every kind,
+  from the kept instruction on a holder and from the builder on the
+  owner. A copy held since before instructions were kept is built from
+  its rows by the same builder, which reads there what the last
+  instruction left.
+- **`hold::database`, `hold::store`**, with the room question
+  (`Deployer::room_on`) asked of this machine for both.
+- **`standbys::followers`** answers for a primary here as for one
+  elsewhere, and the file Postgres reads comes out the same as it did
+  from the rows: a test compares the two.
+
+### What a release carrying it has to say
+
+- **A database's copy on another node restarts once when its owner is
+  updated.** The instruction gains fields, so it is said again; a holder
+  on an older version deploys at every instruction that arrives, and one
+  on this version replaces a container that says nothing about what it
+  was started from. A store's does not restart.
+- A database on its own node is left by the update and replaced by its
+  first deployment after it, once, as every deployment used to do.
+- After that a form saved unchanged restarts no database, and Deploy
+  restarts every copy of one.
+
+### What the VMs said
+
+wabot-dev as owner, with one database whose primary is on wabot-dev-2 and
+one whose primary is here, and the pid of every container read before and
+after each step:
+
+- The owner updated first: nothing restarted there, and the other VM —
+  still on the build before this — was told once and restarted its copy
+  once. The holder's own update restarted nothing.
+- The far database: its resources form saved unchanged restarted
+  nothing; the CPU ceiling raised to one core arrived, and `cpu.max`
+  there read `100000 100000`; the same form again restarted nothing; a
+  disk reservation alone arrived, was written on the holder's row and
+  left the copy; timestamps turned on were on its lines; Deploy restarted
+  it; a restart of either node restarted nothing; the copy killed was
+  started again by the watch from what was kept, with the same label and
+  its ceiling.
+- The database here: its first deployment after the update replaced it
+  once; the same form again restarted nothing; a ceiling changed and
+  Deploy each replaced it.
+
+Not seen: a store between the two VMs, which 512 MB does not leave room
+for beside two databases; the holder's own refusal for want of room,
+because the owner's forecast refuses first; a standby on a third node.
+
+## Phase 16: one way to answer for a name — designed and built 2026-12-09
+
+`tell_edges` built an `errand::Edge` for every node chosen to serve a
+name and skipped this one. This node's own routes came from
+`routing::sync`, out of ports, redirects and public buckets; a name served
+for another node came from what `collect::serve_name` wrote. Two writers
+of one table, and the three fields that were late to the errand are the
+price.
+
+### What reading the code found
+
+1. **A database's name was proxied by every node but its owner.**
+   `routing::sync` skips a database — an edge speaks HTTP, and a request
+   forwarded to 5432 arrives as a startup packet — and `tell_edges` did
+   not: a database's name pointing at another node was sent there like
+   any name, and that node proxied HTTP to the database's port.
+2. **A redirect was sent with another port's copies.** This node routes a
+   redirect by the port it points at. The errand looked the name up among
+   the ports, found none, and took the service's first named port: with
+   two named ports, a redirect to the second was withdrawn from an edge
+   whenever only the second had a copy answering.
+3. **Who may connect was read two ways**: off the service's rows here,
+   off the route elsewhere.
+
+### The design
+
+- **One builder.** `names::said` answers, for one service, every node
+  chosen for one of its names and the whole of what that node is told —
+  this node among them. `tell_edges` queues the others'; `routing::sync`
+  makes this node's routes from its own.
+- **Reached the same way.** `upstreams::reached` takes who is going to
+  dial: a copy on the reader's own bridge is reached at the container's
+  address, any other at the overlay port its node bound. It replaces
+  `routing::upstreams_of` and `upstreams::upstreams`, which were that one
+  rule written for each reader, and it is the only thing in an
+  instruction that differs by who reads it.
+- **One reading.** `names::answer` turns an instruction into a route, a
+  name held with none, or a withdrawal, on the node that built it and on
+  every other.
+- **Two halves.** `names::hold` is *record* — the claim, the other nodes
+  answering for the name, the relay secret, and the instruction as it
+  arrived (`claim.said`, migration 0089) — then *converge*. A boot
+  converges every name held for another node on what was kept
+  (`names::converge_kept`), so a node that has just been updated makes
+  its routes from the fields its older version read past. A redirect
+  sent to a node too old to read it stayed a proxy after that node's
+  update, because the owner says a thing only when it changes.
+- **A route of this node's own carries its list**, as one written for
+  another node does (`routes::upsert_own`), and the edge reads it there.
+  Every form that changes a list already rebuilt the routes; the pass
+  that watches the lists for a change made outside the console rebuilds
+  them too, where it used to reload the table.
+- **`Edge::unrouted`** says a name is held and nothing is proxied for it:
+  a database's. The claim stays, because it is what lets a node answer
+  the challenge for the certificate the owner orders. A node older than
+  this proxies as before.
+
+### What it does not do
+
+- It does not choose which nodes answer for a name, order a certificate
+  or relay a challenge. Each is what it was.
+- A name on no port and on no redirect reaches nothing. An edge used to
+  be given the service's first named port for it, and this node never
+  routed it.
+
+### What the VMs said
+
+- The owner's own name, on a route that now carries its list: 403 from
+  an address off the list, 200 once the list named it, within seconds of
+  the form.
+- A name owned by the private VM and answered by the public one, with
+  the public one granting `edge` for the walk: claimed, kept and routed
+  there; a redirect answered 301; the public VM restarted and both
+  routes were there; the service deleted on its owner, and the claim and
+  both routes went.
+- **And a fault this found, older than the phase.** With a list on that
+  name, the public VM answered 404: the name had been withdrawn from it.
+  A report says what the reporter runs and nothing said the other way, so
+  a member never knew its authority's version and every question about
+  that node's age was answered "too old" — here, "an edge that would
+  ignore the list is not given the name". On a network where a private
+  node owns the services and a public one answers for them, which is what
+  node-l1 and node-0 are, no name with a list was served at all. The
+  answer to a report says what the answering node runs now
+  (`api::Heard::version`), and the same walk then read 403 off the list
+  and 200 on it. An authority older than this still says nothing.
+
+- `scripts/vm.sh suite`, with step 8 and both phases in: 1907 passed as
+  root, and nothing on the machine changed.
+
+Not seen: a name answered by two nodes at once, a store's public half on
+another node, any of it across a real network.

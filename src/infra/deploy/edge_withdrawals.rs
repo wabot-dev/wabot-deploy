@@ -65,6 +65,7 @@ mod tests {
             redirect_to: None,
             allowed: None,
             s3_public: None,
+            unrouted: false,
         })
         .expect("payload");
         errand::queue(database, node, errand::Kind::Edge, &payload)

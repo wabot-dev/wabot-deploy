@@ -585,15 +585,22 @@ happened:
   The forgetting, which is also the only cure for a dialler whose clock
   went back, has run only in a test: the two VMs are one network, and on
   its own network the waiting side judges nothing by age.
-- One instruction per node (`docs/network.md`, phase 14) is built for
-  plain services and has run between the two VMs, not on node-0 and
-  node-l1. Left of it: one function for every published port's target
-  (step 8), and stopping what an instruction does not name by asking
-  containerd — the placement form still stops a copy before it moves its
-  row. Databases and stores still start from their rows (phase 15), and a
-  name's route is still built two ways (phase 16); neither is designed.
-  `errand::LOG_SETTINGS_SINCE` is 0.50.0 for the reason `DIRECTORY_SINCE`
-  was: it has to be the version this ships in.
+- One instruction per node (`docs/network.md`, phases 14 to 16) is built
+  for plain services, databases, stores and names, and has run between
+  the two VMs — a store has not — and not on node-0 and node-l1. Left of
+  it: stopping what an instruction does not name by asking containerd
+  (the placement form still stops a copy before it moves its row), a
+  store's buckets and keys on its owner, which still go from a form into
+  Garage, and the small ones the plan lists last: a test each for `Zone`
+  and `Directory`, and one place for `Manage`'s and `Command`'s
+  questions. `errand::LOG_SETTINGS_SINCE` is 0.50.0 for the reason
+  `DIRECTORY_SINCE` was: it has to be the version this ships in, and a
+  database's ceilings and log settings ship with it.
+- A node learns what the node it joined runs from that node's answer to a
+  report (`api::Heard::version`). Before, it never knew, and took it for
+  too old to read a list: a private node's name with a list was withdrawn
+  from the public node answering for it. An authority older than this
+  still says nothing, so the name comes back when that node is updated.
 - Projects are kept apart by the kernel (`infra::isolation`, two chains
   from `FORWARD` and `INPUT`), verified on the VM on 2026-11-19, and its
   overlay half between the two VMs on 2026-11-20: a container reaches no
@@ -679,30 +686,39 @@ Jorge on 2026-11-18 and built on 2026-12-09. A copy here was built from
 the owner's rows and a copy elsewhere from the rows an errand wrote, so
 whatever the errand did not carry worked on one node and silently not on
 the other: ceilings, the release, the ports, the volumes and the log's
-timestamps each went that way. Now `Deployer::said` builds the one
-instruction, the owner starts its own copies from it
-(`instruction::instructed`), and another node starts from the one it was
-sent and kept (`service.held`). Three things follow for whoever adds a
-setting:
+timestamps each went that way, and a database's CPU ceiling after them.
+Now one builder makes the instruction for each kind — `Deployer::said`,
+`standbys::said_here`, `stores::said_here` — the owner starts its own
+copies from it (`instruction::Said`), and another node starts from the
+one it was sent and kept (`service.held`). Three things follow for
+whoever adds a setting:
 
-- **A field added to `Service` does not compile** until
-  `instruction::instructed` says whether it is who the service is or
-  something a copy is started with, and the second has to be on
-  `errand::Host` to be said.
+- **A field added to `Service`, to a database's row or to a store's does
+  not compile** until `instruction::instructed`, `managed`, `engine` or
+  `store` says whether it is who the thing is or something a copy is
+  started with, and the second has to be on the instruction to be said.
 - **A container carries what it was started from** (`wabot.instruction`),
   and a deployment leaves one that already matches. So an instruction may
   be said twice, a boot restarts nothing, and "start it again" is
   something the instruction says (`afresh_since`, the Deploy button). A
-  field that starts no container goes in `instruction::STARTS_NOTHING`,
-  or changing it restarts every copy.
+  field that starts no container goes in the list for its kind in
+  `instruction`, or changing it restarts every copy. A database's slots
+  are not in its list: a standby added beside a primary restarts it.
 - **A release that adds a field restarts the copies whose instruction
   sets it**, once, at its first start, because the digest is of the
   instruction as that version reads it. That is the point — a node that
   was too old to read a field takes it up — and its notes have to say so.
 
-`Deployer::placed` is the one call for a change of placement, and
-`Deployer::room_on` the one question about a machine's room.
-`docs/network.md`, phase 14.
+`Deployer::placed` is the one call for a change of placement,
+`Deployer::room_on` the one question about a machine's room, and
+`publish::targets` the one answer to where a published port goes.
+
+**A name is routed from its instruction, on every node.** The same rule,
+built the same day: `names::said` builds what every node chosen for a
+name is told, this one included, and `names::answer` is the one reading
+of it. A route of this node's own carries its list as one made for
+another node does, so whatever is added to a name has to be on
+`errand::Edge` to work here at all. `docs/network.md`, phases 14 to 16.
 
 **A copy that stops on its own is started again, and a deployment that
 failed is not.** Decided by Jorge on 2026-10-17: restart with a growing

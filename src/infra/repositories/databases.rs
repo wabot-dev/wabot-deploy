@@ -28,24 +28,24 @@ pub async fn adopt(
     service_id: &str,
     told: &crate::infra::network::errand::Database,
 ) -> PlatformResult<()> {
-    let holds_the_primary = told.slots.contains(&told.primary_slot);
+    let said = crate::infra::deploy::instruction::engine(service_id, None, told);
     let row = (
-        service_id.to_string(),
-        Engine::parse(&told.engine).as_str().to_string(),
-        told.version.clone(),
-        told.admin_user.clone(),
-        told.admin_password.clone(),
-        told.database_name.clone(),
-        told.replication_user.clone(),
-        told.replication_password.clone(),
-        i64::from(told.primary_slot),
-        (!holds_the_primary && !told.primary.is_empty()).then(|| told.primary.clone()),
-        told.qualified_domain.clone(),
-        holds_the_primary
-            .then(|| serde_json::to_string(&told.replication_from).unwrap_or_default()),
-        told.name.clone(),
-        holds_the_primary && told.published,
-        Mode::parse(&told.mode).as_str().to_string(),
+        said.service_id,
+        said.engine.as_str().to_string(),
+        said.version,
+        said.admin_user,
+        said.admin_password,
+        said.database_name,
+        said.replication_user,
+        said.replication_password,
+        i64::from(said.primary_slot),
+        said.primary_endpoint,
+        said.owner_domain,
+        said.replication_from
+            .map(|from| serde_json::to_string(&from).unwrap_or_default()),
+        said.owner_name,
+        said.owner_published,
+        said.mode.as_str().to_string(),
     );
     database
         .write(move |connection| {
@@ -755,6 +755,11 @@ mod tests {
             name: None,
             published: false,
             running: true,
+            cpu_millicores: None,
+            disk_limit: None,
+            log_timestamps: false,
+            log_budget: None,
+            afresh_since: None,
         };
         adopt(&database, &service.id, &told).await.expect("adopt");
         assert_eq!(

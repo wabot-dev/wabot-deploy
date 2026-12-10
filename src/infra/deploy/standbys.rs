@@ -77,16 +77,14 @@ pub async fn dispatch(
             .push(replica.slot);
     }
 
-    let primary_node = placements
-        .iter()
-        .find(|replica| replica.slot == row.primary_slot)
-        .and_then(|replica| replica.node_id.clone());
-    let followers = followers(database, &row, &placements, primary_node.as_deref()).await?;
+    let followers = followers(database, &row, &placements).await?;
     let name = crate::infra::deploy::qualified_database_name(database, &project, service).await;
     let published = crate::infra::repositories::ports::of_service(database, &service.id)
         .await?
         .iter()
         .any(|port| port.host_port.is_some());
+    let afresh_since =
+        crate::infra::repositories::services::afresh_at(database, &service.id).await?;
 
     // The same function the placement form offers nodes with, so what
     // was offerable and what is dispatchable cannot drift apart — they
@@ -138,7 +136,7 @@ pub async fn dispatch(
             (None, false) => String::new(),
         };
 
-        let payload = instruction(
+        let payload = written(&instruction(
             &project.name,
             service,
             &row,
@@ -153,8 +151,9 @@ pub async fn dispatch(
                 },
                 name: name.clone(),
                 published: holds_the_primary && published,
+                afresh_since,
             },
-        )?;
+        ))?;
 
         let queued = crate::infra::network::errand::queue_if_changed(
             database,
@@ -225,27 +224,113 @@ async fn send_certificate(
     Ok(())
 }
 
-/// Who may follow a primary held on another node: the overlay address of
-/// every node holding a standby, this one included.
+/// What this node starts its own copies of a database from: the
+/// instruction it would send a node holding the same slots.
 ///
-/// The node holding the primary admits its own standbys by its bridge, as
-/// any primary does, so it is left out.
+/// For a database of its own, from the rows every other node's is built
+/// from. For one it holds for another node and has no kept instruction
+/// for, from what that node's last one left on the row. `None` when there
+/// is no engine row to say anything.
+pub async fn said_here(
+    database: &SqliteDatabase,
+    service: &Service,
+    primary: Option<(String, u16)>,
+    domain: Option<String>,
+) -> PlatformResult<Option<crate::infra::network::errand::Database>> {
+    let Some(row) = of_service(database, &service.id).await? else {
+        return Ok(None);
+    };
+    let project = crate::infra::repositories::projects::find(database, &service.project_id)
+        .await?
+        .ok_or_else(|| PlatformError::Refused("no project for this database".into()))?;
+    let running = crate::infra::repositories::services::find(database, &service.id)
+        .await?
+        .map_or(service.desired_state, |row| row.desired_state)
+        == crate::domain::entities::service::DesiredState::Running;
+    let placements =
+        crate::infra::repositories::replicas::of_service(database, &service.id).await?;
+    let slots: Vec<u32> = placements
+        .iter()
+        .filter(|replica| replica.is_here() && !replica.evicted())
+        .map(|replica| replica.slot)
+        .collect();
+
+    if !service.is_ours() || row.primary_endpoint.is_some() {
+        let holding = Holding {
+            primary: row.primary_endpoint.clone().unwrap_or_default(),
+            slots,
+            running,
+            replication_from: row.replication_from.clone().unwrap_or_default(),
+            name: row.owner_name.clone(),
+            published: row.owner_published,
+            afresh_since: None,
+        };
+        let domain = row.owner_domain.clone();
+        return Ok(Some(instruction(
+            &project.name,
+            service,
+            &row,
+            &domain,
+            holding,
+        )));
+    }
+
+    let holds_the_primary = slots.contains(&row.primary_slot);
+    let published = crate::infra::repositories::ports::of_service(database, &service.id)
+        .await?
+        .iter()
+        .any(|port| port.host_port.is_some());
+    let holding = Holding {
+        // Empty for a standby whose primary has said nowhere yet, and the
+        // deployment refuses to start it: a standby told to follow nowhere
+        // would come up as a primary of its own.
+        primary: match (primary, holds_the_primary) {
+            (Some((host, port)), false) => format!("{host}:{port}"),
+            _ => String::new(),
+        },
+        slots,
+        running,
+        replication_from: match holds_the_primary {
+            true => followers(database, &row, &placements).await?,
+            false => Vec::new(),
+        },
+        name: crate::infra::deploy::qualified_database_name(database, &project, service).await,
+        published: holds_the_primary && published,
+        afresh_since: crate::infra::repositories::services::afresh_at(database, &service.id)
+            .await?,
+    };
+    Ok(Some(instruction(
+        &project.name,
+        service,
+        &row,
+        &domain,
+        holding,
+    )))
+}
+
+/// Who may follow the primary from another node: the overlay address of
+/// every node holding a standby, other than the one holding the primary.
+///
+/// That node admits its own standbys by its bridge, as any primary does,
+/// so it is left out — this node included, when the primary is here.
 async fn followers(
     database: &SqliteDatabase,
     row: &Database,
     placements: &[crate::domain::entities::replica::Replica],
-    primary_node: Option<&str>,
 ) -> PlatformResult<Vec<String>> {
-    if primary_node.is_none() {
+    let Some(primary) = placements
+        .iter()
+        .find(|replica| replica.slot == row.primary_slot)
+    else {
         return Ok(Vec::new());
-    }
+    };
     let nodes = crate::infra::network::all(database)
         .await
         .map_err(|error| PlatformError::Refused(error.to_string()))?;
     let mut from: Vec<String> = placements
         .iter()
         .filter(|replica| replica.slot != row.primary_slot && !replica.evicted())
-        .filter(|replica| replica.node_id.as_deref() != primary_node)
+        .filter(|replica| replica.node_id != primary.node_id)
         .filter_map(|replica| {
             nodes
                 .iter()
@@ -261,6 +346,7 @@ async fn followers(
     from.dedup();
     Ok(from)
 }
+
 /// One instruction, for one node and one set of slots.
 ///
 /// Shared by [`dispatch`] and [`withdraw`] because the difference between
@@ -274,7 +360,7 @@ fn instruction(
     row: &Database,
     domain: &Option<String>,
     holding: Holding,
-) -> PlatformResult<serde_json::Value> {
+) -> crate::infra::network::errand::Database {
     let Holding {
         primary,
         slots,
@@ -282,8 +368,9 @@ fn instruction(
         replication_from,
         name,
         published,
+        afresh_since,
     } = holding;
-    serde_json::to_value(crate::infra::network::errand::Database {
+    crate::infra::network::errand::Database {
         project: project.to_string(),
         service: service.name.clone(),
         image: service.image.clone(),
@@ -318,8 +405,16 @@ fn instruction(
         name,
         published,
         running,
-    })
-    .map_err(|error| PlatformError::Refused(error.to_string()))
+        cpu_millicores: service.cpu_millicores,
+        disk_limit: service.disk_limit,
+        log_timestamps: service.log_timestamps,
+        log_budget: service.log_budget,
+        afresh_since,
+    }
+}
+
+fn written(told: &crate::infra::network::errand::Database) -> PlatformResult<serde_json::Value> {
+    serde_json::to_value(told).map_err(|error| PlatformError::Refused(error.to_string()))
 }
 
 /// What one node is told it holds, apart from the database itself.
@@ -330,6 +425,7 @@ struct Holding {
     replication_from: Vec<String>,
     name: Option<String>,
     published: bool,
+    afresh_since: Option<i64>,
 }
 /// Tell every node holding a copy of this database to let it go.
 ///
@@ -371,7 +467,7 @@ pub async fn withdraw(
         .or_else(|| row.primary_endpoint.clone())
         .unwrap_or_default();
 
-    let payload = instruction(
+    let payload = written(&instruction(
         &project.name,
         service,
         &row,
@@ -383,8 +479,9 @@ pub async fn withdraw(
             replication_from: Vec::new(),
             name: None,
             published: false,
+            afresh_since: None,
         },
-    )?;
+    ))?;
 
     let mut sent = 0;
     for node_id in crate::infra::repositories::replicas::of_service(database, &service.id)

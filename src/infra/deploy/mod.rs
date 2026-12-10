@@ -31,7 +31,9 @@ pub mod instruction;
 pub mod jobs;
 pub mod logs;
 mod measure;
+pub mod names;
 pub mod planner;
+pub mod publish;
 pub mod quotas;
 pub mod restarts;
 pub mod routing;
@@ -480,20 +482,19 @@ impl Deployer {
     pub async fn converge_doors(&self, seen: &mut Option<String>) {
         crate::infra::firewall::heal(&self.database).await;
         self.keep_projects_apart(true).await;
-        let Some(table) = &self.routes else {
+        if self.routes.is_none() {
             return;
-        };
+        }
         let Ok(lists) = crate::infra::repositories::allowlists::all(&self.database).await else {
             return;
         };
         let mut lists: Vec<_> = lists.into_iter().collect();
         lists.sort();
         let now = format!("{lists:?}");
+        // The routes again and not only the table: a route for a name of
+        // this node's own carries its list, as one sent elsewhere does.
         if seen.as_ref().is_some_and(|before| *before != now) {
-            match crate::infra::edge::routes::load(&self.database).await {
-                Ok(loaded) => table.load(loaded),
-                Err(error) => tracing::warn!(%error, "could not reload the edge's allowlists"),
-            }
+            self.sync_routes().await;
         }
         *seen = Some(now);
     }
@@ -885,10 +886,10 @@ impl Deployer {
         // than the release node-0 was on (Jorge, 2026-11-16).
         let released = self.released(service).await;
         // What the copies here are started from, which is what every other
-        // node holding one is told. `None` for a managed engine.
+        // node holding one is told.
         let said = self.instruction_here(project, &released).await?;
         let wanted = match &said {
-            Some(said) => instruction::instructed(&released, said),
+            Some(said) => said.service(&released),
             None => released,
         };
         let service = &wanted;
@@ -981,7 +982,7 @@ impl Deployer {
         project: &Project,
         service: &Service,
         replica: &Replica,
-        said: Option<&errand::Host>,
+        said: Option<&instruction::Said>,
     ) -> DeployResult<Option<Ipv4Addr>> {
         let result = self.try_deploy(project, service, replica, said).await;
 
@@ -1054,6 +1055,7 @@ impl Deployer {
         &self,
         service: &Service,
         id: &str,
+        said: Option<&instruction::Said>,
     ) -> DeployResult<Option<store::Prepared>> {
         if !service.kind.is_store() {
             return Ok(None);
@@ -1076,6 +1078,10 @@ impl Deployer {
         if let Some(from) = &row.restored_from {
             self.bring_store(service, id, from).await?;
         }
+        let row = match said {
+            Some(instruction::Said::Store(said)) => instruction::store(&row, said),
+            _ => row,
+        };
         Ok(Some(store::prepare(
             &self.config.node.data_dir,
             id,
@@ -1197,31 +1203,72 @@ impl Deployer {
             .is_none_or(|now| now.desired_state == DesiredState::Stopped))
     }
 
-    /// The instruction this node starts a plain service's copies from: the
-    /// one it builds for a service of its own, and the one another node
-    /// sent for a service held for it. A copy held since before
-    /// instructions were kept has none, and its rows say as much as the
-    /// instruction that wrote them did.
+    /// The instruction this node starts a service's copies from: the one
+    /// it builds for a service of its own, and the one another node sent
+    /// for a service held for it. A copy held since before instructions
+    /// were kept has none, and its rows say as much as the instruction
+    /// that wrote them did.
     ///
-    /// `None` for a managed engine, still started from its rows
-    /// (`docs/network.md`, phase 15).
+    /// `None` for an engine with no row to build one from, which the
+    /// deployment refuses in its own words.
     async fn instruction_here(
         &self,
         project: &Project,
         service: &Service,
-    ) -> DeployResult<Option<errand::Host>> {
-        if service.kind.is_managed() {
-            return Ok(None);
+    ) -> DeployResult<Option<instruction::Said>> {
+        use instruction::Said;
+        fn read<T: serde::de::DeserializeOwned>(kept: &Option<String>) -> Option<T> {
+            kept.as_deref()
+                .and_then(|kept| serde_json::from_str(kept).ok())
         }
-        if !service.is_ours() {
-            let kept = services::held(&self.database, &service.id)
-                .await?
-                .and_then(|kept| serde_json::from_str::<errand::Host>(&kept).ok());
-            if let Some(kept) = kept {
-                return Ok(Some(kept));
+        let kept = match service.is_ours() {
+            true => None,
+            false => services::held(&self.database, &service.id).await?,
+        };
+        if service.kind.is_store() {
+            return Ok(match read(&kept) {
+                Some(kept) => Some(Said::Store(kept)),
+                None => stores::said_here(&self.database, service)
+                    .await?
+                    .map(Said::Store),
+            });
+        }
+        if service.kind.is_database() {
+            if let Some(kept) = read(&kept) {
+                return Ok(Some(Said::Database(kept)));
             }
+            let primary = self.primary_overlay(service).await?;
+            let domain = crate::infra::node::settings::domain(&self.database).await;
+            return Ok(
+                standbys::said_here(&self.database, service, primary, domain)
+                    .await?
+                    .map(Said::Database),
+            );
         }
-        Ok(Some(self.said(project, service).await?))
+        Ok(Some(Said::Host(match read(&kept) {
+            Some(kept) => kept,
+            None => self.said(project, service).await?,
+        })))
+    }
+
+    /// What the first copy of a service here was started from, against
+    /// the instruction this node holds for it now. `None` when there is no
+    /// container to ask about.
+    pub async fn started_from(
+        &self,
+        project: &Project,
+        service: &Service,
+    ) -> Option<instruction::Started> {
+        let replica = self.mine(service).await.ok()?.into_iter().next()?;
+        let client = Containerd::connect().await.ok()?;
+        let id = replica.container_id(&project.slug, &service.slug);
+        let labels = containers::labels(&client, &id).await.ok()??;
+        let stored = services::find(&self.database, &service.id).await.ok()??;
+        let said = self
+            .instruction_here(project, &self.released(&stored).await)
+            .await
+            .ok()??;
+        Some(instruction::started(&labels, &said))
     }
 
     /// Whether this copy already runs what its instruction says.
@@ -1260,6 +1307,28 @@ impl Deployer {
             .collect())
     }
 
+    /// Where each port this service publishes here is answered: by the
+    /// kernel for a copy here, or carried by this process to one elsewhere.
+    async fn published(&self, service: &Service) -> DeployResult<Vec<publish::Published>> {
+        let primary_slot = match service.kind.is_database() {
+            true => databases::of_service(&self.database, &service.id)
+                .await?
+                .map(|row| row.primary_slot),
+            false => None,
+        };
+        let nodes = crate::infra::network::all(&self.database)
+            .await
+            .map_err(|error| DeployError::Refused(error.to_string()))?;
+        Ok(publish::targets(&publish::Asked {
+            kind: service.kind,
+            ours: service.is_ours(),
+            ports: &ports::of_service(&self.database, &service.id).await?,
+            copies: &replicas::of_service(&self.database, &service.id).await?,
+            primary_slot,
+            nodes: &nodes,
+        }))
+    }
+
     /// Every port this copy is published on, as the rows say it should
     /// be right now.
     ///
@@ -1274,28 +1343,19 @@ impl Deployer {
         replica: &Replica,
     ) -> DeployResult<Vec<PortMapping>> {
         let ports = ports::of_service(&self.database, &service.id).await?;
-        // A database is published on its primary and nowhere else. A
-        // standby given the same host port took writes it refuses, and
-        // with the primary on another node it would have answered on the
-        // port the owner forwards from, ahead of the forward.
-        let a_standby = match service.kind.is_database() {
-            true => databases::of_service(&self.database, &service.id)
-                .await?
-                .is_some_and(|row| row.primary_slot != replica.slot),
-            false => false,
-        };
-        let published: Vec<PortMapping> = ports
-            .iter()
-            .filter(|_| !a_standby)
-            .filter_map(|port| {
-                Some(PortMapping {
-                    host_port: port.host_port?,
-                    container_port: port.container_port,
-                    // Every interface: this is the operator asking for
-                    // the port to be reachable, which is what
-                    // publishing means.
-                    host_ip: None,
-                })
+        let published: Vec<PortMapping> = self
+            .published(service)
+            .await?
+            .into_iter()
+            .filter(|port| {
+                matches!(&port.target, publish::Target::Here(slots) if slots.contains(&replica.slot))
+            })
+            .map(|port| PortMapping {
+                host_port: port.host_port,
+                container_port: port.container_port,
+                // Every interface: this is the operator asking for the
+                // port to be reachable, which is what publishing means.
+                host_ip: None,
             })
             .collect();
 
@@ -1376,7 +1436,7 @@ impl Deployer {
         project: &Project,
         service: &Service,
         replica: &Replica,
-        said: Option<&errand::Host>,
+        said: Option<&instruction::Said>,
     ) -> DeployResult<Option<Ipv4Addr>> {
         let client = Containerd::connect().await?;
         let id = replica.container_id(&project.slug, &service.slug);
@@ -1427,12 +1487,14 @@ impl Deployer {
         // fails inside the shim, where the message is about a mount
         // rather than about the directory nobody created.
         let declared: Vec<(String, String)> = match said {
-            Some(said) => said
+            Some(instruction::Said::Host(said)) => said
                 .volumes
                 .iter()
                 .map(|kept| (kept.name.clone(), kept.path.clone()))
                 .collect(),
-            None => volumes::of_service(&self.database, &service.id)
+            // An engine's volume is its kind's, written beside its row by
+            // whoever made that row.
+            _ => volumes::of_service(&self.database, &service.id)
                 .await?
                 .into_iter()
                 .map(|volume| (volume.name, volume.path))
@@ -1503,7 +1565,9 @@ impl Deployer {
 
         // What only a managed engine needs: its generated files, its
         // tuning, its credentials and its role.
-        let prepared = self.prepare_engine(project, service, replica, &net).await?;
+        let prepared = self
+            .prepare_engine(project, service, replica, &net, said)
+            .await?;
         // Written on the container below, so reconciliation can tell a
         // database started before the switch moved from one started
         // after it.
@@ -1511,7 +1575,7 @@ impl Deployer {
         if let Some(prepared) = &prepared {
             mounts.extend(prepared.mounts.iter().cloned());
         }
-        let store = self.prepare_store(service, &id).await?;
+        let store = self.prepare_store(service, &id, said).await?;
         if let Some(store) = &store {
             mounts.push(store.mount.clone());
         }
@@ -1543,7 +1607,9 @@ impl Deployer {
         // Said already holds its groups' variables, and a held service has
         // no groups here to read.
         let mut env: Vec<(String, String)> = match said {
-            Some(said) => said.env.clone(),
+            Some(instruction::Said::Host(said)) => said.env.clone(),
+            // An engine's environment is the node's to write, below.
+            Some(_) => Default::default(),
             None => {
                 crate::infra::repositories::env_groups::environment(&self.database, service).await?
             }
@@ -1600,7 +1666,7 @@ impl Deployer {
                 ),
             ])
             .into_iter()
-            .chain(said.map(|said| (instruction::LABEL.to_string(), instruction::digest(said))))
+            .chain(said.map(|said| (instruction::LABEL.to_string(), said.digest())))
             .collect(),
             shm_size: prepared.as_ref().and_then(|prepared| prepared.shm_size),
             cgroups_path: None,
@@ -2305,7 +2371,7 @@ impl Deployer {
     ///
     /// The edge probes upstream *addresses*; a page shows replica
     /// *rows*. This is the join, and it derives nothing of its own —
-    /// `routing::upstreams_of` is the same function that told the edge
+    /// `upstreams::reached` is the same function that told the edge
     /// where to send, so the address asked about is the address probed.
     ///
     /// Empty when this node routes nothing for the service, which is
@@ -2326,9 +2392,8 @@ impl Deployer {
             return Vec::new();
         }
 
-        let (Ok(here), Ok(elsewhere), Ok(ports)) = (
-            replicas::here(&self.database).await,
-            replicas::elsewhere(&self.database).await,
+        let (Ok(placements), Ok(ports)) = (
+            replicas::of_service(&self.database, &service.id).await,
             ports::of_service(&self.database, &service.id).await,
         ) else {
             return Vec::new();
@@ -2339,14 +2404,14 @@ impl Deployer {
 
         let mut failing = Vec::new();
         for port in &ports {
-            for (replica, address) in crate::infra::deploy::routing::upstreams_of(
-                &here,
-                &elsewhere,
+            for (replica, address) in upstreams::reached(
+                upstreams::Reader::Here,
+                &placements,
                 &nodes,
-                &service.id,
                 port.container_port,
             ) {
-                if down.contains(&address) && !failing.contains(&replica) {
+                let down = address.parse().is_ok_and(|address| down.contains(&address));
+                if down && !failing.contains(&replica) {
                     failing.push(replica);
                 }
             }
@@ -2976,6 +3041,11 @@ impl Deployer {
             Err(error) => tracing::warn!(%error, "could not release the names held for others"),
         }
 
+        // The names still held for others, from what each owner last
+        // said: a node that has just been updated reads here the fields
+        // its older version read past.
+        names::converge_kept(&self.database).await;
+
         // Always, not only when something started: a node whose
         // containers all survived still needs its routes built, and
         // the control-plane rows are written here too.
@@ -3186,7 +3256,7 @@ impl Deployer {
             }
         };
         let wanted = match &said {
-            Some(said) => instruction::instructed(&pinned, said),
+            Some(said) => said.service(&pinned),
             None => pinned,
         };
         let outcome = self
@@ -3289,105 +3359,15 @@ impl Deployer {
     async fn forwards_wanted(
         &self,
     ) -> DeployResult<std::collections::BTreeMap<u16, std::net::SocketAddr>> {
-        let nodes = crate::infra::network::all(&self.database)
-            .await
-            .map_err(|error| DeployError::Refused(error.to_string()))?;
         let mut wanted = std::collections::BTreeMap::new();
         for service in services::all(&self.database, None).await? {
-            if !service.is_ours() {
-                continue;
-            }
-            if service.kind == Kind::Container {
-                wanted.extend(self.carried_elsewhere(&service, &nodes).await?);
-                continue;
-            }
-            if !service.kind.is_database() {
-                continue;
-            }
-            let Some(published) = ports::of_service(&self.database, &service.id)
-                .await?
-                .into_iter()
-                .find_map(|port| port.host_port)
-            else {
-                continue;
-            };
-            let Some(row) = databases::of_service(&self.database, &service.id).await? else {
-                continue;
-            };
-            let Some(primary) = replicas::in_slot(&self.database, &service.id, row.primary_slot)
-                .await?
-                .filter(|primary| !primary.evicted())
-            else {
-                continue;
-            };
-            let (Some(node_id), Some(port)) = (&primary.node_id, primary.overlay_port) else {
-                continue;
-            };
-            let Some(overlay) = nodes
-                .iter()
-                .find(|node| &node.id == node_id)
-                .and_then(|node| node.overlay_ip.as_deref())
-            else {
-                continue;
-            };
-            if let Ok(target) = format!("{overlay}:{port}").parse() {
-                wanted.insert(published, target);
+            for port in self.published(&service).await? {
+                if let publish::Target::Elsewhere(target) = port.target {
+                    wanted.insert(port.host_port, target);
+                }
             }
         }
         Ok(wanted)
-    }
-
-    /// The published ports of a service with no copy here, each carried to
-    /// the overlay port its copy elsewhere reported for that container port.
-    ///
-    /// A copy here wins: the portmap plugin answers its published ports,
-    /// and a forward as well would be two owners for one port. Only a port
-    /// reported per container port is used, because the single
-    /// `overlay_port` of an older node reaches its first named port, and
-    /// carrying a raw TCP port there would hand an SSH client to an HTTP
-    /// server. A forward has one target, so of several copies elsewhere the
-    /// lowest slot takes the port.
-    async fn carried_elsewhere(
-        &self,
-        service: &Service,
-        nodes: &[crate::infra::network::Node],
-    ) -> DeployResult<Vec<(u16, std::net::SocketAddr)>> {
-        let published: Vec<Port> = ports::of_service(&self.database, &service.id)
-            .await?
-            .into_iter()
-            .filter(|port| port.host_port.is_some())
-            .collect();
-        if published.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut copies: Vec<Replica> = replicas::of_service(&self.database, &service.id)
-            .await?
-            .into_iter()
-            .filter(|copy| !copy.evicted())
-            .collect();
-        if copies.iter().any(Replica::is_here) {
-            return Ok(Vec::new());
-        }
-        copies.sort_by_key(|copy| copy.slot);
-        let mut carried = Vec::new();
-        for port in published {
-            let Some(host_port) = port.host_port else {
-                continue;
-            };
-            let target = copies.iter().find_map(|copy| {
-                let overlay = nodes
-                    .iter()
-                    .find(|node| Some(&node.id) == copy.node_id.as_ref())?
-                    .overlay_ip
-                    .as_deref()?;
-                let reached = copy.overlay_ports.get(&port.container_port)?;
-                format!("{overlay}:{reached}").parse().ok()
-            });
-            if let Some(target) = target {
-                carried.push((host_port, target));
-            }
-        }
-        Ok(carried)
     }
 
     /// Tell every node holding a primary for this one what it holds, again.
@@ -3772,21 +3752,13 @@ impl Deployer {
         if !service.is_ours() {
             return;
         }
-        let (Ok(chosen), Ok(nodes), Ok(placements)) = (
-            crate::infra::repositories::edges::of_service(&self.database, &service.id).await,
-            crate::infra::network::all(&self.database).await,
-            replicas::of_service(&self.database, &service.id).await,
-        ) else {
-            tracing::warn!(service = %service.slug, "could not work out who answers for its names");
-            return;
+        let told = match names::said(&self.database, service).await {
+            Ok(told) => told,
+            Err(error) => {
+                tracing::warn!(service = %service.slug, %error, "could not work out who answers for its names");
+                return;
+            }
         };
-        let declared = ports::of_service(&self.database, &service.id)
-            .await
-            .unwrap_or_default();
-        let me = nodes.iter().find(|node| node.is_self).map(|node| &*node.id);
-        let mine = crate::infra::edge::certs::ca_certificate_pem(&self.database)
-            .await
-            .ok();
         // Who still lets this node ask, worked out once rather than per
         // row: the same rule the form that chose them applies, so the
         // picker and the dispatch cannot drift apart.
@@ -3796,117 +3768,31 @@ impl Deployer {
             .into_iter()
             .map(|node| node.id)
             .collect();
-        let redirects =
-            crate::infra::repositories::redirects::of_service(&self.database, &service.id)
-                .await
-                .unwrap_or_default();
-        let list = match crate::infra::repositories::allowlists::admitted(
-            &self.database,
-            &crate::domain::values::allowlist::Door::Service(service.id.clone()),
-        )
-        .await
-        {
-            Ok(list) => list,
-            Err(error) => {
-                tracing::warn!(%error, service = %service.slug, "could not read who may reach it");
-                return;
-            }
-        };
-        let carried: Vec<String> = list
-            .networks()
-            .iter()
-            .map(crate::domain::values::allowlist::written)
-            .collect();
-        let public_buckets = match service.kind.is_store() {
-            true => crate::infra::repositories::object_stores::public_bucket_names(&self.database)
-                .await
-                .unwrap_or_default(),
-            false => Vec::new(),
-        };
 
-        for (hostname, node_id) in &chosen {
-            let container_port = declared
-                .iter()
-                .find(|port| port.hostname.as_deref() == Some(&**hostname))
-                .or_else(|| declared.iter().find(|port| port.hostname.is_some()))
-                .map(|port| port.container_port);
-            let upstreams = container_port
-                .map(|port| crate::infra::deploy::upstreams::upstreams(&placements, &nodes, port))
-                .unwrap_or_default();
-            // This node's own choice needs no errand: it does not poll
-            // itself, and its route comes from the local sync off the same
-            // rows.
-            if Some(&**node_id) == me {
+        for names::Told {
+            hostname,
+            node,
+            here,
+            edge,
+        } in told
+        {
+            // This node's own is not an errand: `routing::sync` makes its
+            // route from the same instruction.
+            if here {
                 continue;
             }
             // And a node that no longer lets this one ask gets none. The
             // row outlives the permission, and queueing against it
             // produces errands that node refuses for ever while this side
             // says the name is served.
-            if !allowed.contains(node_id) {
+            if !allowed.contains(&node) {
                 tracing::debug!(
-                    node = %node_id, %hostname,
+                    %node, %hostname,
                     "skipped: that node has not agreed to serve names for this one"
                 );
                 continue;
             }
-
-            // **An edge that would ignore the list is not given the name.**
-            // One older than allowlists does not read the field and serves
-            // everyone, so a restricted name is withdrawn from it instead —
-            // under the same subject, so the withdrawal replaces the order
-            // to serve and is not queued again on every pass. A name open
-            // to everyone loses nothing there, and is sent as before.
-            let reads_lists = nodes
-                .iter()
-                .find(|node| &node.id == node_id)
-                .is_some_and(|node| {
-                    crate::infra::network::errand::reads_allowlists(node.version.as_deref())
-                });
-            let edge = match list.is_everyone() || reads_lists {
-                true => crate::infra::network::errand::Edge {
-                    hostname: hostname.clone(),
-                    upstreams: upstreams.clone(),
-                    peers: co_edges(&chosen, &nodes, hostname, node_id, mine.as_deref()),
-                    secret: crate::infra::repositories::edges::secret_for(&self.database, hostname)
-                        .await
-                        .ok()
-                        .flatten(),
-                    redirect_to: redirects
-                        .iter()
-                        .find(|redirect| &redirect.hostname == hostname)
-                        .map(|redirect| redirect.target.clone()),
-                    allowed: Some(carried.clone()),
-                    s3_public: match service.kind.is_store()
-                        && container_port == Some(crate::domain::policies::garage::S3_PORT)
-                    {
-                        true => Some(match public_buckets.contains(hostname) {
-                            true => crate::infra::deploy::upstreams::upstreams(
-                                &placements,
-                                &nodes,
-                                crate::domain::policies::garage::WEB_PORT,
-                            ),
-                            false => Vec::new(),
-                        }),
-                        false => None,
-                    },
-                },
-                false => {
-                    tracing::info!(
-                        node = %node_id, %hostname,
-                        "withdrawn: that node would serve the name to everyone"
-                    );
-                    crate::infra::network::errand::Edge {
-                        hostname: hostname.clone(),
-                        upstreams: Vec::new(),
-                        peers: Vec::new(),
-                        secret: None,
-                        redirect_to: None,
-                        allowed: None,
-                        s3_public: None,
-                    }
-                }
-            };
+            let upstreams = edge.upstreams.len();
             let payload = match serde_json::to_value(edge) {
                 Ok(payload) => payload,
                 Err(error) => {
@@ -3917,7 +3803,7 @@ impl Deployer {
 
             match crate::infra::network::errand::queue_if_changed(
                 &self.database,
-                node_id,
+                &node,
                 crate::infra::network::errand::Kind::Edge,
                 &format!("edge:{}:{hostname}", service.id),
                 &payload,
@@ -3925,16 +3811,15 @@ impl Deployer {
             .await
             {
                 Ok(Some(_)) => tracing::info!(
-                    service = %service.slug, node = %node_id, %hostname,
-                    upstreams = upstreams.len(),
+                    service = %service.slug, %node, %hostname, upstreams,
                     "told a node what to answer for"
                 ),
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(%error, node = %node_id, "could not queue an edge instruction")
+                    tracing::warn!(%error, %node, "could not queue an edge instruction")
                 }
             }
-            crate::infra::edge::acme::send_certificate(&self.database, hostname, node_id).await;
+            crate::infra::edge::acme::send_certificate(&self.database, &hostname, &node).await;
         }
     }
 
@@ -5422,6 +5307,7 @@ impl Deployer {
         service: &Service,
         replica: &Replica,
         net: &ProjectNetwork,
+        said: Option<&instruction::Said>,
     ) -> DeployResult<Option<database::Preparation>> {
         if !service.kind.is_database() {
             return Ok(None);
@@ -5435,6 +5321,17 @@ impl Deployer {
                 "{} is a managed database with no engine row",
                 service.slug
             )));
+        };
+
+        // The engine as the instruction says it, which on a node holding a
+        // copy is what its row was written from, and here is what every
+        // such node is told: where a standby follows, who may follow the
+        // primary, and whether clients come from outside the project.
+        let row = match said {
+            Some(instruction::Said::Database(said)) => {
+                instruction::engine(&service.id, Some(&row), said)
+            }
+            _ => row,
         };
 
         // An address of its own, for any copy that has not got one yet.
@@ -6039,58 +5936,6 @@ fn usable_nameservers(contents: &str) -> Vec<String> {
         })
         .collect()
 }
-
-/// Everyone else who answers for this name, as the node being told will
-/// need them.
-///
-/// Address, key and *that node's* authority, because `call::to_node`
-/// verifies rather than merely encrypting and a private node's certificate
-/// has no public root. This node's own anchor comes from the local CA:
-/// `ca_pem` on the self row is what other nodes sent, and is always
-/// `None`.
-///
-/// One author for the payload, because both callers of `tell_edges` have
-/// to build the same bytes — `queue_if_changed` compares them, and two
-/// spellings of the same instruction would queue an errand on every pass.
-fn co_edges(
-    chosen: &[(String, String)],
-    nodes: &[crate::infra::network::Node],
-    hostname: &str,
-    telling: &str,
-    mine: Option<&str>,
-) -> Vec<crate::infra::network::errand::Peer> {
-    let mut peers = Vec::new();
-    for (name, node_id) in chosen {
-        if name != hostname || node_id == telling {
-            continue;
-        }
-        let Some(node) = nodes.iter().find(|node| &node.id == node_id) else {
-            continue;
-        };
-        let ca = match node.is_self {
-            true => mine.map(str::to_string),
-            false => node.ca_pem.clone(),
-        };
-        let (Some(overlay_ip), Some(public_key), Some(ca_pem)) =
-            (node.overlay_ip.clone(), node.public_key.clone(), ca)
-        else {
-            tracing::debug!(
-                node = %node.id, %hostname,
-                "not carried as a co-edge: no address, key or authority for it"
-            );
-            continue;
-        };
-        peers.push(crate::infra::network::errand::Peer {
-            node_id: node.id.clone(),
-            name: node.name.clone(),
-            overlay_ip,
-            public_key,
-            ca_pem,
-        });
-    }
-    peers
-}
-
 /// Everywhere a replication connection to this database may come from.
 ///
 /// **Two kinds, and the second is not a standby at all.**
@@ -6616,6 +6461,82 @@ mod tests {
         );
     }
 
+    /// What a container's ports are written as on its label is what a boot
+    /// compares, so a release that spelled it another way would replace
+    /// every container on the node at its first start.
+    #[tokio::test]
+    async fn a_copys_ports_are_written_on_it_as_they_always_were() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        crate::infra::network::ensure_self(&database, &crate::infra::config::Config::default())
+            .await
+            .expect("self");
+        let mut me = crate::infra::network::me(&database)
+            .await
+            .expect("query")
+            .expect("there");
+        me.overlay_ip = Some("10.42.0.1".into());
+        crate::infra::network::save(&database, &me)
+            .await
+            .expect("saved");
+        let project = crate::infra::repositories::projects::create(&database, "lab")
+            .await
+            .expect("project");
+        let service = services::create(
+            &database,
+            &project.id,
+            "devbox",
+            "registry.example/devbox:1",
+            &[],
+        )
+        .await
+        .expect("service");
+        let ssh = ports::create(&database, &service.id, 2222, true, None, &[])
+            .await
+            .expect("ssh")
+            .host_port
+            .expect("a host port");
+        ports::create(
+            &database,
+            &service.id,
+            3000,
+            false,
+            Some("devbox.example.com"),
+            &[],
+        )
+        .await
+        .expect("https");
+        replicas::ensure_count(&database, &service.id, 2, None)
+            .await
+            .expect("a second copy here");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        for slot in [1, 2] {
+            let copy = replicas::in_slot(&database, &service.id, slot)
+                .await
+                .expect("query")
+                .expect("there");
+            let written = network::render(
+                &deployer
+                    .published_ports(&service, &copy)
+                    .await
+                    .expect("ports"),
+            );
+            let reached = replicas::find(&database, &copy.id)
+                .await
+                .expect("query")
+                .expect("there")
+                .overlay_ports[&3000];
+            assert_eq!(
+                written,
+                format!("*:{ssh}->2222,10.42.0.1:{reached}->3000"),
+                "slot {slot}"
+            );
+        }
+    }
+
     /// A database answers on its published port from its primary alone.
     /// A standby given the same port refused the writes sent to it, and on
     /// a node whose primary runs elsewhere it would have answered ahead of
@@ -6720,6 +6641,65 @@ mod tests {
         assert!(bundle.contains(mine.trim()), "{bundle}");
         assert!(bundle.contains("THEIRS"), "{bundle}");
         assert_eq!(deployer.authorities_for(&ours).await.expect("own"), mine);
+    }
+
+    /// A standby here is started from where the primary said it answers,
+    /// which is what a standby on any other node is told.
+    #[tokio::test]
+    async fn this_node_starts_its_own_standby_from_where_it_would_tell_another_to_follow() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        crate::infra::network::ensure_self(&database, &crate::infra::config::Config::default())
+            .await
+            .expect("self");
+        a_far_node(&database, "nd-far", "10.42.0.9", None).await;
+        let project = crate::infra::repositories::projects::create(&database, "shop")
+            .await
+            .expect("project");
+        let (service, _) = crate::features::databases::create_database_command::CreateDatabase {
+            project_id: &project.id,
+            name: "orders",
+            engine: crate::domain::entities::database::Engine::Postgres,
+            version: "17",
+            memory_limit: 256 * 1024 * 1024,
+            image: None,
+            on: Some("nd-far"),
+            mode: crate::domain::entities::database::Mode::Store,
+        }
+        .run(&database)
+        .await
+        .expect("created");
+        replicas::ensure_count(&database, &service.id, 2, None)
+            .await
+            .expect("a standby here");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+        let said = |deployer: Deployer, project: Project, service: Service| async move {
+            match deployer.instruction_here(&project, &service).await {
+                Ok(Some(instruction::Said::Database(said))) => said,
+                other => panic!("a database's instruction: {other:?}"),
+            }
+        };
+
+        let before = said(deployer.clone(), project.clone(), service.clone()).await;
+        assert_eq!(before.slots, vec![2]);
+        assert_eq!(before.primary, "", "nowhere to follow yet");
+        assert!(before.replication_from.is_empty());
+
+        let primary = replicas::in_slot(&database, &service.id, 1)
+            .await
+            .expect("query")
+            .expect("the primary");
+        replicas::set_overlay_port(&database, &primary.id, Some(30005))
+            .await
+            .expect("what the report wrote");
+        let after = said(deployer, project, service.clone()).await;
+        assert_eq!(after.primary, "10.42.0.9:30005");
+        assert_eq!(
+            instruction::engine(&service.id, None, &after).primary_endpoint,
+            Some("10.42.0.9:30005".to_string())
+        );
     }
 
     /// The address of a primary held elsewhere arrives on a report, and it
@@ -7007,7 +6987,7 @@ mod tests {
             .await
             .expect("built")
             .expect("a plain service");
-        assert!(!by_its_rows.log_timestamps);
+        assert!(!by_its_rows.service(&held).log_timestamps);
 
         services::set_held(
             &database,
@@ -7028,7 +7008,7 @@ mod tests {
             .await
             .expect("read")
             .expect("a plain service");
-        let wanted = instruction::instructed(&held, &said);
+        let wanted = said.service(&held);
         assert!(wanted.log_timestamps);
         assert_eq!(wanted.image, "registry.example/web@sha256:def");
         assert_eq!(wanted.id, held.id);
@@ -7593,6 +7573,109 @@ mod tests {
             .await
             .expect("placed");
         (database, project, service)
+    }
+
+    async fn last_database(
+        database: &SqliteDatabase,
+        node: &str,
+    ) -> crate::infra::network::errand::Database {
+        let told = crate::infra::network::errand::waiting(database, node)
+            .await
+            .expect("errands")
+            .into_iter()
+            .rfind(|errand| errand.kind == crate::infra::network::errand::Kind::Database)
+            .expect("a database errand");
+        serde_json::from_value(told.payload).expect("a database payload")
+    }
+
+    /// None of these travelled for a database: its copy on another node
+    /// ran under the half core its row was born with whatever its owner
+    /// set, wrote no timestamps, kept that node's own log budget, and was
+    /// never reached by Deploy.
+    #[tokio::test]
+    async fn a_node_holding_a_database_is_told_its_ceilings_its_log_and_to_start_again() {
+        let (database, _, service) = database_with_a_standby_elsewhere().await;
+        services::set_cpu_limit(&database, &service.id, Some(2000))
+            .await
+            .expect("cpu");
+        services::set_disk_limit(&database, &service.id, Some(1 << 30))
+            .await
+            .expect("disk");
+        services::set_log_timestamps(&database, &service.id, true)
+            .await
+            .expect("stamped");
+        services::set_log_budget(&database, &service.id, Some(64 << 20))
+            .await
+            .expect("budget");
+        services::set_afresh_at(&database, &service.id, 1_700_000_000_000)
+            .await
+            .expect("asked to start again");
+        let stored = services::find(&database, &service.id)
+            .await
+            .expect("query")
+            .expect("there");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        deployer.dispatch_standbys(&stored).await;
+
+        let told = last_database(&database, "nd-far").await;
+        assert_eq!(told.cpu_millicores, Some(2000));
+        assert_eq!(told.disk_limit, Some(1 << 30));
+        assert!(told.log_timestamps);
+        assert_eq!(told.log_budget, Some(64 << 20));
+        assert_eq!(told.afresh_since, Some(1_700_000_000_000));
+    }
+
+    /// The owner worked out from its rows who may follow its primary, and
+    /// a node holding one for it was told. It starts its own from what it
+    /// would tell that node now, and the file Postgres reads comes out the
+    /// same as it did from the rows.
+    #[tokio::test]
+    async fn this_node_starts_its_own_primary_from_what_it_would_tell_a_node_holding_it() {
+        let (database, project, service) = database_with_a_standby_elsewhere().await;
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        let Some(instruction::Said::Database(said)) = deployer
+            .instruction_here(&project, &service)
+            .await
+            .expect("built")
+        else {
+            panic!("a database's instruction");
+        };
+        assert_eq!(said.slots, vec![1]);
+        assert_eq!(said.primary, "", "a primary follows nobody");
+        assert_eq!(said.replication_from, vec!["10.42.0.9/32".to_string()]);
+
+        let row = databases::of_service(&database, &service.id)
+            .await
+            .expect("query")
+            .expect("its engine");
+        let instructed = instruction::engine(&service.id, Some(&row), &said);
+        let placements = replicas::of_service(&database, &service.id)
+            .await
+            .expect("copies");
+        let nodes = crate::infra::network::all(&database).await.expect("nodes");
+        let net = ProjectNetwork::new(
+            crate::infra::repositories::projects::ensure_network_index(&database, &project.id)
+                .await
+                .expect("index"),
+        )
+        .expect("network");
+        assert_eq!(
+            replication_sources(&instructed, &placements, &nodes, &net),
+            replication_sources(&row, &placements, &nodes, &net)
+        );
+        assert!(
+            replication_sources(&instructed, &placements, &nodes, &net)
+                .contains(&"10.42.0.9/32".to_string()),
+            "the node holding the standby"
+        );
     }
 
     /// A database is told by the other dispatcher, and stopping one has to

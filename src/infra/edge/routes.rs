@@ -717,7 +717,13 @@ pub async fn load(database: &SqliteDatabase) -> SqliteResult<Loaded> {
                 (Upstream::ControlPlane, _, _) => list(&Door::Console),
                 (Upstream::Tenant(id), _, _) => list(&Door::Organisation(id.clone())),
                 (Upstream::Registry(id), _, _) => list(&Door::ProjectRegistry(id.clone())),
-                (_, Some(service), _) => list(&Door::Service(service)),
+                // A route this node made for a service of its own carries
+                // what it would tell any other node, and one written
+                // before it did reads the service's list.
+                (_, Some(_), Some(carried)) => {
+                    Allowed::Only(crate::infra::repositories::allowlists::uncarried(&carried))
+                }
+                (_, Some(service), None) => list(&Door::Service(service)),
                 (_, None, Some(carried)) => {
                     Allowed::Only(crate::infra::repositories::allowlists::uncarried(&carried))
                 }
@@ -815,6 +821,19 @@ pub async fn upsert(
     service_id: Option<&str>,
 ) -> SqliteResult<()> {
     write(database, host, upstream, service_id, None).await
+}
+
+/// Write a route for a name of one of this node's own services, with who
+/// may reach it as this node would tell any other node serving it.
+pub async fn upsert_own(
+    database: &SqliteDatabase,
+    host: &str,
+    upstream: &Upstream,
+    service_id: &str,
+    allowed: Option<&[IpNet]>,
+) -> SqliteResult<()> {
+    let carried = allowed.map(crate::infra::repositories::allowlists::carried);
+    write(database, host, upstream, Some(service_id), carried).await
 }
 
 /// Write a route this node answers for another node, with who that node

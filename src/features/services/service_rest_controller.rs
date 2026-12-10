@@ -6711,6 +6711,7 @@ mod tests {
             redirect_to: None,
             allowed: None,
             s3_public: None,
+            unrouted: false,
         })
         .expect("payload");
         crate::infra::network::errand::queue(

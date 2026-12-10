@@ -398,6 +398,12 @@ pub struct Edge {
     /// signed one works and a public read is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3_public: Option<Vec<String>>,
+    /// The name is held here — its claim, its certificate, the answers to
+    /// its challenges — and nothing is proxied for it: a database's, which
+    /// speaks its own protocol on its published port. A node older than
+    /// this proxies HTTP to the database, where nothing can answer it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unrouted: bool,
 }
 
 /// The arguments of a [`Kind::Directory`] errand: every copy of every
@@ -650,6 +656,24 @@ pub struct Database {
     /// is a copy nobody is watching.
     #[serde(default = "running")]
     pub running: bool,
+
+    /// What a `host` errand carries and this one did not: a database's
+    /// copy on another node ran under the half core it was born with
+    /// whatever its owner set, wrote no timestamps and kept that node's
+    /// own log budget. Absent from an owner older than these, and a node
+    /// older than these reads past them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_timestamps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_budget: Option<u64>,
+    /// When the database was last asked to start afresh: a copy started
+    /// before it is replaced. See [`Host::afresh_since`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afresh_since: Option<i64>,
 }
 
 /// The arguments of a [`Kind::Store`] errand: keep this store here.
@@ -684,6 +708,15 @@ pub struct Store {
     pub buckets: Vec<StoreBucket>,
     #[serde(default)]
     pub keys: Vec<StoreKey>,
+    /// As [`Database::cpu_millicores`] and the three after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_timestamps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_budget: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afresh_since: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -929,6 +962,7 @@ pub async fn withdraw_name(
         redirect_to: None,
         allowed: None,
         s3_public: None,
+        unrouted: false,
     })
     .unwrap_or_default();
     queue(database, node_id, Kind::Edge, &payload).await

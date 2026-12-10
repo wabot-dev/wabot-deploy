@@ -1180,6 +1180,25 @@ pub async fn accept_allows(
         .await?)
 }
 
+/// The release a node said it runs, in its answer to a report. Whether
+/// anything changed, for the same reason [`accept_allows`] says.
+pub async fn accept_version(
+    database: &SqliteDatabase,
+    node_id: &str,
+    version: &str,
+) -> NetworkResult<bool> {
+    let (node_id, version) = (node_id.to_string(), version.to_string());
+    Ok(database
+        .write(move |connection| {
+            Ok(connection.execute(
+                "UPDATE node SET \"version\" = ?2 \
+                 WHERE \"id\" = ?1 AND \"is_self\" = 0 AND \"version\" IS NOT ?2",
+                (node_id, version),
+            )? > 0)
+        })
+        .await?)
+}
+
 /// What to present when dialling `node_id`, if it has said.
 pub async fn dial_secret_of(database: &SqliteDatabase, node_id: &str) -> Option<String> {
     let node_id = node_id.to_string();
@@ -1570,6 +1589,36 @@ pub async fn claimed_for_others(database: &SqliteDatabase) -> NetworkResult<Vec<
 
 pub async fn claimed_by(database: &SqliteDatabase, name: &str) -> NetworkResult<Option<String>> {
     Ok(holder(database, name).await?.flatten())
+}
+
+/// Keep what its owner said about a name this node holds for it.
+pub async fn keep_said(database: &SqliteDatabase, name: &str, said: &str) -> NetworkResult<()> {
+    let (name, said) = (name.to_string(), said.to_string());
+    Ok(database
+        .write(move |connection| {
+            connection.execute(
+                "UPDATE claim SET \"said\" = ?2 WHERE \"name\" = ?1",
+                (name, said),
+            )?;
+            Ok(())
+        })
+        .await?)
+}
+
+/// Every name held for another node with what that node said about it.
+pub async fn said_kept(database: &SqliteDatabase) -> NetworkResult<Vec<(String, String)>> {
+    Ok(database
+        .read(|connection| {
+            connection
+                .prepare(
+                    "SELECT \"name\", \"said\" FROM claim \
+                     WHERE \"authority_id\" IS NOT NULL AND \"said\" IS NOT NULL \
+                     ORDER BY \"name\"",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .await?)
 }
 
 pub async fn release(database: &SqliteDatabase, name: &str) -> NetworkResult<()> {

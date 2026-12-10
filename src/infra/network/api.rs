@@ -115,6 +115,16 @@ pub struct Heard {
     /// one road back. `None` from an older node, read as "no change".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allows: Option<String>,
+    /// The release the answering node runs.
+    ///
+    /// A report says the reporter's, and nothing said the other way: a
+    /// member never knew what its authority ran, so every question it
+    /// asked about that node's age was answered "too old". A name with a
+    /// list of who may connect was taken off the public node answering
+    /// for it, which read as 404 — found between the two VMs on
+    /// 2026-12-09. `None` from an older node, read as "no change".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Which copy's log, in the names both nodes already use for it.
