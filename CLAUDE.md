@@ -532,14 +532,16 @@ happened:
 
 ## Things that are still open
 
-- Agents over MCP (`docs/mcp.md`) are built, in no release yet, and
-  **have met no client anybody ships and no pair of eyes**: the walk on
-  the two VMs (2026-12-18) used `scripts/vm_agents.py`, written from the
-  same reading of the protocol as the server, and every page was read as
-  text. Claude Code against the VM needs somebody's hand on the consent
-  page; claude.ai needs a real node. The door is off on every node until
-  its operator turns it on, and every project is closed to agents until
-  an owner opens it.
+- Agents over MCP (`docs/mcp.md`) are built and in no release yet.
+  Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
+  and with Claude Code 2.1.347 as the client (2026-12-19): connecting,
+  queries, control, the question before a stop and the token's renewal.
+  **Not seen: the dialog Claude Code draws for that question, claude.ai
+  — which needs a real node — and any page by anybody's eyes.** Claude
+  Code names itself by a URL at `claude.ai` that the node fetches, so a
+  node with no way out cannot be connected to by it. The door is off on
+  every node until its operator turns it on, and every project is closed
+  to agents until an owner opens it.
 - Passkeys, trusted devices, approval from one, links and Activity
   (`docs/access.md`) shipped in v0.47.2, the first release since v0.45.0
   that is not a beta, after the v0.46 and v0.47 betas ran on real nodes.

@@ -113,10 +113,14 @@ request, approval, refusal and withdrawal is an event in Your account ›
 Activity, and a live grant is listed and withdrawn from the account and
 from the project.
 
-Changing a ceiling makes a way in, so it asks for a passkey verified in
+Raising a ceiling makes a way in, so it asks for a passkey verified in
 the last five minutes, like the rest of that list in
 [`access.md`](access.md). So do connecting an agent and approving what
-one asked for.
+one asked for. **Lowering a ceiling, or closing the project, asks for
+nothing**: it is what somebody does in a hurry, and a door that has to
+be unlocked before it can be shut is the wrong way round. The first
+version asked for both, which the walk with Claude Code found when a
+project could not be closed from a session six minutes old.
 
 **Asking for more than could ever be given is refused at once**, before
 anybody is put in front of it: more than the ceiling, or more than the
@@ -271,6 +275,14 @@ it has found the thing and checked the level, so a call that would have
 been refused never puts a question in front of anybody, and a client
 that cannot ask is told the thing is done in the console.
 
+**The answer is the client's to give, and a client may be set to give
+it alone**: Claude Code runs an `Elicitation` hook before it draws
+anything, and one that prints "accept" is a yes nobody was asked for.
+That is its person's own configuration on their own machine, and it is
+why the question is a pause in front of a model that was talked into
+something and never a permission. What holds is the ceiling and the
+grant.
+
 Nothing crosses the network for this: an agent connects to the node that
 owns the project, because a service is administered from the node where
 it was created. No errand changes and no `…_SINCE` constant is needed.
@@ -359,20 +371,49 @@ back; a variable set and its value in no answer and not in Activity;
 taking a grant back from the project's page, closing the project, and
 disconnecting, each applying to the next call.
 
-**No MCP client anybody ships has spoken to any of it.** That script and
-the crates' harnesses were written from the same reading of the protocol
-as the server, so what the walk shows is that the node does what was
-meant, not that Claude Code or claude.ai are answered as they expect.
-And **nobody has looked at a page**: each was read as text. Phase 7 is
-still both of those — Claude Code against the VM, which needs somebody's
-hand on the consent page, then claude.ai, which needs a real node and a
-public name.
+**Walked with Claude Code 2.1.347 as the client on 2026-12-19**, against
+the same VM, with `NODE_EXTRA_CA_CERTS` naming the node's own CA and
+`vm_console` as the person. What it does, read off the node's log and
+its own output:
+
+- It speaks this revision and nothing had to be explained to it:
+  `server/discover`, `tools/list`, `tools/call`, and no `initialize`.
+- **It names itself by a document, not by registering**:
+  `client_id=https://claude.ai/oauth/claude-code-client-metadata`. So
+  the node fetched that URL, and the consent page said "Claude Code"
+  because the document does. `claude mcp login --no-browser` printed the
+  address, the consent page was answered, and the redirect it was handed
+  back made it "Authenticated".
+- A model on the other end of it read "You hold no access… call
+  request_access" and did, and told its person the code and the address.
+  Once approved it listed the services, described one — noticing that a
+  variable was set twice, on the service and in a group, and that no
+  value was anywhere — and read the log of a copy on the other node.
+- `set_variables`, `secret_form` and `deploy_service` did what they say.
+- **The question before a stop reached it as written.** Run with `-p`
+  and nobody to ask, it answered no by itself and the service kept
+  running. With an `Elicitation` hook that accepts, it sent the same
+  call again with the answer and the copy on `wabot-dev-2` stopped.
+- Sixteen minutes after connecting, past its access token's fifteen, it
+  called again on the same connection and no `401` was logged: it
+  renewed the token before using it.
+
+**Not seen: the dialog Claude Code draws for that question, claude.ai,
+and any page by anybody's eyes.** claude.ai needs a real node and a
+public name. Each page was read as text.
 
 The VM was left with the door on, every project closed and no agent
 connected.
 
 Known and left:
 
+- **A node with no way out to the internet cannot be connected to by
+  Claude Code.** It names itself by a URL at `claude.ai`, and a document
+  the node cannot fetch vouches for nobody: the person is told the agent
+  is not one this console knows, which is true and does not say why.
+  The metadata could stop advertising documents on such a node, so that
+  a client registers instead; whether Claude Code then does was not
+  tried.
 - Nothing prunes `agent_grant`: a row that ended stays.
 - An approval made with a password-only account works within five
   minutes of signing in and not after, because there is no passkey to

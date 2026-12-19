@@ -150,8 +150,9 @@ impl AgentRestController {
         })
     }
 
-    /// What a project lets agents hold. Opening one to agents makes a way
-    /// in, so it asks for the passkey.
+    /// What a project lets agents hold. Whether the passkey was given is
+    /// read here and judged by the use case, which knows whether this
+    /// opens the project further or shuts it.
     #[post("/projects/:project/settings/agents")]
     #[raw]
     #[middleware(SessionMiddleware)]
@@ -165,12 +166,12 @@ impl AgentRestController {
             Ok(form) => form,
             Err(response) => return Ok(response),
         };
-        if let Err(reason) = proven(&self.state, &self.auth, &browser, &form).await {
-            return Ok(back_with_error(&here, &reason));
-        }
         let asked = SetProjectAgentsRequest {
             project,
             ceiling: field(&form, "agents").to_string(),
+            proven: proven(&self.state, &self.auth, &browser, &form)
+                .await
+                .is_ok(),
         };
         let database = &self.state.database;
         let set = match account.tenant_id {

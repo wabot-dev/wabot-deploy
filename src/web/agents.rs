@@ -577,6 +577,32 @@ mod tests {
             Some(AgentLevel::Control)
         );
 
+        // Shutting agents out of it asks for nothing: a door that has to
+        // be unlocked before it can be shut is the wrong way round.
+        aged(&console).await;
+        for (lower, held) in [("queries", Some(AgentLevel::Queries)), ("nobody", None)] {
+            let lowered = post(&console, ceiling, &cookie, &[("agents", lower)]).await;
+            assert_eq!(location(&lowered), ceiling, "{lower}");
+            assert_eq!(
+                projects::agents_ceiling(&console.database, &project.id)
+                    .await
+                    .expect("read"),
+                held
+            );
+        }
+        let (challenge, answer) = proving(&console, &device, ceiling, &cookie).await;
+        post(
+            &console,
+            ceiling,
+            &cookie,
+            &[
+                ("agents", "control"),
+                ("verify_challenge", &challenge),
+                ("verify_credential", &answer),
+            ],
+        )
+        .await;
+
         // Approving what the agent asked for.
         let asked = agent
             .call_tool(
