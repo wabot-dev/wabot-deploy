@@ -29,6 +29,8 @@ And, answering what the first draft of this left open:
   common case and the smaller risk.
 - **A connection lives as a device does**: 90 days without use.
 - **The door is off until somebody turns it on**, per node, as `dns` is.
+- **Who may knock is the console's own list**, and agents add nothing to
+  it: no switch for one maker's addresses. See "Who may knock".
 - **Control ships with queries**, not after them. He asked for all of it
   at once.
 - **The agent is a fifth actor**, once it was clear that this loses
@@ -190,27 +192,30 @@ that already exists.
 
 ### Who may knock
 
-The paths a client calls on its own — `/mcp`, the token, registration
-and revocation endpoints, and the two documents under `/.well-known` —
-take the list of the console they are on. `/oauth/authorize` and the
-page it leads to are opened by a person's browser and are the console's
-like any other page.
+An agent's endpoint is one more path of the console it is on, and takes
+that console's list ([`allowlists.md`](allowlists.md)): the node's at
+Node › Access, an organisation's on its Domain tab. Nothing about agents
+adds to a list or takes from one.
 
 **claude.ai connects from Anthropic's addresses, never its person's**,
-so a console closed to an office is closed to it. Jorge asked whether
-those addresses can be found automatically. They cannot: Anthropic
-publishes them on a page of its documentation
-(`platform.claude.com/docs/en/api/ip-addresses`: `160.79.104.0/21` and
-`153.61.208.0/20` on 2026-12-18) and offers no feed a program could
-read. So they are written in `infra::agents::door` and change with a
-release, and Node › Capabilities › Agents has a second switch, off by
-default,
-that lets them in **to those paths and nothing else**.
+so a console closed to an office is closed to it until somebody writes
+those addresses in that console's list. Jorge asked whether they can be
+found automatically. They cannot: Anthropic publishes them on a page of
+its documentation (`platform.claude.com/docs/en/api/ip-addresses`:
+`160.79.104.0/21` and `153.61.208.0/20` on 2026-12-18) and offers no
+feed a program could read.
 
-Every customer of Anthropic shares those addresses. Letting them in says
-a request came through Anthropic, never from whom; what decides is still
-the token and the grant. Claude Code connects from its person's machine
-and needs none of this.
+A switch that let those two ranges in to the paths an agent's client
+calls, and to nothing else, was built on that answer. Jorge had it taken
+out on 2026-12-19, before any release carried it: who may connect is
+what a list already says, and a second way to say it for one maker is
+one more thing to know about. The price is that a list has no "to `/mcp`
+and no further". Written there, those addresses reach every page of that
+console, and every customer of Anthropic shares them. What decides is
+what already did: a session and a passkey on a page, the token and the
+grant on a call.
+
+Claude Code connects from its person's machine and needs none of this.
 
 The token says which connection is calling and nothing about what it may
 do. No scope is granted with it, so nothing a client holds has to be

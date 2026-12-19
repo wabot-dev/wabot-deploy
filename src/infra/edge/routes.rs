@@ -95,9 +95,6 @@ pub struct Loaded {
     pub routes: Vec<(String, Upstream, Allowed)>,
     pub console: Allowed,
     pub registry: Allowed,
-    /// Who the agents' paths let in beyond the list of the console they
-    /// are on (`docs/mcp.md`).
-    pub agents: Vec<IpNet>,
 }
 
 /// One swap's worth: the names, and the two doors on the node's own names.
@@ -106,7 +103,6 @@ struct Snapshot {
     by_host: HashMap<String, (Upstream, Allowed)>,
     console: Allowed,
     registry: Allowed,
-    agents: Vec<IpNet>,
     /// The machine's own addresses when the table was loaded.
     here: Vec<IpAddr>,
 }
@@ -267,7 +263,6 @@ impl RouteTable {
                 by_host: HashMap::new(),
                 console: Allowed::Only(Vec::new()),
                 registry: Allowed::Only(Vec::new()),
-                agents: Vec::new(),
                 here: Vec::new(),
             }),
             network: Mutex::new(HashMap::new()),
@@ -291,7 +286,6 @@ impl RouteTable {
             by_host,
             console: loaded.console,
             registry: loaded.registry,
-            agents: loaded.agents,
             here,
         }));
     }
@@ -307,7 +301,6 @@ impl RouteTable {
                 .collect(),
             console: Allowed::everyone(),
             registry: Allowed::everyone(),
-            agents: Vec::new(),
         });
     }
 
@@ -331,13 +324,6 @@ impl RouteTable {
             OwnDoor::Registry => Some(snapshot.registry.clone()),
             OwnDoor::Network => None,
         }
-    }
-
-    /// Whether an agent's client at `address` is let in beside whoever the
-    /// console's own list admits: a client such as claude.ai connects from
-    /// its maker's addresses, never from its person's.
-    pub fn admits_an_agent_from(&self, address: Option<IpAddr>) -> bool {
-        address.is_some_and(|address| allowlist::admits(&self.snapshot.load().agents, address))
     }
 
     /// Whether `address` is this machine: loopback, or one of the
@@ -750,7 +736,6 @@ pub async fn load(database: &SqliteDatabase) -> SqliteResult<Loaded> {
         routes,
         console: list(&Door::Console),
         registry: list(&Door::Registry),
-        agents: crate::infra::agents::door::also_admitted(database).await,
     })
 }
 

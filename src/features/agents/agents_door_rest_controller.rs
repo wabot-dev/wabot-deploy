@@ -37,15 +37,8 @@ impl AgentsDoorRestController {
             .to_string();
         let asked = SetAgentsDoorRequest {
             enabled: form.contains_key("agents"),
-            admit_anthropic: form.contains_key("anthropic"),
         };
-        let set = node_user_set_agents_door::run(
-            &self.state.database,
-            &self.state.deployer,
-            &account,
-            asked,
-        )
-        .await;
+        let set = node_user_set_agents_door::run(&self.state.database, &account, asked).await;
         Ok(match set {
             Ok(()) => see_other(&here),
             Err(reason) => back_with_error(&here, &reason),

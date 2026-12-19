@@ -106,11 +106,11 @@ def main(argv):
         page = "/node/allows"
         r = vc.get(s, page)
         print("allows page:", r.status_code, "agents card:", "/node/agents" in r.text)
-        r = vc.submit(s, page, r"/node/agents$", {"agents": "1"}, drop=("anthropic",))
+        r = vc.submit(s, page, r"/node/agents$", {"agents": "1"})
         print("door:", r.status_code, r.url, vc.errors(r.text))
     elif verb == "close":
         s = signed_in()
-        r = vc.submit(s, "/node/allows", r"/node/agents$", {}, drop=("agents", "anthropic"))
+        r = vc.submit(s, "/node/allows", r"/node/agents$", {}, drop=("agents",))
         print("door:", r.status_code, r.url, vc.errors(r.text))
     elif verb == "ceiling":
         project, word = rest

@@ -1618,11 +1618,10 @@ mod tests {
             &world.console,
             "/node/agents",
             &world.cookie,
-            &[("agents", "1"), ("anthropic", "1")],
+            &[("agents", "1")],
         )
         .await;
         assert!(world.agent.list_tools().await.is_ok());
-        assert!(door::admits_anthropic(&world.console.database).await);
     }
 
     #[tokio::test]

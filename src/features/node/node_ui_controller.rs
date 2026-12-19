@@ -215,10 +215,7 @@ impl NodeUiController {
                     owned: projects.iter().filter(|project| project.is_ours()).count(),
                     buckets: crate::infra::node::settings::buckets_enabled(&self.state.database)
                         .await,
-                    agents: (
-                        crate::infra::agents::door::enabled(&self.state.database).await,
-                        crate::infra::agents::door::admits_anthropic(&self.state.database).await,
-                    ),
+                    agents: crate::infra::agents::door::enabled(&self.state.database).await,
                 }
             }
             NodeTab::Access => Panel::Access {

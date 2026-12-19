@@ -117,9 +117,8 @@ pub enum Panel {
         owned: usize,
         /// Whether this machine runs stores of buckets.
         buckets: bool,
-        /// Whether it answers agents, and whether Anthropic's addresses
-        /// are let in to the paths an agent's client calls.
-        agents: (bool, bool),
+        /// Whether it answers agents.
+        agents: bool,
     },
     Access {
         console: Allowlist,
@@ -229,7 +228,7 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                     <form method="post" action="/node/agents" class="card stack">
                         <input type="hidden" name="from" value=(format!("{}#agents", NodeTab::Allows.path()))>
                         <label class="check">
-                            @if agents.0 {
+                            @if *agents {
                                 <input type="checkbox" name="agents" value="1" checked>
                             } @else {
                                 <input type="checkbox" name="agents" value="1">
@@ -237,15 +236,6 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                             (t("Answer agents over MCP, at /mcp on every console"))
                         </label>
                         <p class="field-hint">(t("An agent holds nothing until a person grants it, one project at a time, and every project is closed to agents until an owner opens it."))</p>
-                        <label class="check">
-                            @if agents.1 {
-                                <input type="checkbox" name="anthropic" value="1" checked>
-                            } @else {
-                                <input type="checkbox" name="anthropic" value="1">
-                            }
-                            (t("Let Anthropic's addresses reach it, for claude.ai"))
-                        </label>
-                        <p class="field-hint">(t("Only needed when a console's allowlist is closed: claude.ai calls from Anthropic, not from you. Every customer of theirs shares those addresses, so the token still decides."))</p>
                         <div class="actions">
                             <button class="btn btn-secondary" type="submit">(t("Save"))</button>
                         </div>

@@ -280,17 +280,11 @@ async fn dispatch(State(state): State<EdgeState>, request: Request) -> Response 
         Upstream::Registry(_) => (Some(allowed), true),
         _ => (Some(allowed), false),
     };
-    // An agent's client reaches the console's names from wherever its
-    // maker runs it, so the paths it calls take those addresses as well
-    // as the console's own list. Nothing else on the name does.
-    let an_agent = matches!(upstream, Upstream::ControlPlane | Upstream::Tenant(_))
-        && crate::infra::agents::door::is_agents_path(request.uri().path())
-        && state.routes.admits_an_agent_from(client);
     if let Some(allowed) = allowed {
         let trusted = client.is_some_and(|address| {
             state.routes.is_here(address) || (registry && state.routes.is_a_node(address))
         });
-        if !trusted && !an_agent && !allowed.admits(client) {
+        if !trusted && !allowed.admits(client) {
             tracing::debug!(
                 host = host.unwrap_or_default(),
                 client = ?client,
@@ -826,7 +820,6 @@ mod tests {
             )],
             console: only(&[]),
             registry: only(&[]),
-            agents: Vec::new(),
         });
         let app = Router::new().fallback(dispatch).with_state(state);
 
@@ -859,7 +852,6 @@ mod tests {
             )],
             console: only(&["203.0.113.5"]),
             registry: only(&["198.51.100.0/24"]),
-            agents: Vec::new(),
         });
         let app = Router::new().fallback(dispatch).with_state(state);
 
@@ -876,12 +868,13 @@ mod tests {
         }
     }
 
-    /// claude.ai connects from Anthropic's addresses, never its person's.
-    /// A console closed to an office lets those in on the paths an agent's
-    /// client calls, and on nothing else: the pages stay closed to them,
-    /// the page a person agrees on included.
+    /// An agent's client is let in by the list of the console it calls and
+    /// by nothing else: a client that connects from its maker's addresses
+    /// gets in where somebody wrote them down. A switch that let one
+    /// maker's addresses in was built and taken out before it shipped:
+    /// that is what a list is for.
     #[tokio::test]
-    async fn an_agents_client_is_let_in_on_the_agents_paths_and_nowhere_else() {
+    async fn what_an_agent_calls_takes_the_list_of_the_console_it_is_on() {
         let state = state(false);
         state.routes.load(routes::Loaded {
             routes: vec![
@@ -893,69 +886,43 @@ mod tests {
                 (
                     "acme.example".into(),
                     Upstream::Tenant("tnt-acme".into()),
-                    only(&["203.0.113.5"]),
-                ),
-                (
-                    "registry.acme.example".into(),
-                    Upstream::Registry("prj-acme".into()),
-                    only(&["203.0.113.5"]),
+                    only(&["203.0.113.5", "160.79.104.0/21"]),
                 ),
             ],
             console: only(&["203.0.113.5"]),
-            registry: only(&["203.0.113.5"]),
-            agents: vec!["160.79.104.0/21".parse().expect("a range")],
+            registry: only(&["0.0.0.0/0"]),
         });
         let app = Router::new().fallback(dispatch).with_state(state);
-        let (anthropic, office, stranger) = ("160.79.106.10", "203.0.113.5", "198.51.100.7");
+        let (maker, office, stranger) = ("160.79.106.10", "203.0.113.5", "198.51.100.7");
         // The planes here answer `/whoami` alone, so a path that reached
         // one is a 404 and a client turned away is a 403.
         let (reached, refused) = (StatusCode::NOT_FOUND, StatusCode::FORBIDDEN);
 
         for (host, path, client, expected) in [
-            ("node.example", "/mcp", anthropic, reached),
-            ("node.example", "/oauth/token", anthropic, reached),
-            ("node.example", "/oauth/register", anthropic, reached),
+            ("node.example", "/mcp", office, reached),
+            ("node.example", "/mcp", maker, refused),
+            ("node.example", "/oauth/token", maker, refused),
+            ("node.example", "/oauth/register", maker, refused),
+            ("node.example", "/oauth/revoke", maker, refused),
+            (
+                "node.example",
+                "/.well-known/oauth-authorization-server",
+                maker,
+                refused,
+            ),
             (
                 "node.example",
                 "/.well-known/oauth-protected-resource/mcp",
-                anthropic,
-                reached,
+                maker,
+                refused,
             ),
-            ("node.example", "/mcp", office, reached),
-            ("node.example", "/mcp", stranger, refused),
-            ("node.example", "/whoami", anthropic, refused),
-            ("node.example", "/oauth/authorize", anthropic, refused),
-            ("node.example", "/account/agents", anthropic, refused),
-            ("node.example", "/v2/mcp", anthropic, refused),
-            ("acme.example", "/mcp", anthropic, reached),
-            ("acme.example", "/whoami", anthropic, refused),
+            ("acme.example", "/mcp", maker, reached),
+            ("acme.example", "/oauth/token", maker, reached),
             ("acme.example", "/mcp", stranger, refused),
-            ("registry.acme.example", "/mcp", anthropic, refused),
         ] {
             let response = ask(&app, host, path, Some(client)).await;
             assert_eq!(response.status(), expected, "{host}{path} from {client}");
         }
-    }
-
-    /// And with nobody said, the agents' paths are as closed as the
-    /// console they are on.
-    #[tokio::test]
-    async fn with_nobody_added_an_agents_path_takes_the_consoles_list() {
-        let state = state(false);
-        state.routes.load(routes::Loaded {
-            routes: vec![(
-                "node.example".into(),
-                Upstream::ControlPlane,
-                only(&["0.0.0.0/0"]),
-            )],
-            console: only(&["203.0.113.5"]),
-            registry: only(&["203.0.113.5"]),
-            agents: Vec::new(),
-        });
-        let app = Router::new().fallback(dispatch).with_state(state);
-        let from = |client: &'static str| ask(&app, "node.example", "/mcp", Some(client));
-        assert_eq!(from("160.79.106.10").await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(from("203.0.113.5").await.status(), StatusCode::NOT_FOUND);
     }
 
     /// The machine itself gets in through every door: it is how somebody
@@ -967,7 +934,6 @@ mod tests {
             routes: vec![("node.example".into(), Upstream::ControlPlane, only(&[]))],
             console: only(&[]),
             registry: only(&[]),
-            agents: Vec::new(),
         });
         let app = Router::new().fallback(dispatch).with_state(state);
 
@@ -994,7 +960,6 @@ mod tests {
             ],
             console: only(&[]),
             registry: only(&[]),
-            agents: Vec::new(),
         });
         state
             .routes
@@ -1040,7 +1005,6 @@ mod tests {
             ],
             console: only(&[]),
             registry: only(&[]),
-            agents: Vec::new(),
         });
         let app = Router::new().fallback(dispatch).with_state(state);
 
@@ -1072,7 +1036,6 @@ mod tests {
             )],
             console: only(&[]),
             registry: only(&[]),
-            agents: Vec::new(),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("addr");
