@@ -24,6 +24,10 @@ use crate::shell::texts::sentences;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Glance {
     pub request: Option<DeviceRequest>,
+    /// What an agent of theirs is asking for on a project, by the id its
+    /// page answers at. A device asking comes first: it is somebody
+    /// waiting to get in.
+    pub agent: Option<String>,
     pub unseen: usize,
 }
 
@@ -34,6 +38,11 @@ impl Glance {
                 .await
                 .ok()
                 .flatten(),
+            agent: crate::infra::agents::grants::waiting_for(database, account_id)
+                .await
+                .ok()
+                .and_then(|waiting| waiting.into_iter().next())
+                .map(|asked| asked.grant.id),
             unseen: events::unseen(database, account_id).await.unwrap_or(0),
         }
     }
@@ -41,11 +50,12 @@ impl Glance {
     /// Equal when nothing the icon shows has changed.
     pub fn key(&self) -> String {
         format!(
-            "{}|{}",
+            "{}|{}|{}",
             self.request
                 .as_ref()
                 .map(|request| request.id.as_str())
                 .unwrap_or(""),
+            self.agent.as_deref().unwrap_or(""),
             self.unseen
         )
     }
@@ -120,19 +130,29 @@ impl AccountControl {
     }
 
     fn quiet(&self) -> String {
-        let (href, title) = match self.glance.unseen {
-            0 => (
-                "/account",
+        let (href, title) = match (&self.glance.agent, self.glance.unseen) {
+            (Some(asked), _) => (
+                format!("/account/agents/requests/{asked}"),
+                t("An agent asks for access").to_string(),
+            ),
+            (None, 0) => (
+                "/account".to_string(),
                 format!("{} · {}", t("Your account"), self.username),
             ),
-            count => ("/account/activity", sentences::new_in_activity(count)),
+            (None, count) => (
+                "/account/activity".to_string(),
+                sentences::new_in_activity(count),
+            ),
         };
+        let asking = self.glance.agent.is_some();
         let unseen = self.glance.unseen > 0;
         rsx! {
-            <a class="btn btn-ghost btn-icon account-button" href=(href)
+            <a class="btn btn-ghost btn-icon account-button" href=(&href)
                title=(&title) aria-label=(&title)>
                 (hypertext::Raw::dangerously_create(ICON_ACCOUNT))
-                @if unseen {
+                @if asking {
+                    <span class="account-dot asking"></span>
+                } @else if unseen {
                     <span class="account-dot"></span>
                 }
             </a>
@@ -243,6 +263,7 @@ mod tests {
                     created_at: crate::shell::state::now_ms(),
                     expires_at: crate::shell::state::now_ms() + 300_000,
                 }),
+                agent: None,
                 unseen: 0,
             },
             passkey: Some("Apple Passwords".into()),
@@ -287,6 +308,7 @@ mod tests {
             username: "jorge".into(),
             glance: Glance {
                 request: None,
+                agent: None,
                 unseen: 2,
             },
             ..Default::default()
@@ -299,6 +321,39 @@ mod tests {
         assert!(
             html.contains(r#"<span class="account-dot"></span>"#),
             "{html}"
+        );
+    }
+
+    /// An agent's request waits five minutes, and its person is usually
+    /// looking at some other page: the dot is where a device asking is,
+    /// and it goes to the page that answers it.
+    #[test]
+    fn an_agent_asking_puts_the_dot_on_the_icon_and_goes_to_its_request() {
+        let html = AccountControl {
+            username: "jorge".into(),
+            glance: Glance {
+                request: None,
+                agent: Some("agr-1".into()),
+                unseen: 3,
+            },
+            ..Default::default()
+        }
+        .render()
+        .render()
+        .into_inner();
+
+        assert!(
+            html.contains(r#"href="/account/agents/requests/agr-1""#),
+            "{html}"
+        );
+        assert!(html.contains("account-dot asking"), "{html}");
+        assert_ne!(
+            Glance {
+                agent: Some("agr-1".into()),
+                ..Default::default()
+            }
+            .key(),
+            Glance::default().key()
         );
     }
 

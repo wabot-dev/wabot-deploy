@@ -1,0 +1,230 @@
+//! What an agent holding control may change. What cannot be taken back
+//! asks the person in front of the agent first, and every one of these
+//! is written in its person's Activity: it was done by them, through it.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use wabot::prelude::*;
+use wabot_feature_mcp::{Confirmation, McpRequestContext};
+
+use crate::domain::entities::agent::Agent;
+use crate::domain::values::account_event::AccountEvent;
+use crate::features::agents::act_on_service_request::ActOnServiceRequest;
+use crate::features::agents::agent_acted_response::AgentActedResponse;
+use crate::features::agents::deployment_asked_response::DeploymentAskedResponse;
+use crate::features::agents::make_service_request::MakeServiceRequest;
+use crate::features::agents::service_named_request::ServiceNamedRequest;
+use crate::features::agents::set_service_image_request::SetServiceImageRequest;
+use crate::features::agents::set_service_variables_request::SetServiceVariablesRequest;
+use crate::features::agents::{
+    agent_ask_for_a_secret, agent_create_service, agent_delete_service, agent_deploy_service,
+    agent_set_service_image, agent_set_service_variables, agent_stop_service,
+};
+use crate::infra::accounts::events;
+use crate::infra::deploy::jobs::DeployService;
+use crate::shell::auth::parse_env;
+use crate::shell::state::ConsoleState;
+
+/// Variables as an agent writes them: lines, because a value may hold
+/// anything a line can, and a map would need its keys declared.
+#[derive(Debug, Deserialize, Serialize, Validate)]
+pub struct SetVariablesArgs {
+    #[description("The project's slug, as whoami lists it.")]
+    #[min_length(1)]
+    pub project: String,
+    #[description("The service's slug, as list_services gives it.")]
+    #[min_length(1)]
+    pub service: String,
+    #[description("Variables to set, each as one KEY=value string. A value you were not given is not yours to invent: use secret_form for it.")]
+    pub set: Option<Vec<String>>,
+    #[description("Names of variables to remove.")]
+    pub unset: Option<Vec<String>>,
+}
+
+#[injectable]
+pub struct ControlTools {
+    state: Arc<ConsoleState>,
+    agent: Arc<Agent>,
+    request: Arc<McpRequestContext>,
+}
+
+/// What became of a question put to the person: go on, or the answer the
+/// call ends with.
+enum Answered {
+    Yes,
+    Ended(Result<String, String>),
+}
+
+impl ControlTools {
+    fn answered(&self, question: &str, nothing: &str) -> Answered {
+        match self.request.confirm(question) {
+            Confirmation::Accepted => Answered::Yes,
+            Confirmation::Asked => Answered::Ended(Ok(String::new())),
+            Confirmation::Declined => {
+                Answered::Ended(Err(format!("{nothing}: the person said no.")))
+            }
+            Confirmation::Unsupported => Answered::Ended(Err(format!(
+                "{nothing}: this client cannot put a question in front of its person, and this \
+                 is not done without one. It is done in the console, at {}.",
+                self.agent.connection.issuer
+            ))),
+        }
+    }
+
+    async fn recorded(&self, what: String) {
+        events::note(
+            &self.state.database,
+            &self.agent.account.id,
+            AccountEvent::AgentActed,
+            &format!("{} · {what}", self.agent.connection.client_name),
+            self.agent.connection.last_address.as_deref(),
+            true,
+        )
+        .await;
+    }
+
+    /// Queue what a use case allowed. Here because a deployment outlives
+    /// the call, and the queue is the console's.
+    async fn deployed(&self, asked: DeploymentAskedResponse) -> String {
+        if asked.service_id.is_empty() {
+            return asked.say;
+        }
+        let command = match asked.afresh {
+            true => DeployService::afresh(&asked.service_id),
+            false => DeployService::new(&asked.service_id, asked.release_id.as_deref()),
+        };
+        match wabot::async_jobs::run_command(&self.state.container, &command).await {
+            Ok(_) => asked.say,
+            Err(error) => {
+                tracing::error!(service = %asked.service_id, %error, "could not queue a deployment");
+                format!(
+                    "{} But the deployment could not be queued: call deploy_service.",
+                    asked.say
+                )
+            }
+        }
+    }
+}
+
+#[tools]
+impl ControlTools {
+    #[tool("Deploy a service again: start its copies afresh from its image and settings. Needs control on the project.")]
+    async fn deploy_service(&self, args: ServiceNamedRequest) -> Result<String, String> {
+        let asked = agent_deploy_service::run(&self.state.database, &self.agent, &args).await?;
+        self.recorded(format!("deployed {} in {}", args.service, args.project))
+            .await;
+        Ok(self.deployed(asked).await)
+    }
+
+    #[tool("Stop a service: every copy of it. Asks the person to confirm first. Needs control on the project.")]
+    async fn stop_service(&self, args: ServiceNamedRequest) -> Result<String, String> {
+        let mut asked = ActOnServiceRequest {
+            project: args.project.clone(),
+            service: args.service.clone(),
+            confirmed: false,
+        };
+        let (database, deployer) = (&self.state.database, &self.state.deployer);
+        if let AgentActedResponse::Ask(question) =
+            agent_stop_service::run(database, deployer, &self.agent, &asked).await?
+        {
+            if let Answered::Ended(ended) = self.answered(&question, "Nothing was stopped") {
+                return ended;
+            }
+        }
+        asked.confirmed = true;
+        match agent_stop_service::run(database, deployer, &self.agent, &asked).await? {
+            AgentActedResponse::Done(said) => {
+                self.recorded(format!("stopped {} in {}", args.service, args.project))
+                    .await;
+                Ok(said)
+            }
+            AgentActedResponse::Ask(_) => Err("Nothing was stopped.".into()),
+        }
+    }
+
+    #[tool("Delete a service for good, with its volumes and their data. Asks the person to confirm first. Not for a managed database or a store. Needs control on the project.")]
+    async fn delete_service(&self, args: ServiceNamedRequest) -> Result<String, String> {
+        let mut asked = ActOnServiceRequest {
+            project: args.project.clone(),
+            service: args.service.clone(),
+            confirmed: false,
+        };
+        let (database, deployer) = (&self.state.database, &self.state.deployer);
+        if let AgentActedResponse::Ask(question) =
+            agent_delete_service::run(database, deployer, &self.agent, &asked).await?
+        {
+            if let Answered::Ended(ended) = self.answered(&question, "Nothing was deleted") {
+                return ended;
+            }
+        }
+        asked.confirmed = true;
+        match agent_delete_service::run(database, deployer, &self.agent, &asked).await? {
+            AgentActedResponse::Done(said) => {
+                self.recorded(format!("deleted {} in {}", args.service, args.project))
+                    .await;
+                Ok(said)
+            }
+            AgentActedResponse::Ask(_) => Err("Nothing was deleted.".into()),
+        }
+    }
+
+    #[tool("Set or remove environment variables of a service, then deploy it with them. Values go in and never come out: nothing reads one back. Needs control on the project.")]
+    async fn set_variables(&self, args: SetVariablesArgs) -> Result<String, String> {
+        let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
+        let names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+        let asked = SetServiceVariablesRequest {
+            project: args.project.clone(),
+            service: args.service.clone(),
+            set,
+            unset: args.unset.unwrap_or_default(),
+        };
+        let applied =
+            agent_set_service_variables::run(&self.state.database, &self.agent, &asked).await?;
+        let mut changed = Vec::new();
+        if !names.is_empty() {
+            changed.push(format!("set {}", names.join(", ")));
+        }
+        if !asked.unset.is_empty() {
+            changed.push(format!("removed {}", asked.unset.join(", ")));
+        }
+        self.recorded(format!(
+            "changed variables of {} in {}: {}",
+            args.service,
+            args.project,
+            changed.join("; ")
+        ))
+        .await;
+        Ok(self.deployed(applied).await)
+    }
+
+    #[tool("Change the image a service runs, then deploy it. Needs control on the project.")]
+    async fn set_image(&self, args: SetServiceImageRequest) -> Result<String, String> {
+        let asked = agent_set_service_image::run(&self.state.database, &self.agent, &args).await?;
+        self.recorded(format!(
+            "set the image of {} in {}",
+            args.service, args.project
+        ))
+        .await;
+        Ok(self.deployed(asked).await)
+    }
+
+    #[tool("Make a new service in a project, with the smallest ceilings and closed to everybody. Its ports, names and who may connect are set by a person in the console. Needs control on the project.")]
+    async fn create_service(&self, args: MakeServiceRequest) -> Result<String, String> {
+        let made = agent_create_service::run(
+            &self.state.database,
+            &self.state.deployer,
+            &self.agent,
+            &args,
+        )
+        .await?;
+        self.recorded(format!("made {} in {}", args.name, args.project))
+            .await;
+        Ok(self.deployed(made).await)
+    }
+
+    #[tool("For a secret you must not see: answers with where the person types it in the console, so it never crosses the chat. Needs control on the project.")]
+    async fn secret_form(&self, args: ServiceNamedRequest) -> Result<String, String> {
+        agent_ask_for_a_secret::run(&self.state.database, &self.agent, &args).await
+    }
+}

@@ -10,10 +10,16 @@ pub enum AccountEvent {
     RequestRefused,
     LinkUsed,
     SignedOutEverywhere,
+    AgentConnected,
+    AgentWithdrawn,
+    AgentAccessApproved,
+    AgentAccessRefused,
+    AgentAccessWithdrawn,
+    AgentActed,
 }
 
 impl AccountEvent {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
         Self::PasswordDeleted,
@@ -23,6 +29,12 @@ impl AccountEvent {
         Self::RequestRefused,
         Self::LinkUsed,
         Self::SignedOutEverywhere,
+        Self::AgentConnected,
+        Self::AgentWithdrawn,
+        Self::AgentAccessApproved,
+        Self::AgentAccessRefused,
+        Self::AgentAccessWithdrawn,
+        Self::AgentActed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -36,6 +48,12 @@ impl AccountEvent {
             Self::RequestRefused => "request-refused",
             Self::LinkUsed => "link-used",
             Self::SignedOutEverywhere => "signed-out-everywhere",
+            Self::AgentConnected => "agent-connected",
+            Self::AgentWithdrawn => "agent-withdrawn",
+            Self::AgentAccessApproved => "agent-access-approved",
+            Self::AgentAccessRefused => "agent-access-refused",
+            Self::AgentAccessWithdrawn => "agent-access-withdrawn",
+            Self::AgentActed => "agent-acted",
         }
     }
 
@@ -55,6 +73,12 @@ impl AccountEvent {
             Self::RequestRefused => "Sign-in refused",
             Self::LinkUsed => "Sign-in link used",
             Self::SignedOutEverywhere => "Signed out everywhere",
+            Self::AgentConnected => "Agent connected",
+            Self::AgentWithdrawn => "Agent withdrawn",
+            Self::AgentAccessApproved => "Agent access approved",
+            Self::AgentAccessRefused => "Agent access refused",
+            Self::AgentAccessWithdrawn => "Agent access withdrawn",
+            Self::AgentActed => "Agent acted",
         }
     }
 }

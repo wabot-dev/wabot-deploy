@@ -1,5 +1,6 @@
 pub mod access;
 pub mod account;
+pub mod agents;
 pub mod backups;
 pub mod buckets;
 pub mod databases;

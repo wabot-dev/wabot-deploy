@@ -96,7 +96,8 @@ queued, whichever suits the caller.
 
 ### The actors
 
-Everything this node does is done *by somebody*, and there are three:
+Everything this node does is done *by somebody*. There were three, and
+two more are told apart below:
 
 | Actor | Reaches the node through | What it looks like today |
 |---|---|---|
@@ -132,6 +133,28 @@ invitation into an organisation pointed at a door that answered 404, and
 router. It holds both now, and
 `an_invitation_link_finds_a_door_in_either_console` is the test that
 fails when one of them loses a door.
+
+**A fifth: the agent.** A program somebody connected over the Model
+Context Protocol (`docs/mcp.md`), added on 2026-12-18. It is its own
+actor because what it may do is not a role anybody gave it: it is **the
+least of three things** worked out on every call — what the project lets
+any agent hold, what its person may do there, and what that person
+granted it, until a time.
+
+It is never an agent on its own. `entities::agent::Agent` is an account
+and the connection that account made, so a use case named `agent_…`
+always knows whose agent it is, finds its project in
+`infra::agents::frontier` and nowhere else, and where the person's own
+console has a use case for the same thing it calls that one once the
+level is checked. The files named `agent_…` are the list of what an
+agent can do.
+
+One thing follows for every name outside a feature: **a file that starts
+with an actor's prefix is read as a use case wherever it is.** The value
+an agent's level is kept in is `values/agents_level.rs` for that reason
+— `agent_level.rs` was a use case declaring a shape of its own to the
+guard that reads the tree, and the guard was right about what the name
+said.
 
 ### In its feature's folder, with the actor in the filename
 
@@ -771,10 +794,11 @@ Everything one feature is made of sits in one directory under
 
 | The name | What it is |
 |---|---|
-| `node_user_…`, `tenant_user_…`, `guest_…`, `remote_node_…` | a use case (§1) |
+| `node_user_…`, `tenant_user_…`, `guest_…`, `remote_node_…`, `agent_…` | a use case (§1) |
 | `…_command.rs` | a command (§2) |
 | `…_request.rs`, `…_response.rs` | what a use case is asked and hands back (§9) |
 | `…_rest_controller.rs`, `…_ui_controller.rs` | a controller (§10) |
+| `…_tools.rs` | what an agent can call: a door like a controller, onto `agent_…` use cases |
 | `…_page.rs` | a page (§5) |
 | `…_component.rs` | a piece a page is drawn from, kept in a file of its own |
 | `texts.rs` | the feature's words, in both languages |

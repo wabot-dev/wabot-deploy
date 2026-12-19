@@ -1,4 +1,5 @@
 pub mod account_activity_page;
+pub mod account_agents_page;
 pub mod account_approve_page;
 pub mod account_devices_page;
 pub mod account_page;

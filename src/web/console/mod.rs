@@ -37,6 +37,10 @@ use wabot::ui::embedded_assets;
 
 use crate::features::access::{auth_rest_controller, auth_ui_controller};
 use crate::features::account::{account_rest_controller, account_ui_controller};
+use crate::features::agents::{
+    agent_connect_rest_controller, agent_rest_controller, agent_ui_controller,
+    agents_door_rest_controller,
+};
 use crate::features::backups::backup_rest_controller;
 use crate::features::buckets::{
     bucket_rest_controller, bucket_ui_controller, store_rest_controller, store_ui_controller,
@@ -84,6 +88,7 @@ pub fn register(
 
     container.register_instance::<auth::Asked>(Arc::new(auth::Asked::default()));
     register_singletons!(container, auth::SessionMiddleware);
+    crate::web::agents::register(container);
     // Transient, all of them: each holds an `Arc<Auth>`, and a
     // singleton controller is built once — its `Auth` would be one
     // visitor's identity handed to everybody after them.
@@ -93,6 +98,10 @@ pub fn register(
         auth_rest_controller::AuthRestController,
         account_ui_controller::AccountUiController,
         account_rest_controller::AccountRestController,
+        agent_ui_controller::AgentUiController,
+        agent_rest_controller::AgentRestController,
+        agent_connect_rest_controller::AgentConnectRestController,
+        agents_door_rest_controller::AgentsDoorRestController,
         dns_rest_controller::DnsRestController,
         zone_ui_controller::ZoneUiController,
         zone_rest_controller::ZoneRestController,
@@ -148,6 +157,7 @@ pub fn register(
 fn shared(container: &Container, pages: Router, forms: Router) -> (Router, Router) {
     let pages = auth_ui_controller::AuthUiController::register_ui_routes(container, pages);
     let pages = account_ui_controller::AccountUiController::register_ui_routes(container, pages);
+    let pages = agent_ui_controller::AgentUiController::register_ui_routes(container, pages);
     let pages = database_ui_controller::DatabaseUiController::register_ui_routes(container, pages);
     let pages = project_ui_controller::ProjectUiController::register_ui_routes(container, pages);
     let pages = store_ui_controller::StoreUiController::register_ui_routes(container, pages);
@@ -170,6 +180,10 @@ fn shared(container: &Container, pages: Router, forms: Router) -> (Router, Route
 
     let forms = auth_rest_controller::AuthRestController::register_routes(container, forms);
     let forms = account_rest_controller::AccountRestController::register_routes(container, forms);
+    let forms = agent_rest_controller::AgentRestController::register_routes(container, forms);
+    let forms = agent_connect_rest_controller::AgentConnectRestController::register_routes(
+        container, forms,
+    );
     let forms = database_rest_controller::DatabaseRestController::register_routes(container, forms);
     let forms = project_rest_controller::ProjectRestController::register_routes(container, forms);
     let forms =
@@ -200,6 +214,8 @@ pub fn routes(container: &Container) -> Router {
     let pages = update_ui_controller::UpdateUiController::register_ui_routes(container, pages);
 
     let forms = dns_rest_controller::DnsRestController::register_routes(container, forms);
+    let forms =
+        agents_door_rest_controller::AgentsDoorRestController::register_routes(container, forms);
     let forms = network_rest_controller::NetworkRestController::register_routes(container, forms);
     let forms = node_rest_controller::NodeRestController::register_routes(container, forms);
     let forms = backup_rest_controller::BackupRestController::register_routes(container, forms);
@@ -211,6 +227,7 @@ pub fn routes(container: &Container) -> Router {
         .merge(forms)
         .merge(embedded_assets(assets::MOUNT, assets::ASSETS))
         .layer(from_fn(wabot::rest::refuse_cross_origin))
+        .merge(crate::web::agents::routes(container))
 }
 
 /// The console of one organisation.
@@ -256,6 +273,7 @@ pub fn tenant_routes(container: &Container) -> Router {
         .merge(forms)
         .merge(embedded_assets(assets::MOUNT, assets::ASSETS))
         .layer(from_fn(wabot::rest::refuse_cross_origin))
+        .merge(crate::web::agents::routes(container))
 }
 
 #[cfg(test)]
@@ -271,6 +289,9 @@ pub(crate) mod tests {
     /// issued — what `install` leaves behind.
     pub(crate) struct Console {
         pub harness: RestHarness,
+        /// The same router, for a client that is neither a browser nor a
+        /// form: an agent's speaks a protocol of its own.
+        pub router: Router,
         /// The same router, asked the way the client runtime asks it.
         /// `navigate` fetches a boosted-navigation fragment, which is
         /// how every in-console link actually arrives.
@@ -371,7 +392,8 @@ pub(crate) mod tests {
             Self {
                 tenant: RestHarness::new(tenant_routes(&container)),
                 harness: RestHarness::new(router.clone()),
-                ui: wabot::testing::UiHarness::new(router),
+                ui: wabot::testing::UiHarness::new(router.clone()),
+                router,
                 database,
                 setup_token,
                 node_path: format!("/nodes/{}", me.id),

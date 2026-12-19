@@ -65,6 +65,7 @@ mod tests {
             ("shown", shown::TABLE),
             ("access", crate::features::access::texts::TABLE),
             ("account", crate::features::account::texts::TABLE),
+            ("agents", crate::features::agents::texts::TABLE),
             ("backups", crate::features::backups::texts::TABLE),
             ("buckets", crate::features::buckets::texts::TABLE),
             ("databases", crate::features::databases::texts::TABLE),
@@ -262,6 +263,8 @@ mod tests {
         // OOM kill is the kernel's own term, which is what gets searched.
         "Backup",
         "Backups",
+        // What an agent is granted beyond queries. The same word.
+        "Control",
         "CPU",
         // The protocol, and the field every DNS provider calls this: a
         // record is copied from a provider's screen, and the labels have to
@@ -492,7 +495,17 @@ mod tests {
             .map(|role| ("projects", Access { admin: false, role }.label()));
         use crate::domain::entities::release::Source;
         let releases = [Source::Push, Source::Manual].map(|source| ("services", source.label()));
-        for (feature, word) in certificates.chain(people).chain(allowed).chain(releases) {
+        // What happened to an account is drawn from its label, chosen
+        // where it happened. Six of these arrived with agents, and the
+        // page showing them would have said so in English.
+        let happened = crate::domain::values::account_event::AccountEvent::ALL
+            .map(|event| ("account", event.label()));
+        for (feature, word) in certificates
+            .chain(people)
+            .chain(allowed)
+            .chain(releases)
+            .chain(happened)
+        {
             if lookup(word, own_table(feature)).is_none() {
                 missing.push(word.to_string());
             }

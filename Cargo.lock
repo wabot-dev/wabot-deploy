@@ -3388,6 +3388,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "wabot-addon-mcp-oauth"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04a6e23400d25a206ea49c32f1943b0cfa9ea8d29973c03360b4847869f35df2"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "wabot-core",
+ "wabot-feature-rest-controller",
+]
+
+[[package]]
 name = "wabot-addon-ui-hypertext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3475,6 +3500,9 @@ dependencies = [
  "wabot-addon-async-in-memory",
  "wabot-addon-async-sqlite",
  "wabot-addon-auth-passkey",
+ "wabot-addon-mcp-oauth",
+ "wabot-feature-mcp",
+ "wabot-feature-tool",
  "webpki-roots",
  "x509-parser 0.16.0",
 ]
@@ -3535,6 +3563,26 @@ dependencies = [
  "uuid",
  "wabot-core",
  "wabot-feature-mindset",
+]
+
+[[package]]
+name = "wabot-feature-mcp"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd843f7c597977cdd1e6175d73c08354d81b09f39e1e6e066a2a33d70d955df"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tower",
+ "tracing",
+ "wabot-core",
+ "wabot-feature-rest-controller",
+ "wabot-feature-tool",
 ]
 
 [[package]]
@@ -3634,9 +3682,9 @@ dependencies = [
 
 [[package]]
 name = "wabot-macros"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a645404dbb59c102656aafa4b5b9a94e91f24fa33462de6d12992999188740b"
+checksum = "1c16b2530d5ff0205f5739f381d37b34e82abfdf106c10572b8226cbc4348bb1"
 dependencies = [
  "darling",
  "proc-macro-crate",

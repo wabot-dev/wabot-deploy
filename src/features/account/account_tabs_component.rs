@@ -4,10 +4,11 @@ use crate::features::account::texts::t;
 use crate::shell::components::object_tabs::{object_tabs, ObjectTab};
 
 /// Where each tab is, in the order they are drawn.
-pub fn paths() -> [(&'static str, &'static str); 3] {
+pub fn paths() -> [(&'static str, &'static str); 4] {
     [
         ("passkeys", "/account"),
         ("devices", "/account/devices"),
+        ("agents", "/account/agents"),
         ("activity", "/account/activity"),
     ]
 }
@@ -16,6 +17,7 @@ fn label(tab: &str) -> &'static str {
     match tab {
         "passkeys" => t("Passkeys"),
         "devices" => t("Devices"),
+        "agents" => t("Agents"),
         _ => t("Activity"),
     }
 }

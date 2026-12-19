@@ -4,6 +4,7 @@
 //! composes `crate::infra::repositories::access` and `network::capability`. A question per
 //! actor; an answer computed once.
 
+pub mod agent;
 pub mod node_user;
 pub mod tenant_user;
 

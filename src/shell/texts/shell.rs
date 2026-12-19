@@ -9,6 +9,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("A device asking", "Un dispositivo pide entrar"),
     ("A device asks to sign in as you", "Un dispositivo pide entrar como tú"),
     ("Activity", "Actividad"),
+    ("An agent asks for access", "Un agente pide acceso"),
     ("Breadcrumb", "Ruta de navegación"),
     ("Devices", "Dispositivos"),
     ("Error: ", "Error: "),

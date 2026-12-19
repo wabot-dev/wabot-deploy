@@ -22,6 +22,12 @@ pub struct ConsoleState {
     pub(crate) catalogue: Arc<crate::infra::update::Catalogue>,
     /// Secrets waiting for the one page that will show them.
     pub(crate) reveals: Reveals,
+    /// The authorization server an agent's client talks to
+    /// (`docs/mcp.md`). One for both consoles: which of them a request
+    /// reached is an argument, never something it remembers.
+    pub(crate) agents: Arc<wabot_addon_mcp_oauth::AuthorizationServer>,
+    /// How often each address has knocked on the agents' door lately.
+    pub(crate) knocks: crate::infra::agents::knocks::Knocks,
     /// The certificate loop, to ask it to look now and to watch what
     /// it is doing. Held here as well as inside the deployer because
     /// the node page reports on it, which is not deploying.
@@ -126,6 +132,8 @@ impl ConsoleState {
                 .with_jobs(container.clone()),
         );
         Self {
+            agents: Arc::new(crate::infra::agents::authorization_server(database.clone())),
+            knocks: Default::default(),
             database,
             config,
             deployer,

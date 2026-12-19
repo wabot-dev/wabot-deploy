@@ -8,8 +8,17 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     (". Somebody else has it.", ". Alguien más la tiene."),
     ("Add a device", "Añadir un dispositivo"),
     ("Add a passkey", "Añadir una llave de acceso"),
+    ("Agent access approved", "Acceso de agente aprobado"),
+    ("Agent access refused", "Acceso de agente rechazado"),
+    ("Agent access withdrawn", "Acceso de agente retirado"),
+    ("Agent acted", "Un agente actuó"),
+    ("Agent connected", "Agente conectado"),
+    ("Agent withdrawn", "Agente desconectado"),
+    ("Answer", "Responder"),
+    ("Asking", "Pidiendo"),
     ("Device trusted", "Dispositivo de confianza"),
     ("Device withdrawn", "Dispositivo retirado"),
+    ("Disconnect", "Desconectar"),
     (
         "Empty goes back to where it lives.",
         "Vacío vuelve al nombre de donde vive.",
@@ -65,6 +74,14 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     (
         "The device you refused signed in with ",
         "El dispositivo que rechazaste entró con ",
+    ),
+    (
+        "This node does not answer agents.",
+        "Este nodo no atiende agentes.",
+    ),
+    (
+        "To connect one, give it this address:",
+        "Para conectar uno, dale esta dirección:",
     ),
     (
         "Your device makes a passkey with your fingerprint, face or screen lock.",

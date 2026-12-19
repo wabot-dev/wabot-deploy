@@ -224,6 +224,55 @@ pub fn new_to(username: &str) -> String {
     }
 }
 
+/// When something granted for a while stops, said from now.
+pub fn ends_in(seconds: i64) -> String {
+    let (count, unit) = match seconds.max(0) {
+        s if s < 3600 => ((s + 59) / 60, Unit::Minute),
+        s if s < 86_400 => (s / 3600, Unit::Hour),
+        s => (s / 86_400, Unit::Day),
+    };
+    match (current(), unit, count) {
+        (Language::En, Unit::Minute, 1) => "ends in 1 minute".into(),
+        (Language::En, Unit::Minute | Unit::Moment, n) => format!("ends in {n} minutes"),
+        (Language::En, Unit::Hour, 1) => "ends in 1 hour".into(),
+        (Language::En, Unit::Hour, n) => format!("ends in {n} hours"),
+        (Language::En, Unit::Day, 1) => "ends in 1 day".into(),
+        (Language::En, Unit::Day, n) => format!("ends in {n} days"),
+        (Language::Es, Unit::Minute, 1) => "termina en 1 minuto".into(),
+        (Language::Es, Unit::Minute | Unit::Moment, n) => format!("termina en {n} minutos"),
+        (Language::Es, Unit::Hour, 1) => "termina en 1 hora".into(),
+        (Language::Es, Unit::Hour, n) => format!("termina en {n} horas"),
+        (Language::Es, Unit::Day, 1) => "termina en 1 día".into(),
+        (Language::Es, Unit::Day, n) => format!("termina en {n} días"),
+    }
+}
+
+/// How many agents an account has connected.
+pub fn agents_connected(count: usize) -> String {
+    match (current(), count) {
+        (Language::En, 1) => "1 agent connected".into(),
+        (Language::En, n) => format!("{n} agents connected"),
+        (Language::Es, 1) => "1 agente conectado".into(),
+        (Language::Es, n) => format!("{n} agentes conectados"),
+    }
+}
+
+/// When an agent connected, beside when it last called.
+pub fn connected_since(ago: &str) -> String {
+    match current() {
+        Language::En => format!("connected {ago}"),
+        Language::Es => format!("conectado {ago}"),
+    }
+}
+
+/// Whose agent holds something, on a page that lists several people's.
+pub fn agent_of(client: &str, username: &str) -> String {
+    match current() {
+        Language::En => format!("{client}, of {username}"),
+        Language::Es => format!("{client}, de {username}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

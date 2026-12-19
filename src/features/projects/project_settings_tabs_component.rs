@@ -8,14 +8,16 @@ pub enum ProjectSettingsTab {
     Environment,
     Allowlists,
     Internet,
+    Agents,
 }
 
 impl ProjectSettingsTab {
-    const ALL: [ProjectSettingsTab; 4] = [
+    const ALL: [ProjectSettingsTab; 5] = [
         ProjectSettingsTab::General,
         ProjectSettingsTab::Environment,
         ProjectSettingsTab::Allowlists,
         ProjectSettingsTab::Internet,
+        ProjectSettingsTab::Agents,
     ];
 
     pub fn path(self, project: &str) -> String {
@@ -24,6 +26,7 @@ impl ProjectSettingsTab {
             ProjectSettingsTab::Environment => format!("/projects/{project}/settings/environment"),
             ProjectSettingsTab::Allowlists => format!("/projects/{project}/settings/allowlists"),
             ProjectSettingsTab::Internet => format!("/projects/{project}/settings/internet"),
+            ProjectSettingsTab::Agents => format!("/projects/{project}/settings/agents"),
         }
     }
 
@@ -33,6 +36,7 @@ impl ProjectSettingsTab {
             ProjectSettingsTab::Environment => t("Shared environment"),
             ProjectSettingsTab::Allowlists => t("Shared allowlists"),
             ProjectSettingsTab::Internet => t("Internet"),
+            ProjectSettingsTab::Agents => t("Agents"),
         }
     }
 }

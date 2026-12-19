@@ -6,6 +6,7 @@
 //! life, a value object is just a value that could not be wrong.
 
 pub mod account_event;
+pub mod agents_level;
 pub mod allowlist;
 pub mod browser;
 pub mod bucket_name;

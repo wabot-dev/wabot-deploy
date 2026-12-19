@@ -51,6 +51,25 @@ impl AuthUiController {
             )
             .into());
         };
+        // Somebody an agent sent here to connect it had to sign in first,
+        // and every sign-in lands on this page: take them back to what
+        // they were asked. Only while it still waits, so the cookie's
+        // ten minutes do not turn every later visit into that page.
+        if let Some(connecting) = &self.asked.connecting {
+            let waits = self
+                .state
+                .agents
+                .pending(&connecting.request, Some(&connecting.binding()))
+                .await
+                .is_ok();
+            if waits {
+                return Ok(Redirect::found(format!(
+                    "/account/agents/connect/{}",
+                    connecting.request
+                ))
+                .into());
+            }
+        }
         let home = match crate::domain::authz::node_user::manages_the_machine(&account) {
             true => "/status",
             false => "/projects",

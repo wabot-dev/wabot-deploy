@@ -34,6 +34,7 @@ pub mod node_user_set_exits;
 pub mod node_user_set_registry_allowlist;
 pub mod node_user_set_registry_domain;
 pub mod people_card_component;
+pub mod project_agents_page;
 pub mod project_allowlists_page;
 pub mod project_egress_page;
 pub mod project_env_groups_page;

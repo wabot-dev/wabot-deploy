@@ -21,12 +21,20 @@ const LOCK: &str = r#"<svg width="20" height="20" viewBox="0 0 24 24" fill="none
 const LINK: &str = r#"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>"#;
 const OUT: &str = r#"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 16l4-4-4-4M19 12H9"/></svg>"#;
 
+const AGENT: &str = r#"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2.5"/><path d="M12 8V4.5M9 13v1.5M15 13v1.5M2 13v2M22 13v2"/></svg>"#;
+
 fn icon(event: &Event) -> &'static str {
     match event.kind {
         AccountEvent::PasskeyAdded | AccountEvent::PasskeyRemoved => KEY,
         AccountEvent::PasswordDeleted => LOCK,
         AccountEvent::LinkUsed => LINK,
         AccountEvent::SignedOutEverywhere => OUT,
+        AccountEvent::AgentConnected
+        | AccountEvent::AgentWithdrawn
+        | AccountEvent::AgentAccessApproved
+        | AccountEvent::AgentAccessRefused
+        | AccountEvent::AgentAccessWithdrawn
+        | AccountEvent::AgentActed => AGENT,
         _ if phone(&event.detail) => ICON_PHONE,
         _ => ICON_LAPTOP,
     }

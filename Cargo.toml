@@ -121,6 +121,14 @@ wabot-addon-async-sqlite = "0.2"
 # back, on `ring`, which the binary already carries. `webauthn-rs` needs
 # OpenSSL, and a static musl build cross-compiled with zig has none.
 wabot-addon-auth-passkey = "0.2"
+# Agents over the Model Context Protocol (`docs/mcp.md`): the protocol
+# and the tools it serves, and the mechanics of the authorization server
+# a client expects. Named directly, as the passkey addon is: the
+# umbrella's `chatbot` feature is the only one that brings tools, and it
+# brings the chat stack with them.
+wabot-feature-mcp = "0.2.1"
+wabot-feature-tool = "0.2"
+wabot-addon-mcp-oauth = "0.2"
 # The QR code "Add a device" shows, drawn as SVG on the server so the page
 # needs no script for it.
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
@@ -264,6 +272,10 @@ tempfile = "3"
 wabot-addon-async-in-memory = "0.2"
 # A software authenticator, so a sign-in is walked end to end in a test.
 wabot-addon-auth-passkey = { version = "0.2", features = ["testing"] }
+# A client that speaks the protocol to the router in the same process,
+# and the two halves of a PKCE exchange.
+wabot-feature-mcp = { version = "0.2.1", features = ["testing"] }
+wabot-addon-mcp-oauth = { version = "0.2", features = ["testing"] }
 
 # What a release is built with.
 #

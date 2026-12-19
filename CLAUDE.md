@@ -40,8 +40,9 @@ about **the shape of this software**. How the network of nodes is put
 together is a separate subject with its own documents — see "The
 network and the databases" below.
 
-1. **One use case per file, named for who does what.** Four actors:
-   `node_user_`, `tenant_user_`, `guest_`, `remote_node_`. The CLI's
+1. **One use case per file, named for who does what.** Five actors:
+   `node_user_`, `tenant_user_`, `guest_`, `remote_node_` and `agent_`,
+   which is always somebody's (`docs/mcp.md`). The CLI's
    verbs are not use cases: each is the terminal's door in `src/cli`.
    In its feature's folder, with the actor in the filename, because a
    directory carrying the actor would leave the file called
@@ -84,7 +85,7 @@ network and the databases" below.
 11. **A feature is a folder.** `src/features/<feature>/` holds its use
    cases, commands, requests, responses, controllers, pages, components
    and `texts.rs`, and the filename says which: an actor prefix, or
-   `_command`, `_request`, `_response`, `_controller`, `_page`,
+   `_command`, `_request`, `_response`, `_controller`, `_tools`, `_page`,
    `_component`. A layer directory says what a file is; the question
    somebody arrives with is where the thing they are changing lives.
    The guards read a file's kind off its name (`crate::tree`), so a file
@@ -99,7 +100,7 @@ network and the databases" below.
 
 Where the tree stands: `src/` is the six rooms of rule 12 and nothing
 else but `main.rs` and the test-only `tree.rs`. Every feature is a
-folder under `src/features` — `access`, `account`, `backups`, `buckets`,
+folder under `src/features` — `access`, `account`, `agents`, `backups`, `buckets`,
 `databases`, `dns`, `network`, `node`, `organisations`, `people`,
 `projects`, `services` and `updates`. Every use case's two ends are a
 request and a response, no controller draws, and no import points
@@ -510,6 +511,10 @@ A separate subject, with its own documents and its own decisions:
   servers: the `dns` capability (off until turned on), zones and records
   as a project's resource, which nodes answer for each zone, and the names
   each node answers as.
+- [`docs/mcp.md`](docs/mcp.md) — agents over the Model Context Protocol:
+  what a project lets one hold, connecting one, what a person grants and
+  until when, the twelve tools, and why no value of a variable is ever in
+  an answer.
 
 Four things belong here because they change what you may do, not what
 happened:
@@ -527,6 +532,14 @@ happened:
 
 ## Things that are still open
 
+- Agents over MCP (`docs/mcp.md`) are built, in no release yet, and
+  **have met no client anybody ships and no pair of eyes**: the walk on
+  the two VMs (2026-12-18) used `scripts/vm_agents.py`, written from the
+  same reading of the protocol as the server, and every page was read as
+  text. Claude Code against the VM needs somebody's hand on the consent
+  page; claude.ai needs a real node. The door is off on every node until
+  its operator turns it on, and every project is closed to agents until
+  an owner opens it.
 - Passkeys, trusted devices, approval from one, links and Activity
   (`docs/access.md`) shipped in v0.47.2, the first release since v0.45.0
   that is not a beta, after the v0.46 and v0.47 betas ran on real nodes.

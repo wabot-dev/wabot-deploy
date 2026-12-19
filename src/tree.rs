@@ -16,10 +16,17 @@ pub enum Kind {
     Controller,
     Page,
     Component,
+    Tools,
     Texts,
 }
 
-const ACTORS: &[&str] = &["guest_", "node_user_", "tenant_user_", "remote_node_"];
+const ACTORS: &[&str] = &[
+    "guest_",
+    "node_user_",
+    "tenant_user_",
+    "remote_node_",
+    "agent_",
+];
 
 const SUFFIXES: &[(&str, Kind)] = &[
     ("_command", Kind::Command),
@@ -28,6 +35,7 @@ const SUFFIXES: &[(&str, Kind)] = &[
     ("_controller", Kind::Controller),
     ("_page", Kind::Page),
     ("_component", Kind::Component),
+    ("_tools", Kind::Tools),
 ];
 
 pub fn kind_of(path: &Path) -> Option<Kind> {
@@ -283,7 +291,7 @@ mod tests {
                     && target.get(2).is_some_and(|module| {
                         matches!(
                             kind_of(Path::new(&format!("{module}.rs"))),
-                            Some(Kind::Controller | Kind::Page | Kind::Component)
+                            Some(Kind::Controller | Kind::Page | Kind::Component | Kind::Tools)
                         )
                     });
                 if (theirs == "shell" && !words) || a_door {
@@ -339,6 +347,17 @@ mod tests {
             kind_of(Path::new("tenant_user_restore_database.rs")),
             Some(Kind::UseCase)
         );
+    }
+
+    #[test]
+    fn an_agents_use_case_and_a_file_of_tools_say_what_they_are() {
+        assert_eq!(
+            kind_of(Path::new("agent_stop_service.rs")),
+            Some(Kind::UseCase)
+        );
+        assert_eq!(kind_of(Path::new("agent_tools.rs")), Some(Kind::Tools));
+        assert_eq!(kind_of(Path::new("query_tools.rs")), Some(Kind::Tools));
+        assert_eq!(kind_of(Path::new("agent.rs")), None);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! `docs/architecture-rules.md` §0.
 
 pub mod account;
+pub mod agent;
 pub mod allowlist_set;
 pub mod bucket;
 pub mod bucket_key;

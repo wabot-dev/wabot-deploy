@@ -130,6 +130,41 @@ impl AccountUiController {
         self.framed(&account, "/account/devices", body).await
     }
 
+    #[view("/account/agents")]
+    #[middleware(SessionMiddleware)]
+    async fn agents(&self, query: PageQuery) -> UiResult<ViewOutcome> {
+        use crate::infra::agents::{self, connections, door, grants};
+
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        let database = &self.state.database;
+        let connected = connections::of_account(database, &account.id).await?;
+        let held = grants::held_by(database, &account.id).await?;
+        let waiting = grants::waiting_for(database, &account.id).await?;
+        let endpoint = match door::enabled(database).await {
+            true => Some(agents::resource(&self.asked.host)),
+            false => None,
+        };
+
+        layout::head("Your account");
+        let page = crate::features::account::account_agents_page::AgentsPage {
+            username: &account.username,
+            connections: &connected,
+            held: &held,
+            waiting: &waiting,
+            endpoint: endpoint.as_deref(),
+            now: crate::infra::clock::now_ms(),
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            crate::features::account::account_agents_page::render(&page)
+                .render()
+                .into_inner()
+        });
+        self.framed(&account, "/account/agents", body).await
+    }
+
     #[view("/account/activity")]
     #[middleware(SessionMiddleware)]
     async fn activity(&self, _query: PageQuery) -> UiResult<ViewOutcome> {

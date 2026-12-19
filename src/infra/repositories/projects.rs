@@ -408,6 +408,48 @@ pub async fn delete(database: &SqliteDatabase, id: &str) -> PlatformResult<()> {
     Ok(())
 }
 
+/// The most any agent can ever hold on a project (`docs/mcp.md`): `None`
+/// is nobody, which is what every project is born as.
+pub async fn agents_ceiling(
+    database: &SqliteDatabase,
+    project_id: &str,
+) -> PlatformResult<Option<crate::domain::values::agents_level::AgentLevel>> {
+    let id = project_id.to_string();
+    let word: Option<String> = database
+        .read(move |connection| {
+            connection
+                .query_row(
+                    "SELECT \"agents\" FROM project WHERE \"id\" = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()
+        })
+        .await?;
+    Ok(word
+        .as_deref()
+        .and_then(crate::domain::values::agents_level::AgentLevel::parse))
+}
+
+pub async fn set_agents_ceiling(
+    database: &SqliteDatabase,
+    project_id: &str,
+    ceiling: Option<crate::domain::values::agents_level::AgentLevel>,
+) -> PlatformResult<()> {
+    let id = project_id.to_string();
+    let word = crate::domain::values::agents_level::ceiling_word(ceiling);
+    database
+        .write(move |connection| {
+            connection.execute(
+                "UPDATE project SET \"agents\" = ?2 WHERE \"id\" = ?1",
+                (id, word),
+            )?;
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

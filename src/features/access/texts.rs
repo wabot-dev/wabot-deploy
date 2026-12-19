@@ -6,7 +6,6 @@
 
 pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Add this device", "Añadir este dispositivo"),
-    ("Code", "Código"),
     ("Confirm it from another device", "Confírmalo desde otro dispositivo"),
     ("Create administrator", "Crear administrador"),
     ("Lost your device? Whoever runs this console can give you a sign-in link.", "¿Perdiste tu dispositivo? Quien administra esta consola puede darte un enlace de acceso."),

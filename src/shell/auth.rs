@@ -67,6 +67,7 @@ impl Middleware for SessionMiddleware {
             scope: scope.clone(),
             pending: accounts::requests::from_headers(&parts.headers),
             zone: sessions::cookie(&parts.headers, ZONE_COOKIE),
+            connecting: crate::infra::agents::connecting::from_headers(&parts.headers),
         }));
         let Some(token) = sessions::from_headers(&parts.headers) else {
             return Ok(());
@@ -116,6 +117,9 @@ pub struct Asked {
     pub scope: Option<String>,
     pub pending: Option<String>,
     pub zone: Option<String>,
+    /// The request to connect an agent that this browser started, if it
+    /// started one.
+    pub connecting: Option<crate::infra::agents::connecting::Connecting>,
 }
 
 /// Written by `console.js`, because only the browser knows its zone and a

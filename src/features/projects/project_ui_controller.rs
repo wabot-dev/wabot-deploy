@@ -538,6 +538,53 @@ impl ProjectUiController {
         Ok(frame.render(body).into_view().into())
     }
 
+    /// What agents may hold here. Anybody who can see the project reads
+    /// it; an owner changes it.
+    #[view("/projects/:project/settings/agents")]
+    #[middleware(SessionMiddleware)]
+    async fn project_agents(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        let database = &self.state.database;
+        let Some((project, allowed)) =
+            access::find_project(database, &account, &query.project).await?
+        else {
+            return Ok(Redirect::found("/projects?error=no+such+project").into());
+        };
+        let ceiling =
+            crate::infra::repositories::projects::agents_ceiling(database, &project.id).await?;
+        let held = crate::infra::agents::grants::held_on(database, &project.id).await?;
+        let verify = match allowed.may_administer() && project.is_ours() {
+            true => {
+                crate::shell::auth::verify_prompt(&self.state, &self.auth, &self.asked.host).await
+            }
+            false => None,
+        };
+
+        let path =
+            crate::features::projects::project_settings_tabs_component::ProjectSettingsTab::Agents
+                .path(&project.slug);
+        let frame = Frame::load(database, &account, Section::Projects, path).await;
+        layout::head(&format!("{} settings", project.name));
+        let page = crate::features::projects::project_agents_page::ProjectAgents {
+            project: &project,
+            allowed,
+            ceiling,
+            held: &held,
+            verify: verify.as_ref(),
+            now: crate::infra::clock::now_ms(),
+            query_error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            crate::features::projects::project_agents_page::render(&page)
+                .render()
+                .into_inner()
+        });
+
+        Ok(frame.render(body).into_view().into())
+    }
+
     #[view("/projects/:project/settings/internet")]
     #[middleware(SessionMiddleware)]
     async fn project_egress(&self, query: ProjectQuery) -> UiResult<ViewOutcome> {

@@ -3,6 +3,7 @@
 //! them.
 
 pub mod accounts;
+pub mod agents;
 pub mod backup;
 pub mod bootstrap;
 pub mod clock;
