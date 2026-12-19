@@ -1337,6 +1337,42 @@ mod tests {
                 .expect("read"),
             None
         );
+
+        // **Nor does she lower it.** Shutting a project needs no passkey,
+        // which is a thing about whoever may decide and not a way round
+        // them: a deployer who could close it would take every other
+        // person's agent off the project with one form.
+        projects::set_agents_ceiling(
+            &world.console.database,
+            &project.id,
+            Some(AgentLevel::Control),
+        )
+        .await
+        .expect("opened by its owner");
+        world.granted("control").await;
+        for lower in ["queries", "nobody"] {
+            let tried = post(
+                &world.console,
+                "/projects/shop/settings/agents",
+                &other,
+                &[("agents", lower)],
+            )
+            .await;
+            assert!(location(&tried).contains("error="), "{lower}");
+        }
+        assert_eq!(
+            projects::agents_ceiling(&world.console.database, &project.id)
+                .await
+                .expect("read"),
+            Some(AgentLevel::Control)
+        );
+        let still = world
+            .call(
+                "deploy_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await;
+        assert!(!still.is_error, "the owner's agent kept what it held");
     }
 
     #[tokio::test]
