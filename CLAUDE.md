@@ -532,7 +532,7 @@ happened:
 
 ## Things that are still open
 
-- Agents over MCP (`docs/mcp.md`) are built and in no release yet.
+- Agents over MCP (`docs/mcp.md`) shipped in the v0.51.0 beta.
   Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
   and with Claude Code 2.1.347 as the client (2026-12-19): connecting,
   queries, control, the question before a stop and the token's renewal.
