@@ -403,6 +403,17 @@ its own output:
   called again on the same connection and no `401` was logged: it
   renewed the token before using it.
 
+**Met on a real node by Jorge with claude.ai, the day v0.51.0 shipped:**
+"Connect" answered "the node did not answer", and the request was closed
+when he tried again. The console sends every form over `fetch`; this
+one is answered with a redirect to the client's own address, and a
+browser refuses a script what another origin answers. So the connection
+was agreed, its code was handed to nobody, and the page could only say
+the request was closed. Both forms of that page are the browser's own to
+send now (`data-wabot-reload`), as the forms that sign somebody in are.
+Neither walk above could have met it: `vm_console` runs no script, and
+Claude Code's redirect was pasted back by hand.
+
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a
 public name. Each page was read as text.

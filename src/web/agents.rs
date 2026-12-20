@@ -753,6 +753,37 @@ mod tests {
         assert!(body.contains(&format!("{consent}/refuse")), "{body}");
     }
 
+    /// v0.51.0 sent "Connect" over `fetch`, as every form of the console
+    /// is. The answer is a redirect to the client's own address, and a
+    /// browser refuses a script what another origin answers: Jorge met it
+    /// with claude.ai the day it shipped, as "the node did not answer" on
+    /// a connection already agreed, its code handed to nobody. No walk had
+    /// seen it, because the script that walked ran no script.
+    #[tokio::test]
+    async fn what_sends_somebody_back_to_the_client_is_the_browsers_to_send() {
+        let (console, cookie) = opened().await;
+        let client_id = registered(&console).await;
+        let (consent, browser, _) = asked_to_connect(&console, &cookie, &client_id).await;
+
+        let sure = page(&console, &consent, &browser).await.body;
+        aged(&console).await;
+        let asked_again = page(&console, &consent, &browser).await.body;
+        assert!(asked_again.contains("verify_challenge"), "{asked_again}");
+
+        for body in [sure, asked_again] {
+            let leaving: Vec<&str> = body
+                .split("<form")
+                .skip(1)
+                .filter_map(|rest| rest.split('>').next())
+                .filter(|tag| tag.contains(&format!("action=\"{consent}/")))
+                .collect();
+            assert_eq!(leaving.len(), 2, "to agree and to refuse: {leaving:?}");
+            for tag in leaving {
+                assert!(tag.contains("data-wabot-reload"), "sent by a script: {tag}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_request_to_connect_is_answered_only_from_the_browser_that_started_it() {
         let (console, cookie) = opened().await;

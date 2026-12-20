@@ -26,6 +26,9 @@ pub struct ConnectPage<'a> {
     pub error: Option<&'a str>,
 }
 
+/// Both forms are the browser's to send (`data-wabot-reload`): each is
+/// answered with a redirect to the client's own address, and a script
+/// that follows a redirect to another origin is refused what comes back.
 pub fn render<'a>(page: &'a ConnectPage<'a>) -> impl Renderable + 'a {
     let connect = page.asking.as_ref().map(|asking| {
         let prompt = Prompt {
@@ -33,7 +36,7 @@ pub fn render<'a>(page: &'a ConnectPage<'a>) -> impl Renderable + 'a {
             ..Default::default()
         };
         let form = rsx! {
-            <form method="post" action=(format!("/account/agents/connect/{}/approve", asking.request_id))>
+            <form method="post" action=(format!("/account/agents/connect/{}/approve", asking.request_id)) data-wabot-reload>
                 (prompt.fields())
                 <button type="submit">(t("Connect"))</button>
             </form>
@@ -70,7 +73,7 @@ pub fn render<'a>(page: &'a ConnectPage<'a>) -> impl Renderable + 'a {
                 @if let Some(form) = &connect {
                     (hypertext::Raw::dangerously_create(form))
                 }
-                <form method="post" action=(format!("/account/agents/connect/{}/refuse", asking.request_id))>
+                <form method="post" action=(format!("/account/agents/connect/{}/refuse", asking.request_id)) data-wabot-reload>
                     <button type="submit" class="btn btn-secondary">(t("Refuse"))</button>
                 </form>
             </div>
