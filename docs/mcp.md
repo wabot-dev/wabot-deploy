@@ -346,8 +346,9 @@ tokens, and anything a project's owner does.
 
 ## Where it stands
 
-2026-12-19. Phases 1 to 6 are built and ship in **v0.51.0, a beta**: a
-pre-release every node lists and none offers.
+2026-12-19. Phases 1 to 6 are built and ship in **v0.51.1, a beta**: a
+pre-release every node lists and none offers. v0.51.0 was the first, and
+nobody could connect an agent from a browser with it: see below.
 
 - **In wabot-rust**, published: `wabot-feature-mcp` 0.2.1, where a tool
   asks its person yes or no before it acts, and `wabot-addon-mcp-oauth`
