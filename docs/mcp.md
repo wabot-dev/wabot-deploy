@@ -75,7 +75,9 @@ The levels are `ProjectRole`, which is already ordered:
 - configuration: image, command, ports, redirects, names, placement,
   resources, allowlists, egress, env groups;
 - env: which variables exist and which group each comes from;
-- databases and stores: engine, size and state.
+- databases and stores: engine, size and state;
+- DNS zones: their records, the name servers a registrar has to list,
+  and what it listed when it was last asked.
 
 **Control** adds what a `Deployer` does today. What deletes, or stops
 something running, asks again before it acts.
@@ -87,7 +89,8 @@ something running, asks again before it acts.
   minting a push token or a bucket key;
 - a project's ceiling, and its members;
 - the machine: updates, reserves, capabilities, the network, the node's
-  own allowlists. No grant exists for these, so there is nothing to ask.
+  own allowlists, which nodes answer for a zone. No grant exists for
+  these, so there is nothing to ask.
 
 ## Asking and approving
 
@@ -307,7 +310,7 @@ it was created. No errand changes and no `…_SINCE` constant is needed.
 
 ## What an agent can call
 
-Twelve tools, every one listed to every caller.
+Nineteen tools, every one listed to every caller.
 
 | Tool | Needs | |
 |---|---|---|
@@ -323,6 +326,22 @@ Twelve tools, every one listed to every caller.
 | `create_service` | control | with the smallest ceilings, **closed to everybody** |
 | `stop_service` | control | asks first |
 | `delete_service` | control | asks first; never a managed database or a store |
+| `list_zones` | queries | a project's DNS zones, and the name servers a new one would get |
+| `describe_zone` | queries | every record with its id, its name servers, and what the registrar listed when last asked |
+| `create_zone` | control | made as its person's is; who answers for it is not asked |
+| `add_record` | control | A, AAAA, CNAME, MX, TXT, SRV or CAA; replacing one is removing it and adding another |
+| `check_delegation` | control | asks the domain's parent what it lists, as the console's button does |
+| `remove_record` | control | asks first, naming the record and what it answers |
+| `delete_zone` | control | asks first, saying how many records go with it |
+
+**DNS was asked for by Jorge on 2026-12-21**, two days after the first
+twelve shipped: "can DNS be managed from MCP?". A zone is a project's and
+a deployer already makes zones and records (`docs/dns.md`, phase 6), so
+the levels were there: a viewer's reading is queries, a deployer's
+changing is control, and what is the operator's — turning DNS on, the
+names a node answers as, which nodes answer for a zone — is in no tool.
+A zone of another project answers an agent as a domain nobody keeps
+does, as it answers a person.
 
 Not there yet, and done in the console: ports, names, redirects,
 volumes, placement, resources, allowlists, egress, shared env groups and
@@ -414,6 +433,38 @@ the request was closed. Both forms of that page are the browser's own to
 send now (`data-wabot-reload`), as the forms that sign somebody in are.
 Neither walk above could have met it: `vm_console` runs no script, and
 Claude Code's redirect was pasted back by hand.
+
+**The seven DNS tools were built on 2026-12-21 and are in no release
+yet**: the version is still 0.51.1. Walked on the VM the same day, with
+`scripts/vm_agents.py` as the client:
+
+- `list_zones` refused with nothing held, then answered; `create_zone`
+  typed as `Agents-Walk.Example.` made `agents-walk.example`;
+  `add_record` put an A and an MX, and was refused a CNAME beside the A
+  with the sentence the console gives.
+- **With DNS turned on, the node's own name server answered what the
+  agent wrote**: `nslookup` at `192.168.104.1` gave the A and the MX, a
+  record added then was answered at once, and one removed stopped being
+  answered. So the listener is told after a tool as it is after a form.
+- `remove_record` and `delete_zone` asked first with what would go — the
+  record and its value, the zone and its two records — did nothing when
+  declined, and did it when accepted. The port closed with the last
+  zone, as it does for a person.
+- `check_delegation` asked the network and kept what it heard: `unknown`,
+  because nothing answers for `.example`.
+- Each change was in Activity under the agent's name, the zone by its
+  own name and not as it was typed.
+
+**The walk found a sentence the machine did not agree with**: with DNS
+off on the node, the tool said the node answered for the zone, and so
+did the console's own list of zones — "Answered", beside a page of the
+same zone saying "No node answers for it yet. DNS is off on this node".
+Three places read "answered" off what the listener would load.
+`infra::dns::answered_here` is the one answer now, the list says "Not
+answered yet", and an agent is told why and whose it is to change.
+
+No test runs `check_delegation` to its answer: it asks the internet. Its
+refusals are tested, and its answer is the VM's above.
 
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a

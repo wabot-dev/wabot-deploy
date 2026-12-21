@@ -366,6 +366,21 @@ Still not run against a real authority, nor between two nodes. The wait
 for the other servers and the errand between two nodes are covered by
 their parts' tests only.
 
+### An agent reads and changes them too
+
+Since 2026-12-21 (`docs/mcp.md`): an agent holding queries on a project
+lists its zones and reads one, and one holding control makes a zone, adds
+a record, asks what the registrar lists, and — after its person said yes
+— removes a record or deletes the zone. Every one goes through the
+commands the two consoles call, so the listener is told and the other
+nodes that answer are sent the zone exactly as after a form.
+
+Walking it on the VM found that a project's list of zones, and the
+node's own, said "Answered" for a zone on a node whose DNS was off:
+they read it off what the listener would load, and the zone's page
+beside them said nobody answered yet. `infra::dns::answered_here` is
+what all three ask now.
+
 ## What is left
 
 - **Two nodes answering for one zone, verified on real machines.** The

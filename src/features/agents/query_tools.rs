@@ -12,8 +12,12 @@ use crate::features::agents::service_described_response::ServiceDescribedRespons
 use crate::features::agents::service_logs_read_response::ServiceLogsReadResponse;
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::features::agents::services_listed_response::ServicesListedResponse;
+use crate::features::agents::zone_described_response::ZoneDescribedResponse;
+use crate::features::agents::zone_named_request::ZoneNamedRequest;
+use crate::features::agents::zones_listed_response::ZonesListedResponse;
 use crate::features::agents::{
-    agent_describe_service, agent_list_services, agent_read_service_logs,
+    agent_describe_service, agent_describe_zone, agent_list_services, agent_list_zones,
+    agent_read_service_logs,
 };
 use crate::shell::state::ConsoleState;
 
@@ -53,5 +57,15 @@ impl QueryTools {
             &args,
         )
         .await
+    }
+
+    #[tool("List the DNS zones of a project: the domains these name servers answer for, how many records each has, and the name servers a domain's registrar has to list. Needs queries on the project.")]
+    async fn list_zones(&self, args: ProjectNamedRequest) -> Result<ZonesListedResponse, String> {
+        agent_list_zones::run(&self.state.database, &self.agent, &args).await
+    }
+
+    #[tool("Describe one DNS zone: every record with its id, the name servers its registrar has to list, and what the registrar listed when it was last asked. Needs queries on the project.")]
+    async fn describe_zone(&self, args: ZoneNamedRequest) -> Result<ZoneDescribedResponse, String> {
+        agent_describe_zone::run(&self.state.database, &self.agent, &args).await
     }
 }

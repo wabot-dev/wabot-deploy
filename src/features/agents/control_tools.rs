@@ -10,16 +10,24 @@ use wabot_feature_mcp::{Confirmation, McpRequestContext};
 
 use crate::domain::entities::agent::Agent;
 use crate::domain::values::account_event::AccountEvent;
+use crate::features::agents::act_on_record_request::ActOnRecordRequest;
 use crate::features::agents::act_on_service_request::ActOnServiceRequest;
+use crate::features::agents::act_on_zone_request::ActOnZoneRequest;
 use crate::features::agents::agent_acted_response::AgentActedResponse;
 use crate::features::agents::deployment_asked_response::DeploymentAskedResponse;
 use crate::features::agents::make_service_request::MakeServiceRequest;
+use crate::features::agents::make_zone_request::MakeZoneRequest;
+use crate::features::agents::put_record_request::PutRecordRequest;
+use crate::features::agents::record_named_request::RecordNamedRequest;
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::features::agents::set_service_image_request::SetServiceImageRequest;
 use crate::features::agents::set_service_variables_request::SetServiceVariablesRequest;
+use crate::features::agents::zone_described_response::ZoneDescribedResponse;
+use crate::features::agents::zone_named_request::ZoneNamedRequest;
 use crate::features::agents::{
-    agent_ask_for_a_secret, agent_create_service, agent_delete_service, agent_deploy_service,
-    agent_set_service_image, agent_set_service_variables, agent_stop_service,
+    agent_add_record, agent_ask_for_a_secret, agent_check_delegation, agent_create_service,
+    agent_create_zone, agent_delete_service, agent_delete_zone, agent_deploy_service,
+    agent_remove_record, agent_set_service_image, agent_set_service_variables, agent_stop_service,
 };
 use crate::infra::accounts::events;
 use crate::infra::deploy::jobs::DeployService;
@@ -226,5 +234,97 @@ impl ControlTools {
     #[tool("For a secret you must not see: answers with where the person types it in the console, so it never crosses the chat. Needs control on the project.")]
     async fn secret_form(&self, args: ServiceNamedRequest) -> Result<String, String> {
         agent_ask_for_a_secret::run(&self.state.database, &self.agent, &args).await
+    }
+
+    #[tool("Make a DNS zone for a domain in a project. Nobody is sent to it until the domain's registrar lists the zone's name servers. Needs control on the project.")]
+    async fn create_zone(&self, args: MakeZoneRequest) -> Result<String, String> {
+        let made = agent_create_zone::run(
+            &self.state.database,
+            &self.state.container,
+            &self.agent,
+            &args,
+        )
+        .await?;
+        self.recorded(format!("made the zone {} in {}", made.zone, args.project))
+            .await;
+        Ok(made.say)
+    }
+
+    #[tool("Add a record to a DNS zone. A record is replaced by removing it and adding the new one. Needs control on the project.")]
+    async fn add_record(&self, args: PutRecordRequest) -> Result<String, String> {
+        let added = agent_add_record::run(
+            &self.state.database,
+            &self.state.container,
+            &self.agent,
+            &args,
+        )
+        .await?;
+        self.recorded(format!("added {} in {}", added.record, args.project))
+            .await;
+        Ok(added.say)
+    }
+
+    #[tool("Remove one record from a DNS zone, by the id describe_zone gives it. Asks the person to confirm first. Needs control on the project.")]
+    async fn remove_record(&self, args: RecordNamedRequest) -> Result<String, String> {
+        let mut asked = ActOnRecordRequest {
+            project: args.project.clone(),
+            zone: args.zone.clone(),
+            record: args.record.clone(),
+            confirmed: false,
+        };
+        let (database, container) = (&self.state.database, &self.state.container);
+        if let AgentActedResponse::Ask(question) =
+            agent_remove_record::run(database, container, &self.agent, &asked).await?
+        {
+            if let Answered::Ended(ended) = self.answered(&question, "Nothing was removed") {
+                return ended;
+            }
+        }
+        asked.confirmed = true;
+        match agent_remove_record::run(database, container, &self.agent, &asked).await? {
+            AgentActedResponse::Done(removed) => {
+                self.recorded(format!("removed {} in {}", removed.record, args.project))
+                    .await;
+                Ok(removed.say)
+            }
+            AgentActedResponse::Ask(_) => Err("Nothing was removed.".into()),
+        }
+    }
+
+    #[tool("Delete a DNS zone with every record in it. Asks the person to confirm first. Needs control on the project.")]
+    async fn delete_zone(&self, args: ZoneNamedRequest) -> Result<String, String> {
+        let mut asked = ActOnZoneRequest {
+            project: args.project.clone(),
+            zone: args.zone.clone(),
+            confirmed: false,
+        };
+        let (database, container) = (&self.state.database, &self.state.container);
+        if let AgentActedResponse::Ask(question) =
+            agent_delete_zone::run(database, container, &self.agent, &asked).await?
+        {
+            if let Answered::Ended(ended) = self.answered(&question, "Nothing was deleted") {
+                return ended;
+            }
+        }
+        asked.confirmed = true;
+        match agent_delete_zone::run(database, container, &self.agent, &asked).await? {
+            AgentActedResponse::Done(deleted) => {
+                self.recorded(format!(
+                    "deleted the zone {} in {}",
+                    deleted.zone, args.project
+                ))
+                .await;
+                Ok(deleted.say)
+            }
+            AgentActedResponse::Ask(_) => Err("Nothing was deleted.".into()),
+        }
+    }
+
+    #[tool("Ask a domain's registrar side which name servers it lists for a zone, and answer with the zone as it reads then. Needs control on the project.")]
+    async fn check_delegation(
+        &self,
+        args: ZoneNamedRequest,
+    ) -> Result<ZoneDescribedResponse, String> {
+        agent_check_delegation::run(&self.state.database, &self.agent, &args).await
     }
 }

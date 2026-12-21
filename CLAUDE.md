@@ -513,7 +513,7 @@ A separate subject, with its own documents and its own decisions:
   each node answers as.
 - [`docs/mcp.md`](docs/mcp.md) — agents over the Model Context Protocol:
   what a project lets one hold, connecting one, what a person grants and
-  until when, the twelve tools, and why no value of a variable is ever in
+  until when, the nineteen tools, and why no value of a variable is ever in
   an answer.
 
 Four things belong here because they change what you may do, not what
@@ -533,7 +533,9 @@ happened:
 ## Things that are still open
 
 - Agents over MCP (`docs/mcp.md`) shipped in the v0.51.1 beta; v0.51.0
-  could not connect one from a browser.
+  could not connect one from a browser. The seven DNS tools (2026-12-21)
+  are in no release yet; walked on the VM, where the node's name server
+  answered what an agent wrote.
   Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
   and with Claude Code 2.1.347 as the client (2026-12-19): connecting,
   queries, control, the question before a stop and the token's renewal.
