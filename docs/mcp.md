@@ -36,6 +36,25 @@ And, answering what the first draft of this left open:
 - **The agent is a fifth actor**, once it was clear that this loses
   nobody: an agent is always *somebody's*. See "In the code".
 
+And on 2026-12-21, when he asked for a node to be administered over MCP
+— "the tools of complete administration of a node, which whoever
+connects to the node's domain has; a different thing from the tools of
+whoever connects to an organisation's domain, which are the ones for
+that organisation's people, by their access":
+
+- **Two sets of tools, by the console.** At the node's own name an
+  agent may be given the node; at an organisation's it has what that
+  organisation's people have. The node's tools are not mounted at an
+  organisation's console at all.
+- **A project closed to agents stays closed to an agent that holds the
+  node**, and what a project lets agents hold is never an agent's to
+  change. Production is still closed by its ceiling and by nothing else.
+- **What makes a way in stays in the console**: inviting somebody or
+  changing a role, a push token, a bucket key, a token that joins a
+  node, a sign-in link, a passkey, a device. A tool answers with where
+  the person does it. Something an agent minted would outlive the hours
+  it was given, and its value would cross a model's provider.
+
 ## Three layers
 
 | Layer | Who sets it | What it gives | How long |
@@ -66,6 +85,34 @@ The levels are `ProjectRole`, which is already ordered:
 | Control | `Deployer` | services and ports: create, deploy, stop, remove |
 | — | `Owner` | never an agent's: the project itself and who is in it |
 
+## The node is a scope too
+
+The machine, its network, its organisations and its people are in no
+project, so no project's grant reaches them. **A grant with no project
+is one on the node itself**, and everything above holds for it as it
+does for a project:
+
+| | A project | The node itself |
+|---|---|---|
+| **Ceiling** | the project's Settings › Agents, by an owner | Node › Capabilities › Agents, by an administrator |
+| Born | closed | closed: turning the door on opens no machine |
+| **The person's part** | their role there | whether they administer the node, with no degrees: it is nobody else's |
+| **Asked with** | `request_access` | `request_node_access` |
+| **Answered** | the same page, with the passkey and the code | the same page, which says "This node" and what control of it is |
+| **Levels** | queries reads, control deploys | queries reads, control administers |
+| Raising the ceiling | asks for the passkey again | the same |
+| Closing it | asks for nothing, and ends what was given | the same |
+
+**Holding the node opens no project.** The two are worked out apart:
+what is held on a project is the least of that project's three and never
+looks at the node. So an agent administering the machine is told of a
+closed project what it is told of one that does not exist, and asks for
+an open one as anybody's agent does.
+
+An organisation's console has no node to ask for. Nothing of the machine
+is in an organisation's frontier, so its tools are not there to be
+refused, as its pages are not.
+
 ## What each level reaches
 
 **Queries**, enough to debug and to understand:
@@ -87,10 +134,11 @@ something running, asks again before it acts.
 - an env value, a database password, a bucket key, a push token;
 - whatever makes a way in: passkeys, devices, links, invitations,
   minting a push token or a bucket key;
-- a project's ceiling, and its members;
-- the machine: updates, reserves, capabilities, the network, the node's
-  own allowlists, which nodes answer for a zone. No grant exists for
-  these, so there is nothing to ask.
+- a project's members;
+- the machine, for anybody who was not granted the node itself: updates,
+  reserves, capabilities, the network, the node's own allowlists, which
+  nodes answer for a zone;
+- what agents may hold: a project's ceiling, the node's, and the door.
 
 ## Asking and approving
 
@@ -295,6 +343,17 @@ Nothing crosses the network for this: an agent connects to the node that
 owns the project, because a service is administered from the node where
 it was created. No errand changes and no `…_SINCE` constant is needed.
 
+**The node itself** is `infra::agents::frontier::node`, beside the one
+for projects and never reading it. What may be held there is
+`authz::agent::holds_on_the_node`; its ceiling is the setting
+`agents.node`; and a grant on it is a row of `agent_grant` with no
+project, which migration `0091_agents_node` rebuilt the table to allow.
+`agent_reaches_the_node` is where every use case about the machine
+starts, as `agent_reaches_a_project` is for the rest. `web::agents` has
+two routers, `routes` for the node's console and `tenant_routes` for an
+organisation's, and the node's tools are a set of their own
+(`node_tools.rs`) that only the first mounts.
+
 ## Not solved here
 
 - **Env at rest.** `service.env` and `env_group.env` are JSON in the
@@ -310,7 +369,8 @@ it was created. No errand changes and no `…_SINCE` constant is needed.
 
 ## What an agent can call
 
-Nineteen tools, every one listed to every caller.
+Nineteen tools at every console, every one listed to every caller, and
+five more at the node's own.
 
 | Tool | Needs | |
 |---|---|---|
@@ -342,6 +402,31 @@ changing is control, and what is the operator's — turning DNS on, the
 names a node answers as, which nodes answer for a zone — is in no tool.
 A zone of another project answers an agent as a domain nobody keeps
 does, as it answers a person.
+
+At the node's own console only:
+
+| Tool | Needs on the node | |
+|---|---|---|
+| `request_node_access` | — | asks its person for a level on the node itself |
+| `describe_node` | queries | name, version, domain, what it offers the network |
+| `list_nodes` | queries | the network's nodes: where each is, its version, when last heard from, draining |
+| `list_organisations` | queries | each one's domain and ceilings |
+| `list_people` | queries | who can sign in and their role; changing any of it is done in the console |
+
+**Complete administration is being built in three parts**, asked for by
+Jorge on 2026-12-21. The first is above: the node as something an agent
+can be granted, and the two sets of tools. Still to come:
+
+- **The node, changed**: its settings (domain, certificates, reserves,
+  images kept, capabilities, who may connect), the network (what each
+  node is allowed, draining, forgetting, the version wanted of each),
+  the names it answers DNS as and which nodes answer for a zone,
+  organisations (making, ceilings, domain, who may connect), updates and
+  backups.
+- **A project, whole**: what a deployer and an owner do that no tool
+  does yet — ports, names, redirects, volumes, placement, resources,
+  who may connect, where it may connect, shared variables and lists,
+  databases, stores and buckets, restores, and deleting the project.
 
 Not there yet, and done in the console: ports, names, redirects,
 volumes, placement, resources, allowlists, egress, shared env groups and
@@ -465,6 +550,21 @@ answered yet", and an agent is told why and whose it is to change.
 
 No test runs `check_delegation` to its answer: it asks the internet. Its
 refusals are tested, and its answer is the VM's above.
+
+**The node as a scope was built on 2026-12-21 and is in no release
+yet**, with migration `0091_agents_node`: its ceiling on Node ›
+Capabilities › Agents, `request_node_access`, the four tools that read
+it, and the two routers. Its tools that change the node, and the rest of
+a project's, are not built.
+
+Walked on the VM the same day. The migration ran over the seven grants
+earlier walks had left, and each kept its project. With the node closed,
+`whoami` named no node and `describe_node` said who opens it; opened to
+control from its card, asked for and approved on the page that said "VM
+walk · This node", the four tools answered — the two VMs, their
+versions, the one account. **Holding control of the node, a closed
+project still answered as one that does not exist.** Closing the node
+ended what was held on it, with no passkey asked.
 
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a

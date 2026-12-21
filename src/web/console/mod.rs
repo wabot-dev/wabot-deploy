@@ -273,7 +273,7 @@ pub fn tenant_routes(container: &Container) -> Router {
         .merge(forms)
         .merge(embedded_assets(assets::MOUNT, assets::ASSETS))
         .layer(from_fn(wabot::rest::refuse_cross_origin))
-        .merge(crate::web::agents::routes(container))
+        .merge(crate::web::agents::tenant_routes(container))
 }
 
 #[cfg(test)]
@@ -313,6 +313,8 @@ pub(crate) mod tests {
         /// router and not the other is invisible to every test that
         /// only ever knocks on `harness`.
         pub tenant: RestHarness,
+        /// The same router, for a client that is not a browser.
+        pub tenant_router: Router,
         /// Held so the directory outlives the harness rather than being
         /// swept away under it while a page is reading.
         _scratch: tempfile::TempDir,
@@ -389,8 +391,10 @@ pub(crate) mod tests {
             executor.add_command(crate::infra::deploy::jobs::DeployService::COMMAND_NAME);
 
             let router = routes(&container);
+            let tenant_router = tenant_routes(&container);
             Self {
-                tenant: RestHarness::new(tenant_routes(&container)),
+                tenant: RestHarness::new(tenant_router.clone()),
+                tenant_router,
                 harness: RestHarness::new(router.clone()),
                 ui: wabot::testing::UiHarness::new(router.clone()),
                 router,

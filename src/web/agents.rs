@@ -27,6 +27,7 @@ use wabot_feature_mcp::{
 use crate::domain::entities::agent::Agent;
 use crate::features::agents::access_tools::AccessTools;
 use crate::features::agents::control_tools::ControlTools;
+use crate::features::agents::node_tools::NodeTools;
 use crate::features::agents::query_tools::QueryTools;
 #[cfg(test)]
 use crate::infra::agents::connecting;
@@ -47,20 +48,43 @@ pub fn register(container: &Container) {
     // Transient, as a controller is: each holds the agent that is
     // calling, and a tool set built once would hand the first caller's
     // to everybody after them.
-    register_transients!(container, AccessTools, QueryTools, ControlTools);
+    register_transients!(container, AccessTools, QueryTools, ControlTools, NodeTools);
 }
 
+/// What the node's own console answers agents with: the projects' tools,
+/// and the node's.
 pub fn routes(container: &Container) -> Router {
+    mounted(container, true)
+}
+
+/// What an organisation's console answers agents with. **The node's own
+/// tools are not here at all**, as its pages are not: nothing of the
+/// machine is in an organisation's frontier, so there is nothing to
+/// refuse.
+pub fn tenant_routes(container: &Container) -> Router {
+    mounted(container, false)
+}
+
+fn mounted(container: &Container, the_nodes_own: bool) -> Router {
     let state: Arc<ConsoleState> = container.resolve();
     let read = || ToolOptions::new().read_only(true);
-    let server = McpServer::new("wabot-deploy")
+    let mut server = McpServer::new("wabot-deploy")
         .version(env!("CARGO_PKG_VERSION"))
         .title("wabot-deploy")
         .path(agents::PATH)
         .instructions(INSTRUCTIONS)
         .tools(AccessTools::register_tools(container))
         .tools(QueryTools::register_tools(container))
-        .tools(ControlTools::register_tools(container))
+        .tools(ControlTools::register_tools(container));
+    if the_nodes_own {
+        server = server
+            .tools(NodeTools::register_tools(container))
+            .tool_options("describe_node", read())
+            .tool_options("list_nodes", read())
+            .tool_options("list_organisations", read())
+            .tool_options("list_people", read());
+    }
+    let server = server
         .tool_options("whoami", read())
         .tool_options("list_services", read())
         .tool_options("describe_service", read())
@@ -2098,7 +2122,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 19, "{tools:#?}");
+        assert_eq!(tools.len(), 24, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2106,6 +2130,10 @@ mod tests {
             "read_logs",
             "list_zones",
             "describe_zone",
+            "describe_node",
+            "list_nodes",
+            "list_organisations",
+            "list_people",
         ] {
             assert_eq!(
                 named(reads)["annotations"]["readOnlyHint"],
@@ -2125,6 +2153,354 @@ mod tests {
                 "{destroys}"
             );
         }
+    }
+
+    /// **Two sets of tools, by the console.** The node's own are mounted
+    /// at the node's console and at no organisation's, so there they are
+    /// not refused: they do not exist, as its pages do not.
+    #[tokio::test]
+    async fn an_organisations_console_has_none_of_the_nodes_own_tools() {
+        let world = world().await;
+        let the_nodes_own = [
+            "request_node_access",
+            "describe_node",
+            "list_nodes",
+            "list_organisations",
+            "list_people",
+        ];
+        let at_the_node: Vec<String> = names(&world.agent.list_tools().await.expect("listed"));
+        for tool in the_nodes_own {
+            assert!(at_the_node.iter().any(|name| name == tool), "no {tool}");
+        }
+
+        let organisation = McpHarness::new(world.console.tenant_router.clone())
+            .with_header("host", HOST)
+            .with_bearer(&world.access_token);
+        let there = names(&organisation.list_tools().await.expect("listed"));
+        assert_eq!(there.len(), 19, "{there:?}");
+        for tool in the_nodes_own {
+            assert!(!there.iter().any(|name| name == tool), "{tool} is there");
+            assert!(
+                organisation.call_tool(tool, json!({})).await.is_err(),
+                "{tool} was served"
+            );
+        }
+        for shared in ["whoami", "request_access", "list_services", "add_record"] {
+            assert!(there.iter().any(|name| name == shared), "no {shared}");
+        }
+    }
+
+    fn names(tools: &[Value]) -> Vec<String> {
+        tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// The operator says what an agent may hold on the node itself, as
+    /// the form on Node › Capabilities does.
+    async fn node_opened(world: &World, ceiling: &str) -> wabot::testing::TestResponse {
+        post(
+            &world.console,
+            "/node/agents/node",
+            &world.cookie,
+            &[("agents", ceiling)],
+        )
+        .await
+    }
+
+    /// The agent asks for the node and its person says yes.
+    async fn node_granted(world: &World, level: &str) {
+        let asked = world
+            .call(
+                "request_node_access",
+                json!({ "level": level, "reason": "looking after the machine" }),
+            )
+            .await;
+        assert!(!asked.is_error, "{}", asked.text());
+        let link = asked.json()["approve_at"]
+            .as_str()
+            .expect("a link")
+            .to_string();
+        let grant = link.rsplit('/').next().expect("an id").to_string();
+        let approved = world.approves(&grant, level, "8").await;
+        approved.assert_status(StatusCode::SEE_OTHER);
+        assert_eq!(location(&approved), "/account/agents");
+    }
+
+    /// Turning the door on lets agents ask about projects and says
+    /// nothing about the machine they run on: the node itself is born
+    /// closed, as a project is, and is asked for and approved like one.
+    #[tokio::test]
+    async fn the_node_itself_is_closed_to_agents_until_an_administrator_opens_it() {
+        let world = world().await;
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who.get("node"), None, "{who}");
+        let closed = world.call("describe_node", json!({})).await;
+        assert!(closed.is_error);
+        assert!(closed.text().contains("Capabilities"), "{}", closed.text());
+        let asked = world
+            .call(
+                "request_node_access",
+                json!({ "level": "queries", "reason": "a look" }),
+            )
+            .await;
+        assert!(asked.is_error, "{}", asked.text());
+
+        node_opened(&world, "queries")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who["node"]["may_hold"], "queries");
+        assert_eq!(who["node"]["holds"], Value::Null);
+        let unasked = world.call("describe_node", json!({})).await;
+        assert!(unasked.is_error);
+        assert!(
+            unasked.text().contains("request_node_access"),
+            "{}",
+            unasked.text()
+        );
+        let too_much = world
+            .call(
+                "request_node_access",
+                json!({ "level": "control", "reason": "everything" }),
+            )
+            .await;
+        assert!(too_much.is_error);
+        assert!(too_much.text().contains("queries"), "{}", too_much.text());
+
+        node_granted(&world, "queries").await;
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who["node"]["holds"], "queries");
+        assert!(who["node"]["ends_in_seconds"]
+            .as_i64()
+            .is_some_and(|ends| ends > 0));
+
+        let node = world.call("describe_node", json!({})).await;
+        assert!(!node.is_error, "{}", node.text());
+        assert_eq!(node.json()["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(node.json()["nodes_in_the_network"], 1);
+        let nodes = world.call("list_nodes", json!({})).await.json();
+        assert_eq!(nodes["nodes"][0]["this_node"], json!(true));
+        let organisations = world.call("list_organisations", json!({})).await;
+        assert!(!organisations.is_error, "{}", organisations.text());
+        let people = world.call("list_people", json!({})).await.json();
+        assert_eq!(people["people"][0]["username"], "jorge");
+        assert_eq!(people["people"][0]["role"], "admin");
+
+        let activity = page(&world.console, "/account/activity", &world.cookie)
+            .await
+            .body;
+        assert!(
+            activity.contains("Claude Code · this node · queries"),
+            "{activity}"
+        );
+    }
+
+    /// **What Jorge decided on 2026-12-21**, when he asked for the node to
+    /// be administered over MCP: a project closed to agents stays closed
+    /// to an agent that holds the node, and one that is open is still
+    /// asked for on its own.
+    #[tokio::test]
+    async fn holding_the_node_opens_no_project() {
+        let world = world().await;
+        world.project(None).await;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+        assert!(!world.call("describe_node", json!({})).await.is_error);
+
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who["projects"], json!([]), "{who}");
+        let closed = world
+            .call("list_services", json!({ "project": "shop" }))
+            .await;
+        let nowhere = world
+            .call("list_services", json!({ "project": "nobody" }))
+            .await;
+        assert!(closed.is_error && nowhere.is_error);
+        assert_eq!(
+            closed.text().replace("shop", "X"),
+            nowhere.text().replace("nobody", "X")
+        );
+        let asked = world
+            .call(
+                "request_access",
+                json!({ "project": "shop", "level": "queries", "reason": "a look" }),
+            )
+            .await;
+        assert!(asked.is_error, "{}", asked.text());
+
+        let project = projects::create(&world.console.database, "Blog")
+            .await
+            .expect("a project");
+        projects::set_agents_ceiling(
+            &world.console.database,
+            &project.id,
+            Some(AgentLevel::Control),
+        )
+        .await
+        .expect("opened");
+        let unasked = world
+            .call("list_services", json!({ "project": "blog" }))
+            .await;
+        assert!(unasked.is_error);
+        assert!(
+            unasked.text().contains("request_access"),
+            "{}",
+            unasked.text()
+        );
+    }
+
+    /// The same two rules a project's ceiling has: opening the node
+    /// further is a way in and asks for the passkey again, shutting it
+    /// asks for nothing and ends what was given.
+    #[tokio::test]
+    async fn opening_the_node_to_agents_asks_for_the_passkey_and_closing_it_does_not() {
+        let world = world().await;
+        node_opened(&world, "queries")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "queries").await;
+        assert!(!world.call("list_nodes", json!({})).await.is_error);
+
+        aged(&world.console).await;
+        let raised = node_opened(&world, "control").await;
+        assert!(
+            location(&raised).contains("passkey+again"),
+            "{}",
+            location(&raised)
+        );
+        assert_eq!(
+            door::node_ceiling(&world.console.database).await,
+            Some(AgentLevel::Queries)
+        );
+
+        let closed = node_opened(&world, "nobody").await;
+        assert!(
+            !location(&closed).contains("error="),
+            "{}",
+            location(&closed)
+        );
+        assert_eq!(door::node_ceiling(&world.console.database).await, None);
+        assert!(world.call("list_nodes", json!({})).await.is_error);
+        assert!(grants::held_on_the_node(&world.console.database)
+            .await
+            .expect("read")
+            .is_empty());
+    }
+
+    /// The machine is its administrators'. Somebody who is not one does
+    /// not open it, and no agent of theirs holds anything on it.
+    #[tokio::test]
+    async fn the_node_is_its_administrators_to_open_and_their_agents_to_hold() {
+        let world = world().await;
+        let member = world.console.joined_as(&world.cookie, "ana").await;
+        let tried = post(
+            &world.console,
+            "/node/agents/node",
+            &member,
+            &[("agents", "control")],
+        )
+        .await;
+        assert!(location(&tried).contains("error="), "{}", location(&tried));
+        assert_eq!(door::node_ceiling(&world.console.database).await, None);
+
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let database = &world.console.database;
+        let ana = crate::infra::accounts::all(database)
+            .await
+            .expect("accounts")
+            .into_iter()
+            .find(|account| account.username == "ana")
+            .expect("ana");
+        let connection = connections::of_account(database, &account_id(&world.console).await)
+            .await
+            .expect("read")
+            .remove(0);
+        let hers = Agent {
+            account: ana,
+            connection,
+        };
+        assert_eq!(
+            crate::infra::agents::frontier::node(database, &hers)
+                .await
+                .expect("read"),
+            None
+        );
+        let refused = crate::features::agents::agent_see_the_node::run(database, &hers).await;
+        assert!(
+            refused.as_ref().is_err_and(|why| why.contains("not one")),
+            "{refused:?}"
+        );
+    }
+
+    /// Asking for the node is answered on the page a project's request is,
+    /// which says what it is on and what control of it means.
+    #[tokio::test]
+    async fn a_request_for_the_node_says_so_where_it_is_answered() {
+        let world = world().await;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let asked = world
+            .call(
+                "request_node_access",
+                json!({ "level": "control", "reason": "updating the machine" }),
+            )
+            .await;
+        let link = asked.json()["approve_at"]
+            .as_str()
+            .expect("a link")
+            .to_string();
+        let path = link.strip_prefix(&format!("https://{HOST}")).expect("here");
+        let body = page(&world.console, path, &world.cookie).await.body;
+        assert!(body.contains("Claude Code · This node"), "{body}");
+        assert!(body.contains("changes the machine"), "{body}");
+        assert!(body.contains("updating the machine"), "{body}");
+
+        let listed = page(&world.console, "/account/agents", &world.cookie)
+            .await
+            .body;
+        assert!(listed.contains("Claude Code · This node"), "{listed}");
+    }
+
+    /// **Checked again when it is answered, against now**: what the node
+    /// lets an agent hold may have been lowered since the agent asked, and
+    /// a request made under the old answer is not approved over the new.
+    #[tokio::test]
+    async fn what_the_node_allows_is_asked_again_when_a_request_is_answered() {
+        let world = world().await;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let asked = world
+            .call(
+                "request_node_access",
+                json!({ "level": "control", "reason": "everything" }),
+            )
+            .await;
+        let link = asked.json()["approve_at"]
+            .as_str()
+            .expect("a link")
+            .to_string();
+        let grant = link.rsplit('/').next().expect("an id").to_string();
+
+        node_opened(&world, "queries")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        let over = world.approves(&grant, "control", "8").await;
+        assert!(location(&over).contains("error="), "{}", location(&over));
+        assert!(world.call("describe_node", json!({})).await.is_error);
+
+        let within = world.approves(&grant, "queries", "8").await;
+        assert_eq!(location(&within), "/account/agents");
+        assert!(!world.call("describe_node", json!({})).await.is_error);
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who["node"]["holds"], "queries");
     }
 
     #[tokio::test]

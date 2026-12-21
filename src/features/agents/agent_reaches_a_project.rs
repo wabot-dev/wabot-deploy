@@ -47,7 +47,7 @@ pub async fn run(
             reach.could.as_str()
         ));
     }
-    let waiting = grants::latest(database, &agent.connection.id, &reach.project.id)
+    let waiting = grants::latest(database, &agent.connection.id, Some(&reach.project.id))
         .await
         .map_err(|error| error.to_string())?
         .filter(|grant| grant.is_waiting(now_ms()));

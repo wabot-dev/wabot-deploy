@@ -1,19 +1,18 @@
 use wabot::sqlite::SqliteDatabase;
 
-use crate::domain::authz::agent as authz;
 use crate::domain::entities::account::Account;
 use crate::domain::values::account_event::AccountEvent;
 use crate::domain::values::agents_level::AgentLevel;
 use crate::features::agents::agent_access_approved_response::AgentAccessApprovedResponse;
 use crate::features::agents::answer_agent_access_request::AnswerAgentAccessRequest;
 use crate::infra::accounts::events;
-use crate::infra::agents::grants;
+use crate::infra::agents::{frontier, grants};
 use crate::infra::clock::now_ms;
-use crate::infra::repositories::{access, projects};
 
 pub const CLOSED: &str = "that request is closed";
 
-/// Give an agent what it asked for on a project, or less, until a time.
+/// Give an agent what it asked for, on a project or on the node itself,
+/// or less, until a time.
 ///
 /// **Checked again here, against now**: what the project lets agents
 /// hold and what this person may do there themselves may both have
@@ -39,17 +38,16 @@ impl ApproveAgentAccess<'_> {
         if level > waiting.grant.asked {
             return Err("an agent is not given more than it asked for".into());
         }
-        let person = access::of(database, self.account, &waiting.grant.project_id)
+        let scope = waiting.grant.project_id.as_deref();
+        match frontier::most(database, self.account, scope)
             .await
-            .map_err(|error| error.to_string())?;
-        let ceiling = projects::agents_ceiling(database, &waiting.grant.project_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        match authz::could_hold(ceiling, person) {
+            .map_err(|error| error.to_string())?
+        {
+            None if scope.is_none() => return Err("this node is closed to agents".into()),
             None => return Err("that project is closed to agents".into()),
             Some(most) if level > most => {
                 return Err(format!(
-                    "the most an agent of yours can hold on that project is {}",
+                    "the most an agent of yours can hold there is {}",
                     most.as_str()
                 ))
             }
@@ -73,7 +71,7 @@ impl ApproveAgentAccess<'_> {
             &format!(
                 "{} · {} · {}",
                 waiting.client_name,
-                waiting.project_name,
+                waiting.on(),
                 level.as_str()
             ),
             self.asked.address.as_deref(),

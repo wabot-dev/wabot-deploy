@@ -10,7 +10,7 @@ use crate::infra::agents::{frontier, grants};
 /// What a person reads on a page they decide from, written by a program
 /// that may have been told what to write: one line, and nothing a page
 /// should not draw.
-fn one_line(reason: &str) -> String {
+pub fn one_line(reason: &str) -> String {
     reason
         .chars()
         .map(|character| match character.is_control() {
@@ -66,7 +66,7 @@ pub async fn run(
     let grant = grants::ask(
         database,
         &agent.connection.id,
-        &reach.project.id,
+        Some(&reach.project.id),
         level,
         &one_line(&asked.reason),
     )

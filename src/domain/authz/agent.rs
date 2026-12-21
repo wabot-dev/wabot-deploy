@@ -24,6 +24,24 @@ pub fn could_hold(ceiling: Option<AgentLevel>, person: Access) -> Option<AgentLe
     Some(ceiling?.min(AgentLevel::of(person)?))
 }
 
+/// The same least of three on the node itself. The person's part has no
+/// degrees there: the machine is its administrators' and nobody else's,
+/// so anybody else's agent holds nothing on it whatever was granted.
+pub fn holds_on_the_node(
+    ceiling: Option<AgentLevel>,
+    manages_the_machine: bool,
+    granted: Option<AgentLevel>,
+) -> Option<AgentLevel> {
+    Some(could_hold_on_the_node(ceiling, manages_the_machine)?.min(granted?))
+}
+
+pub fn could_hold_on_the_node(
+    ceiling: Option<AgentLevel>,
+    manages_the_machine: bool,
+) -> Option<AgentLevel> {
+    ceiling.filter(|_| manages_the_machine)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +87,19 @@ mod tests {
         assert_eq!(holds(CONTROL, deployer(), CONTROL), CONTROL);
         assert_eq!(holds(CONTROL, viewer(), CONTROL), QUERIES);
         assert_eq!(holds(CONTROL, Access::NONE, CONTROL), None);
+    }
+
+    #[test]
+    fn the_node_itself_is_its_administrators_and_closed_until_opened() {
+        assert_eq!(holds_on_the_node(CONTROL, true, CONTROL), CONTROL);
+        assert_eq!(holds_on_the_node(QUERIES, true, CONTROL), QUERIES);
+        assert_eq!(holds_on_the_node(CONTROL, true, QUERIES), QUERIES);
+        assert_eq!(holds_on_the_node(CONTROL, true, None), None);
+        assert_eq!(holds_on_the_node(None, true, CONTROL), None);
+        assert_eq!(holds_on_the_node(CONTROL, false, CONTROL), None);
+        assert_eq!(could_hold_on_the_node(CONTROL, false), None);
+        assert_eq!(could_hold_on_the_node(None, true), None);
+        assert_eq!(could_hold_on_the_node(QUERIES, true), QUERIES);
     }
 
     /// What a use case asks is "at least this much", and nothing held is

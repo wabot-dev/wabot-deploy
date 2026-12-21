@@ -49,7 +49,7 @@ pub fn render<'a>(page: &'a AgentsPage<'a>) -> impl Renderable + 'a {
                     <div class="item">
                         <span class="glyph">(hypertext::Raw::dangerously_create(ICON_AGENT))</span>
                         <div>
-                            <p class="item-name">(&asked.client_name)" · "(&asked.project_name)</p>
+                            <p class="item-name">(&asked.client_name)" · "(asked.project_name.as_deref().unwrap_or_else(|| t("This node")))</p>
                             <p class="item-meta">
                                 (level(asked.grant.asked))" · "(layout::when(asked.grant.created_at))
                                 " · "<span class="mono">(&asked.grant.code)</span>
@@ -88,7 +88,12 @@ pub fn render<'a>(page: &'a AgentsPage<'a>) -> impl Renderable + 'a {
                             @for held in page.held.iter().filter(|held| held.grant.connection_id == connection.id) {
                                 <form method="post" class="item-meta"
                                       action=(format!("/account/agents/grants/{}/withdraw", held.grant.id))>
-                                    <a href=(format!("/projects/{}", held.project_slug))>(&held.project_name)</a>
+                                    @match (&held.project_slug, &held.project_name) {
+                                        (Some(slug), Some(name)) => {
+                                            <a href=(format!("/projects/{slug}"))>(name)</a>
+                                        }
+                                        _ => { <a href="/node/allows#agents">(t("This node"))</a> }
+                                    }
                                     " · "(held.grant.level.map(level).unwrap_or_default())
                                     " · "(sentences::ends_in((held.grant.expires_at - page.now) / 1000))" "
                                     <button type="submit" class="btn btn-ghost btn-sm">(t("Take back"))</button>

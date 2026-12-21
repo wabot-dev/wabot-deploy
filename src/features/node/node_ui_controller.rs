@@ -30,6 +30,7 @@ pub struct NodeSettingsPage {
 pub struct NodeUiController {
     state: Arc<ConsoleState>,
     auth: Arc<Auth>,
+    asked: Arc<crate::shell::auth::Asked>,
 }
 
 #[ui_controller("/", app)]
@@ -216,6 +217,20 @@ impl NodeUiController {
                     buckets: crate::infra::node::settings::buckets_enabled(&self.state.database)
                         .await,
                     agents: crate::infra::agents::door::enabled(&self.state.database).await,
+                    node_agents: crate::features::agents::node_agents_component::NodeAgents {
+                        ceiling: crate::infra::agents::door::node_ceiling(&self.state.database)
+                            .await,
+                        held: crate::infra::agents::grants::held_on_the_node(&self.state.database)
+                            .await?,
+                        verify: crate::shell::auth::verify_prompt(
+                            &self.state,
+                            &self.auth,
+                            &self.asked.host,
+                        )
+                        .await,
+                        now: crate::infra::clock::now_ms(),
+                        here: NodeTab::Allows.path().to_string(),
+                    },
                 }
             }
             NodeTab::Access => Panel::Access {

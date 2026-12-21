@@ -119,6 +119,8 @@ pub enum Panel {
         buckets: bool,
         /// Whether it answers agents.
         agents: bool,
+        /// What one may hold on the node itself, and what each holds now.
+        node_agents: crate::features::agents::node_agents_component::NodeAgents,
     },
     Access {
         console: Allowlist,
@@ -201,7 +203,7 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                 (node_certificate::certificate_card(
                     cells, state, policy, domain.as_deref(), checked.as_deref()))
             }
-            Panel::Allows { provides, reachable, owns, owned, buckets, agents } => {
+            Panel::Allows { provides, reachable, owns, owned, buckets, agents, node_agents } => {
                 (node_capabilities::capabilities_card(provides, *reachable, *owns, *owned))
                 <section class="stack" id="buckets">
                     <p class="card-label">(t("Buckets"))</p>
@@ -241,6 +243,9 @@ pub fn render<'a>(page: &'a NodeSettings<'a>) -> impl Renderable + 'a {
                         </div>
                     </form>
                 </section>
+                @if *agents {
+                    (crate::features::agents::node_agents_component::card(node_agents))
+                }
             }
             Panel::Access { console, registry, ssh, ssh_ports, refused } => {
                 <section class="stack" id="allowlists">

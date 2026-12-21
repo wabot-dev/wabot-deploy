@@ -49,12 +49,15 @@ impl GrantStatus {
     }
 }
 
-/// What an agent asked for on a project, and what it was given.
+/// What an agent asked for on a project, or on the node itself, and what
+/// it was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub id: String,
     pub connection_id: String,
-    pub project_id: String,
+    /// `None` is the node itself: the machine, its network and its
+    /// organisations, which are in no project.
+    pub project_id: Option<String>,
     pub asked: AgentLevel,
     /// What was given, which may be less than was asked.
     pub level: Option<AgentLevel>,
@@ -90,7 +93,7 @@ mod tests {
         Grant {
             id: "agr-1".into(),
             connection_id: "agc-1".into(),
-            project_id: "prj-1".into(),
+            project_id: Some("prj-1".into()),
             asked: AgentLevel::Control,
             level,
             reason: "deploying the fix".into(),

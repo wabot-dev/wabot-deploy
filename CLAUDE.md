@@ -535,7 +535,11 @@ happened:
 - Agents over MCP (`docs/mcp.md`) shipped in the v0.51.1 beta; v0.51.0
   could not connect one from a browser. The seven DNS tools (2026-12-21)
   are in no release yet; walked on the VM, where the node's name server
-  answered what an agent wrote.
+  answered what an agent wrote. Since the same day an agent may be
+  granted **the node itself** (`docs/mcp.md`, "The node is a scope
+  too"), with tools of its own at the node's console and none at an
+  organisation's: it reads the node, and the tools that change it and
+  the rest of a project's are still to build. Migration 0091.
   Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
   and with Claude Code 2.1.347 as the client (2026-12-19): connecting,
   queries, control, the question before a stop and the token's renewal.

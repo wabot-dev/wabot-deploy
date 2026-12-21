@@ -7,11 +7,13 @@
 use wabot::sqlite::SqliteDatabase;
 
 use crate::domain::authz::agent as authz;
+use crate::domain::authz::node_user;
+use crate::domain::entities::account::Account;
 use crate::domain::entities::agent::Agent;
 use crate::domain::entities::project::Project;
 use crate::domain::errors::PlatformResult;
 use crate::domain::values::agents_level::AgentLevel;
-use crate::infra::agents::grants;
+use crate::infra::agents::{door, grants};
 use crate::infra::repositories::{access, projects};
 
 /// A project an agent can name, and how much of it.
@@ -57,12 +59,78 @@ async fn reach(
     let Some(could) = authz::could_hold(ceiling, person) else {
         return Ok(None);
     };
-    let granted = grants::given(database, &agent.connection.id, &project.id).await?;
+    let granted = grants::given(database, &agent.connection.id, Some(&project.id)).await?;
     Ok(Some(Reach {
         held: authz::holds(ceiling, person, granted),
         could,
         project,
     }))
+}
+
+/// How much of the node itself an agent may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeReach {
+    /// The most a person could grant this agent on the node.
+    pub could: AgentLevel,
+    /// What it holds now. `None` is nothing yet: it may ask.
+    pub held: Option<AgentLevel>,
+}
+
+/// What this agent may hold on the node itself. `None` when the node is
+/// closed to agents, and for anybody's agent but an administrator's: the
+/// machine is in nobody else's frontier, so it is in no agent of theirs'.
+pub async fn node(database: &SqliteDatabase, agent: &Agent) -> PlatformResult<Option<NodeReach>> {
+    let manages = manages(&agent.account);
+    let ceiling = door::node_ceiling(database).await;
+    let Some(could) = authz::could_hold_on_the_node(ceiling, manages) else {
+        return Ok(None);
+    };
+    let granted = grants::given(database, &agent.connection.id, None).await?;
+    Ok(Some(NodeReach {
+        held: authz::holds_on_the_node(ceiling, manages, granted),
+        could,
+    }))
+}
+
+fn manages(account: &Account) -> bool {
+    node_user::belongs_here(account) && node_user::manages_the_machine(account)
+}
+
+/// The most an agent of `account` could hold on what a grant names: a
+/// project, or the node itself when it names none. Asked again when a
+/// request is answered and when what was given is taken back, because the
+/// ceiling and the person's own standing may both have moved since.
+pub async fn most(
+    database: &SqliteDatabase,
+    account: &Account,
+    project_id: Option<&str>,
+) -> PlatformResult<Option<AgentLevel>> {
+    match project_id {
+        Some(project_id) => {
+            let person = access::of(database, account, project_id).await?;
+            let ceiling = projects::agents_ceiling(database, project_id).await?;
+            Ok(authz::could_hold(ceiling, person))
+        }
+        None => Ok(authz::could_hold_on_the_node(
+            door::node_ceiling(database).await,
+            manages(account),
+        )),
+    }
+}
+
+/// Whether `account` may take back what somebody's agent holds there: an
+/// owner of the project, or an administrator of the node.
+pub async fn decides(
+    database: &SqliteDatabase,
+    account: &Account,
+    project_id: Option<&str>,
+) -> PlatformResult<bool> {
+    match project_id {
+        Some(project_id) => Ok(access::of(database, account, project_id)
+            .await?
+            .may_administer()),
+        None => Ok(manages(account)),
+    }
 }
 
 /// Every project this agent may name.

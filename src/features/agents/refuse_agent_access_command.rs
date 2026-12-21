@@ -30,7 +30,7 @@ impl RefuseAgentAccess<'_> {
             database,
             &self.account.id,
             AccountEvent::AgentAccessRefused,
-            &format!("{} · {}", waiting.client_name, waiting.project_name),
+            &format!("{} · {}", waiting.client_name, waiting.on()),
             self.asked.address.as_deref(),
             false,
         )

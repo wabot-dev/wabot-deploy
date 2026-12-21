@@ -28,10 +28,15 @@ pub fn level(level: AgentLevel) -> &'static str {
     }
 }
 
-fn what(level: AgentLevel) -> &'static str {
-    match level {
-        AgentLevel::Queries => t("Queries — reads, and changes nothing"),
-        AgentLevel::Control => t("Control — deploys and changes services"),
+/// What a level gives, said where it is given: control of a project and
+/// control of the node are one word and two different things to agree to.
+fn what(level: AgentLevel, on_the_node: bool) -> &'static str {
+    match (level, on_the_node) {
+        (AgentLevel::Queries, _) => t("Queries — reads, and changes nothing"),
+        (AgentLevel::Control, false) => t("Control — deploys and changes services"),
+        (AgentLevel::Control, true) => {
+            t("Control — changes the machine, its network and its organisations")
+        }
     }
 }
 
@@ -61,7 +66,7 @@ pub fn render<'a>(page: &'a AccessPage<'a>) -> impl Renderable + 'a {
                     <span>(t("Give it"))</span>
                     <select name="level">
                         @for offered in &levels {
-                            <option value=(offered.as_str())>(what(*offered))</option>
+                            <option value=(offered.as_str())>(what(*offered, asked.grant.project_id.is_none()))</option>
                         }
                     </select>
                 </label>
@@ -93,7 +98,7 @@ pub fn render<'a>(page: &'a AccessPage<'a>) -> impl Renderable + 'a {
                 <div class="item">
                     <span class="glyph">(hypertext::Raw::dangerously_create(ICON_AGENT))</span>
                     <div>
-                        <p class="item-name">(&asked.client_name)" · "(&asked.project_name)</p>
+                        <p class="item-name">(&asked.client_name)" · "(asked.project_name.as_deref().unwrap_or_else(|| t("This node")))</p>
                         <p class="item-meta">
                             (t("asks for "))(level(asked.grant.asked))" · "(layout::when(asked.grant.created_at))
                         </p>
@@ -108,7 +113,11 @@ pub fn render<'a>(page: &'a AccessPage<'a>) -> impl Renderable + 'a {
             @if let Some(form) = &approve {
                 (hypertext::Raw::dangerously_create(form))
             } @else {
-                <p class="field-hint">(t("This project is closed to agents, so there is nothing to give."))</p>
+                @if asked.grant.project_id.is_some() {
+                    <p class="field-hint">(t("This project is closed to agents, so there is nothing to give."))</p>
+                } @else {
+                    <p class="field-hint">(t("This node is closed to agents, so there is nothing to give."))</p>
+                }
             }
             <form method="post" action=(format!("/account/agents/requests/{}/refuse", asked.grant.id))>
                 <button type="submit" class="btn btn-secondary">(t("Refuse"))</button>

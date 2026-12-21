@@ -1,4 +1,5 @@
-//! What an agent asked for on a project and what a person gave it.
+//! What an agent asked for, on a project or on the node itself, and what
+//! a person gave it.
 
 use wabot::sqlite::rusqlite::{OptionalExtension, Row};
 use wabot::sqlite::SqliteDatabase;
@@ -22,15 +23,26 @@ fn code() -> String {
         .collect()
 }
 
-/// A grant with the names a page shows beside it.
+/// What Activity calls a grant that is on no project.
+pub const THE_NODE: &str = "this node";
+
+/// A grant with the names a page shows beside it. One on the node itself
+/// has no project to name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub grant: Grant,
     pub account_id: String,
     pub username: String,
     pub client_name: String,
-    pub project_name: String,
-    pub project_slug: String,
+    pub project_name: Option<String>,
+    pub project_slug: Option<String>,
+}
+
+impl Shown {
+    /// What it is on, as Activity writes it.
+    pub fn on(&self) -> &str {
+        self.project_name.as_deref().unwrap_or(THE_NODE)
+    }
 }
 
 const COLUMNS: &str = "g.\"id\", g.\"connection_id\", g.\"project_id\", g.\"asked\", g.\"level\", \
@@ -41,7 +53,7 @@ const SHOWN: &str = "a.\"id\", a.\"username\", c.\"client_name\", p.\"name\", p.
 const JOINED: &str = "agent_grant g \
      JOIN agent_connection c ON c.\"id\" = g.\"connection_id\" \
      JOIN account a ON a.\"id\" = c.\"account_id\" \
-     JOIN project p ON p.\"id\" = g.\"project_id\"";
+     LEFT JOIN project p ON p.\"id\" = g.\"project_id\"";
 
 fn decode(row: &Row<'_>) -> wabot::sqlite::rusqlite::Result<Grant> {
     let asked: String = row.get(3)?;
@@ -78,7 +90,7 @@ fn shown(row: &Row<'_>) -> wabot::sqlite::rusqlite::Result<Shown> {
 pub async fn ask(
     database: &SqliteDatabase,
     connection_id: &str,
-    project_id: &str,
+    project_id: Option<&str>,
     asked: AgentLevel,
     reason: &str,
 ) -> PlatformResult<Grant> {
@@ -86,7 +98,7 @@ pub async fn ask(
     let grant = Grant {
         id: format!("agr-{}", wabot::prelude::password::generate(16)),
         connection_id: connection_id.to_string(),
-        project_id: project_id.to_string(),
+        project_id: project_id.map(str::to_string),
         asked,
         level: None,
         reason: reason.to_string(),
@@ -186,8 +198,10 @@ pub async fn approve(
                 connection.execute(
                     "UPDATE agent_grant SET \"status\" = 'withdrawn', \"answered_at\" = ?2 \
                      WHERE \"status\" = 'approved' AND \"id\" != ?1 \
-                     AND (\"connection_id\", \"project_id\") = \
-                         (SELECT \"connection_id\", \"project_id\" FROM agent_grant WHERE \"id\" = ?1)",
+                     AND \"connection_id\" = \
+                         (SELECT \"connection_id\" FROM agent_grant WHERE \"id\" = ?1) \
+                     AND \"project_id\" IS \
+                         (SELECT \"project_id\" FROM agent_grant WHERE \"id\" = ?1)",
                     (&id, now),
                 )?;
             }
@@ -225,21 +239,22 @@ async fn close(
         .map_err(Into::into)
 }
 
-/// What a connection was last told about a project: the request it has
-/// waiting, the grant it holds, or how the last one ended.
+/// What a connection was last told about a project, or about the node
+/// when there is none: the request it has waiting, the grant it holds, or
+/// how the last one ended.
 pub async fn latest(
     database: &SqliteDatabase,
     connection_id: &str,
-    project_id: &str,
+    project_id: Option<&str>,
 ) -> PlatformResult<Option<Grant>> {
-    let (connection_id, project_id) = (connection_id.to_string(), project_id.to_string());
+    let (connection_id, project_id) = (connection_id.to_string(), project_id.map(str::to_string));
     database
         .read(move |connection| {
             connection
                 .query_row(
                     &format!(
                         "SELECT {COLUMNS} FROM agent_grant g \
-                         WHERE g.\"connection_id\" = ?1 AND g.\"project_id\" = ?2 \
+                         WHERE g.\"connection_id\" = ?1 AND g.\"project_id\" IS ?2 \
                          ORDER BY g.\"created_at\" DESC, g.\"rowid\" DESC LIMIT 1"
                     ),
                     (connection_id, project_id),
@@ -251,19 +266,20 @@ pub async fn latest(
         .map_err(Into::into)
 }
 
-/// What a connection holds on a project right now.
+/// What a connection holds right now on a project, or on the node when
+/// there is none.
 pub async fn given(
     database: &SqliteDatabase,
     connection_id: &str,
-    project_id: &str,
+    project_id: Option<&str>,
 ) -> PlatformResult<Option<AgentLevel>> {
-    let (connection_id, project_id) = (connection_id.to_string(), project_id.to_string());
+    let (connection_id, project_id) = (connection_id.to_string(), project_id.map(str::to_string));
     let level: Option<String> = database
         .read(move |connection| {
             connection
                 .query_row(
                     "SELECT \"level\" FROM agent_grant WHERE \"connection_id\" = ?1 \
-                     AND \"project_id\" = ?2 AND \"status\" = 'approved' AND \"expires_at\" > ?3 \
+                     AND \"project_id\" IS ?2 AND \"status\" = 'approved' AND \"expires_at\" > ?3 \
                      ORDER BY \"created_at\" DESC LIMIT 1",
                     (connection_id, project_id, now_ms()),
                     |row| row.get(0),
@@ -283,6 +299,39 @@ pub async fn held_by(database: &SqliteDatabase, account_id: &str) -> PlatformRes
 /// Every grant that is live on one project, whoever's agent holds it.
 pub async fn held_on(database: &SqliteDatabase, project_id: &str) -> PlatformResult<Vec<Shown>> {
     live(database, "g.\"project_id\"", project_id).await
+}
+
+/// Every grant that is live on the node itself.
+pub async fn held_on_the_node(database: &SqliteDatabase) -> PlatformResult<Vec<Shown>> {
+    database
+        .read(move |connection| {
+            connection
+                .prepare(&format!(
+                    "SELECT {COLUMNS}, {SHOWN} FROM {JOINED} \
+                     WHERE g.\"project_id\" IS NULL AND c.\"revoked_at\" IS NULL \
+                     AND g.\"status\" = 'approved' AND g.\"expires_at\" > ?1 \
+                     ORDER BY g.\"expires_at\" ASC"
+                ))?
+                .query_map([now_ms()], shown)?
+                .collect()
+        })
+        .await
+        .map_err(Into::into)
+}
+
+/// End what was asked for and given on the node itself: what closing it
+/// to agents does, for the reason closing a project does.
+pub async fn withdraw_on_the_node(database: &SqliteDatabase) -> PlatformResult<usize> {
+    database
+        .write(move |connection| {
+            connection.execute(
+                "UPDATE agent_grant SET \"status\" = 'withdrawn', \"answered_at\" = ?1 \
+                 WHERE \"project_id\" IS NULL AND \"status\" IN ('pending', 'approved')",
+                [now_ms()],
+            )
+        })
+        .await
+        .map_err(Into::into)
 }
 
 async fn live(
