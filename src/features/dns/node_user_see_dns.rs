@@ -28,6 +28,9 @@ pub async fn run(
         .into_iter()
         .map(|served| served.zone.id)
         .collect();
+    let answered = crate::infra::dns::answered_here(database)
+        .await
+        .map_err(unreadable)?;
     let nodes: BTreeMap<String, String> = crate::infra::network::all(database)
         .await
         .map_err(|error| unreadable(error.to_string()))?
@@ -53,7 +56,7 @@ pub async fn run(
                     .cloned()
                     .unwrap_or_else(|| authority.clone())
             }),
-            answered_here: served.contains(&zone.id),
+            answered_here: answered.contains(&zone.id),
             name: zone.name.to_string(),
             records,
         });

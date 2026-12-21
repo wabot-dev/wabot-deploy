@@ -17,12 +17,9 @@ impl DescribeZones<'_> {
             tracing::warn!(%error, project = %self.project.slug, "could not read the zones");
             "the zones could not be read".to_string()
         };
-        let served: Vec<String> = crate::infra::dns::what_this_node_serves(database)
+        let served = crate::infra::dns::answered_here(database)
             .await
-            .map_err(unreadable)?
-            .into_iter()
-            .map(|served| served.zone.id)
-            .collect();
+            .map_err(unreadable)?;
 
         let mut rows = Vec::new();
         for zone in zones::of_project(database, &self.project.id)

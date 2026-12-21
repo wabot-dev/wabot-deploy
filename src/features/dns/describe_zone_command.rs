@@ -34,11 +34,10 @@ impl DescribeZone<'_> {
         let published = crate::infra::dns::published_names(database)
             .await
             .map_err(unreadable)?;
-        let answered_here = crate::infra::dns::what_this_node_serves(database)
+        let answered_here = crate::infra::dns::answered_here(database)
             .await
             .map_err(unreadable)?
-            .iter()
-            .any(|served| served.zone.id == zone.id);
+            .contains(&zone.id);
         let servers_offered = match zone.is_ours() && self.offer_servers {
             true => choices(database, &zone.name.to_string(), &servers, &published).await,
             false => Vec::new(),

@@ -217,6 +217,26 @@ pub async fn answering(
         .collect())
 }
 
+/// The zones this node is answering for now, by id: the ones it serves,
+/// and **none while its DNS is off**.
+///
+/// `what_this_node_serves` is what the listener would load, and three
+/// pages read "answered" straight off it. So a zone's row said Answered on
+/// a node that listened on no port, beside a page of the same zone saying
+/// nobody answered for it yet. Met on the VM on 2026-12-21, when an agent
+/// was told the same thing.
+pub async fn answered_here(database: &SqliteDatabase) -> Result<Vec<String>, String> {
+    use crate::domain::values::capability::Capability;
+    if !crate::infra::network::capability::provides(database, Capability::Dns).await {
+        return Ok(Vec::new());
+    }
+    Ok(what_this_node_serves(database)
+        .await?
+        .into_iter()
+        .map(|served| served.zone.id)
+        .collect())
+}
+
 /// The zones whose servers include this node, and the ones it was sent.
 pub async fn what_this_node_serves(database: &SqliteDatabase) -> Result<Vec<Served>, String> {
     let me = crate::infra::network::all(database)
