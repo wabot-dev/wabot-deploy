@@ -91,7 +91,10 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
             .tool_options("describe_node", read())
             .tool_options("list_nodes", read())
             .tool_options("list_organisations", read())
-            .tool_options("list_people", read());
+            .tool_options("list_people", read())
+            .tool_options("describe_node_dns", read())
+            .tool_options("list_releases", read().open_world(true))
+            .tool_options("describe_backups", read());
         for asks_first in [
             "set_node_capabilities",
             "set_node_domain",
@@ -101,6 +104,8 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
             "delete_organisation",
             "set_organisation_domain",
             "set_organisation_allowlist",
+            "evict_zone",
+            "install_release",
         ] {
             server = server.tool_options(asks_first, ToolOptions::new().destructive(true));
         }
@@ -2143,7 +2148,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 42, "{tools:#?}");
+        assert_eq!(tools.len(), 52, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2155,6 +2160,9 @@ mod tests {
             "list_nodes",
             "list_organisations",
             "list_people",
+            "describe_node_dns",
+            "list_releases",
+            "describe_backups",
         ] {
             assert_eq!(
                 named(reads)["annotations"]["readOnlyHint"],
@@ -2284,13 +2292,23 @@ mod tests {
         let who = world.call("whoami", json!({})).await.json();
         assert_eq!(who["node"]["may_hold"], "queries");
         assert_eq!(who["node"]["holds"], Value::Null);
-        let unasked = world.call("describe_node", json!({})).await;
-        assert!(unasked.is_error);
-        assert!(
-            unasked.text().contains("request_node_access"),
-            "{}",
-            unasked.text()
-        );
+        for reads in [
+            "describe_node",
+            "list_nodes",
+            "list_organisations",
+            "list_people",
+            "describe_node_dns",
+            "list_releases",
+            "describe_backups",
+        ] {
+            let unasked = world.call(reads, json!({})).await;
+            assert!(unasked.is_error, "{reads} was read with nothing held");
+            assert!(
+                unasked.text().contains("request_node_access"),
+                "{reads}: {}",
+                unasked.text()
+            );
+        }
         let too_much = world
             .call(
                 "request_node_access",
@@ -2618,6 +2636,16 @@ mod tests {
                 "set_organisation_allowlist",
                 json!({ "organisation": "acme", "allowlist": [] }),
             ),
+            ("set_name_servers", json!({ "names": ["ns1.example.test"] })),
+            (
+                "set_zone_servers",
+                json!({ "project": "shop", "zone": "shop.example", "servers": ["nd-far"] }),
+            ),
+            ("evict_zone", json!({ "zone": "held.example" })),
+            ("install_release", json!({ "tag": "v9.9.9" })),
+            ("set_backup_plan", json!({ "cadence": "daily" })),
+            ("back_up_now", json!({})),
+            ("create_project", json!({ "name": "Fresh" })),
         ]
     }
 
@@ -2671,6 +2699,181 @@ mod tests {
             .expect("organisations");
         assert_eq!(organisations.len(), 1);
         assert_eq!(organisations[0].quota_memory, None);
+        assert!(projects::all(database).await.expect("projects").is_empty());
+        assert!(crate::infra::dns::names::declared(database)
+            .await
+            .is_empty());
+        assert_eq!(
+            crate::infra::backup::plan::plan(database).await.cadence,
+            crate::infra::backup::plan::Cadence::Off
+        );
+
+        let dns = world.call("describe_node_dns", json!({})).await;
+        assert!(!dns.is_error, "{}", dns.text());
+        assert_eq!(dns.json()["answers_dns"], json!(false));
+        let backups = world.call("describe_backups", json!({})).await;
+        assert!(!backups.is_error, "{}", backups.text());
+        assert_eq!(backups.json()["cadence"], "off");
+        assert_eq!(backups.json()["last_good_seconds_ago"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn an_agent_holding_the_node_plans_its_backups_names_it_and_makes_a_project() {
+        let world = world().await;
+        let database = &world.console.database;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+
+        let keeps_the_log = crate::infra::node::settings::archiving(database).await;
+        done(
+            &world,
+            "set_backup_plan",
+            json!({ "cadence": "weekly", "hour": 4, "weekday": 6, "keep_days": 10 }),
+        )
+        .await;
+        let plan = crate::infra::backup::plan::plan(database).await;
+        assert_eq!(plan.cadence, crate::infra::backup::plan::Cadence::Weekly);
+        assert_eq!((plan.hour, plan.weekday, plan.keep_days), (4, 6, 10));
+        assert_eq!(
+            crate::infra::node::settings::archiving(database).await,
+            keeps_the_log,
+            "whether databases keep their log is not an agent's to change"
+        );
+        let seen = world.call("describe_backups", json!({})).await.json();
+        assert_eq!(seen["cadence"], "weekly");
+        assert_eq!(seen["keep_days"], 10);
+
+        done(
+            &world,
+            "set_name_servers",
+            json!({ "names": ["NS1.Example.Test.", "ns2.example.test"] }),
+        )
+        .await;
+        assert_eq!(
+            crate::infra::dns::names::declared(database).await,
+            vec![
+                "ns1.example.test".to_string(),
+                "ns2.example.test".to_string()
+            ]
+        );
+        let fewer = json!({ "names": ["ns1.example.test"] });
+        let asked = world.call("set_name_servers", fewer.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(
+            asked.questions()[0].1.contains("ns2.example.test"),
+            "{:?}",
+            asked.questions()
+        );
+        let declined = world
+            .agent
+            .answer_tool("set_name_servers", fewer.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert_eq!(crate::infra::dns::names::declared(database).await.len(), 2);
+        agreed(&world, "set_name_servers", fewer).await;
+        assert_eq!(crate::infra::dns::names::declared(database).await.len(), 1);
+
+        let made = done(&world, "create_project", json!({ "name": "Fresh" })).await;
+        assert!(made.contains("closed to agents"), "{made}");
+        let fresh = projects::all(database)
+            .await
+            .expect("projects")
+            .into_iter()
+            .find(|project| project.slug == "fresh")
+            .expect("made");
+        assert_eq!(
+            projects::agents_ceiling(database, &fresh.id)
+                .await
+                .expect("read"),
+            None
+        );
+        let who = world.call("whoami", json!({})).await.json();
+        assert_eq!(who["projects"], json!([]), "{who}");
+        let inside = world
+            .call("list_services", json!({ "project": "fresh" }))
+            .await;
+        assert!(inside.is_error, "{}", inside.text());
+
+        let update = json!({ "tag": "v9.9.9" });
+        let asked = world.call("install_release", update.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(
+            asked.questions()[0].1.contains("restarts itself"),
+            "{:?}",
+            asked.questions()
+        );
+        let declined = world
+            .agent
+            .answer_tool("install_release", update, &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+
+        let nowhere = world
+            .call("evict_zone", json!({ "zone": "held.example" }))
+            .await;
+        assert!(
+            nowhere.is_error && !nowhere.input_required,
+            "{}",
+            nowhere.text()
+        );
+    }
+
+    /// Which nodes answer for a zone is the operator's, and the zone is a
+    /// project's: the one tool that needs both. Holding the node does not
+    /// let an agent name a zone of a project it holds nothing on.
+    #[tokio::test]
+    async fn choosing_who_answers_for_a_zone_needs_the_node_and_the_zones_project() {
+        let world = world().await;
+        let database = &world.console.database;
+        world.project(Some(AgentLevel::Queries)).await;
+        world
+            .zone("shop", "shop.example", "www", "203.0.113.7")
+            .await;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+        let here = this_node(&world).await;
+        let choosing = json!({ "project": "shop", "zone": "shop.example", "servers": [here] });
+
+        let unheld = world.call("set_zone_servers", choosing.clone()).await;
+        assert!(
+            unheld.is_error && !unheld.input_required,
+            "{}",
+            unheld.text()
+        );
+        assert!(
+            unheld.text().contains("request_access"),
+            "{}",
+            unheld.text()
+        );
+
+        world.granted("queries").await;
+        done(&world, "set_zone_servers", choosing).await;
+        let zone = zones::find_by_name(database, "shop.example")
+            .await
+            .expect("read")
+            .expect("there");
+        assert_eq!(
+            zones::servers(database, &zone.id).await.expect("servers"),
+            vec![here]
+        );
+        let evicting = world
+            .call("evict_zone", json!({ "zone": "shop.example" }))
+            .await;
+        assert!(
+            evicting.is_error && !evicting.input_required,
+            "{}",
+            evicting.text()
+        );
+        assert!(zones::find_by_name(database, "shop.example")
+            .await
+            .expect("read")
+            .is_some());
     }
 
     #[tokio::test]

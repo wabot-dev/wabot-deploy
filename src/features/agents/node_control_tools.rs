@@ -16,11 +16,16 @@ use wabot_feature_mcp::McpRequestContext;
 use crate::domain::entities::agent::Agent;
 use crate::features::agents::agent_acted_response::AgentActedResponse;
 use crate::features::agents::ask_node_request::AskNodeRequest;
+use crate::features::agents::choose_zone_servers_request::ChooseZoneServersRequest;
 use crate::features::agents::control_tools::{answered, recorded, Answered};
+use crate::features::agents::declare_name_servers_request::DeclareNameServersRequest;
+use crate::features::agents::install_release_request::InstallReleaseRequest;
 use crate::features::agents::keep_images_request::KeepImagesRequest;
 use crate::features::agents::make_organisation_request::MakeOrganisationRequest;
+use crate::features::agents::make_project_request::MakeProjectRequest;
 use crate::features::agents::node_named_request::NodeNamedRequest;
 use crate::features::agents::organisation_named_request::OrganisationNamedRequest;
+use crate::features::agents::plan_backups_request::PlanBackupsRequest;
 use crate::features::agents::set_node_capabilities_request::SetNodeCapabilitiesRequest;
 use crate::features::agents::set_node_domain_request::SetNodeDomainRequest;
 use crate::features::agents::set_node_grants_request::SetNodeGrantsRequest;
@@ -31,13 +36,15 @@ use crate::features::agents::set_organisation_list_request::SetOrganisationListR
 use crate::features::agents::set_organisation_quota_request::SetOrganisationQuotaRequest;
 use crate::features::agents::set_wanted_version_request::SetWantedVersionRequest;
 use crate::features::agents::switch_request::SwitchRequest;
+use crate::features::agents::zone_held_request::ZoneHeldRequest;
 use crate::features::agents::{
-    agent_ask_node, agent_create_organisation, agent_delete_organisation, agent_drain_node,
-    agent_forget_node, agent_keep_images, agent_return_node_to_service, agent_set_node_acme,
-    agent_set_node_buckets, agent_set_node_capabilities, agent_set_node_domain,
-    agent_set_node_grants, agent_set_node_lists, agent_set_node_reserves,
-    agent_set_organisation_domain, agent_set_organisation_list, agent_set_organisation_quota,
-    agent_set_wanted_version,
+    agent_ask_node, agent_back_up_now, agent_choose_zone_servers, agent_create_organisation,
+    agent_create_project, agent_declare_name_servers, agent_delete_organisation, agent_drain_node,
+    agent_evict_zone, agent_forget_node, agent_install_release, agent_keep_images,
+    agent_plan_backups, agent_return_node_to_service, agent_set_node_acme, agent_set_node_buckets,
+    agent_set_node_capabilities, agent_set_node_domain, agent_set_node_grants,
+    agent_set_node_lists, agent_set_node_reserves, agent_set_organisation_domain,
+    agent_set_organisation_list, agent_set_organisation_quota, agent_set_wanted_version,
 };
 use crate::shell::state::ConsoleState;
 
@@ -398,6 +405,119 @@ impl NodeControlTools {
             said,
         )
         .await
+    }
+
+    #[tool("Set the names this node answers DNS as, as the whole list. Taking a name away asks the person first: a registrar that still lists it sends resolvers to nobody. Needs control on the node.")]
+    async fn set_name_servers(&self, args: DeclareNameServersRequest) -> Result<String, String> {
+        let said = self
+            .after_asking("Nothing was changed", |confirmed| {
+                agent_declare_name_servers::run(
+                    &self.state.database,
+                    &self.state.container,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            })
+            .await?;
+        let what = match args.names.is_empty() {
+            true => "took away the names this node answers DNS as".to_string(),
+            false => format!(
+                "set the names this node answers DNS as: {}",
+                args.names.join(", ")
+            ),
+        };
+        self.done(what, said).await
+    }
+
+    #[tool("Choose which nodes answer for one DNS zone of a project, as the whole list. Taking a node away asks the person first. Needs control on the node, and queries on the zone's project: holding the node opens no project.")]
+    async fn set_zone_servers(&self, args: ChooseZoneServersRequest) -> Result<String, String> {
+        let said = self
+            .after_asking("Nothing was changed", |confirmed| {
+                agent_choose_zone_servers::run(
+                    &self.state.database,
+                    &self.state.container,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            })
+            .await?;
+        self.done(
+            format!(
+                "chose who answers for the zone {} in {}: {}",
+                args.zone.trim(),
+                args.project,
+                args.servers.join(", ")
+            ),
+            said,
+        )
+        .await
+    }
+
+    #[tool("Put down a DNS zone this node holds that is in no project: one another node sent, or one left over. Asks the person first. A project's zone is deleted with delete_zone. Needs control on the node.")]
+    async fn evict_zone(&self, args: ZoneHeldRequest) -> Result<String, String> {
+        let said = self
+            .after_asking("Nothing was put down", |confirmed| {
+                agent_evict_zone::run(
+                    &self.state.database,
+                    &self.state.container,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            })
+            .await?;
+        self.done(format!("put down the zone {}", args.zone.trim()), said)
+            .await
+    }
+
+    #[tool("Install a release of wabot-deploy on this node, by its tag. Asks the person first: the node replaces its binary and restarts itself, and this connection drops with it. Needs control on the node.")]
+    async fn install_release(&self, args: InstallReleaseRequest) -> Result<String, String> {
+        let state = &self.state;
+        let said = self
+            .after_asking("Nothing was installed", |confirmed| {
+                agent_install_release::run(
+                    &state.database,
+                    &state.config,
+                    &state.catalogue,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            })
+            .await?;
+        self.done(format!("started the update to {}", args.tag.trim()), said)
+            .await
+    }
+
+    #[tool("Set this node's own backups: where copies go, how often and how long they are kept. A bucket's credentials are typed by a person in the console. Needs control on the node.")]
+    async fn set_backup_plan(&self, args: PlanBackupsRequest) -> Result<String, String> {
+        let said =
+            agent_plan_backups::run(&self.state.database, &self.state.config, &self.agent, &args)
+                .await?;
+        self.done(
+            format!("set this node's backups to {}", args.cadence),
+            Some(said),
+        )
+        .await
+    }
+
+    #[tool(
+        "Take a backup of this node now, wherever its plan sends them. Needs control on the node."
+    )]
+    async fn back_up_now(&self) -> Result<String, String> {
+        let said =
+            agent_back_up_now::run(&self.state.database, &self.state.config, &self.agent).await?;
+        self.done("started a backup of this node".into(), Some(said))
+            .await
+    }
+
+    #[tool("Make a project on this node. It is born closed to agents, so making it gives you nothing in it: one of its owners opens it in the console, and then you ask for it. Needs control on the node.")]
+    async fn create_project(&self, args: MakeProjectRequest) -> Result<String, String> {
+        let said = agent_create_project::run(&self.state.database, &self.agent, &args).await?;
+        self.done(format!("made the project {}", args.name.trim()), Some(said))
+            .await
     }
 }
 

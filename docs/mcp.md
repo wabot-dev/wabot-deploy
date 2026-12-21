@@ -390,7 +390,7 @@ organisation's, and the node's tools are a set of their own
 ## What an agent can call
 
 Nineteen tools at every console, every one listed to every caller, and
-twenty-three more at the node's own.
+thirty-three more at the node's own.
 
 | Tool | Needs | |
 |---|---|---|
@@ -432,6 +432,9 @@ At the node's own console only:
 | `list_nodes` | queries | the network's nodes: where each is, its version, when last heard from, draining |
 | `list_organisations` | queries | each one's domain and ceilings |
 | `list_people` | queries | who can sign in and their role; changing any of it is done in the console |
+| `describe_node_dns` | queries | whether DNS is on, where it listens, the names it answers as, the zones it holds that are in no project |
+| `list_releases` | queries | what it runs and what it could, read from the publisher |
+| `describe_backups` | queries | where its own backups go, how often, how the last went; never the credentials |
 
 With control of the node. "Asks first" is always, unless it says when:
 
@@ -455,14 +458,24 @@ With control of the node. "Asks first" is always, unless it says when:
 | `set_organisation_quota` | the most its services may be promised | |
 | `set_organisation_domain` | the name its console answers at | yes |
 | `set_organisation_allowlist` | who may reach its console | yes |
+| `set_name_servers` | the names the node answers DNS as | when it takes one away |
+| `set_zone_servers` | which nodes answer for one zone; **needs queries on the zone's project too** | when it takes one away |
+| `evict_zone` | put down a zone in no project; never a project's | yes |
+| `install_release` | the node replaces its binary and restarts | yes |
+| `set_backup_plan` | where its backups go, how often, how long kept; whether databases keep their log stays as it is | |
+| `back_up_now` | | |
+| `create_project` | **born closed to agents**, so making it gives the agent nothing in it | |
+
+In the console and in no tool, of the node's: what makes a way in (a
+token to join a node, inviting an organisation's owner, people and their
+roles, sign-in links), the credentials of a bucket backups go to,
+whether databases keep their write-ahead log, where the node's
+certificate comes from, and taking back an enrolment.
 
 **Complete administration is being built in three parts**, asked for by
 Jorge on 2026-12-21. The first is the node as something an agent can be
-granted and the two sets of tools; the second, above, is what changes
-the node. Still to come:
-
-- **The rest of the node**: the names it answers DNS as and which nodes
-  answer for a zone, updates, backups, and making a project.
+granted and the two sets of tools; the second, above, is the node read
+and changed. Still to come:
 - **A project, whole**: what a deployer and an owner do that no tool
   does yet — ports, names, redirects, volumes, placement, resources,
   who may connect, where it may connect, shared variables and lists,
@@ -595,8 +608,9 @@ refusals are tested, and its answer is the VM's above.
 yet**, with migration `0091_agents_node`: its ceiling on Node ›
 Capabilities › Agents, `request_node_access`, the four tools that read
 it, and the two routers. The eighteen tools that change its settings,
-its network and its organisations followed the same day. The rest of the
-node's, and the rest of a project's, are not built.
+its network and its organisations followed the same day, and then its
+DNS, its releases, its backups and making a project: thirty-three in
+all. The rest of a project's are not built.
 
 Walked on the VM the same day. The migration ran over the seven grants
 earlier walks had left, and each kept its project. With the node closed,
@@ -616,6 +630,14 @@ node's name and its lists each asked with what they reach and did
 nothing when declined; the node would not forget itself. Not walked to
 the end there, because the VMs are kept as they are: a drain, a name
 changed, a node forgotten. Their tests accept them.
+
+The last ten of the node's were walked there too: its DNS and its
+backups read back what was set; `list_releases` read the publisher from
+the VM and said none has a build for that machine, which is true;
+`back_up_now` took a real one, 5.5 MB in one volume; a project made by
+the agent answered it as one that does not exist until an owner opens
+it; a name taken away from the node and a release to install each asked
+first.
 
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a

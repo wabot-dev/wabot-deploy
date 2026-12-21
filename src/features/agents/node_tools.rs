@@ -9,14 +9,17 @@ use wabot::prelude::*;
 
 use crate::domain::entities::agent::Agent;
 use crate::features::agents::agent_access_asked_response::AgentAccessAskedResponse;
+use crate::features::agents::backups_seen_response::BackupsSeenResponse;
+use crate::features::agents::node_dns_seen_response::NodeDnsSeenResponse;
 use crate::features::agents::node_seen_response::NodeSeenResponse;
 use crate::features::agents::nodes_listed_response::NodesListedResponse;
 use crate::features::agents::organisations_listed_response::OrganisationsListedResponse;
 use crate::features::agents::people_listed_response::PeopleListedResponse;
+use crate::features::agents::releases_listed_response::ReleasesListedResponse;
 use crate::features::agents::request_node_access_request::RequestNodeAccessRequest;
 use crate::features::agents::{
-    agent_list_nodes, agent_list_organisations, agent_list_people, agent_request_node_access,
-    agent_see_the_node,
+    agent_list_nodes, agent_list_organisations, agent_list_people, agent_list_releases,
+    agent_request_node_access, agent_see_backups, agent_see_node_dns, agent_see_the_node,
 };
 use crate::shell::state::ConsoleState;
 
@@ -54,5 +57,20 @@ impl NodeTools {
     #[tool("List the people who can sign in to this node and to its organisations, with the role of each. Needs queries on the node.")]
     async fn list_people(&self) -> Result<PeopleListedResponse, String> {
         agent_list_people::run(&self.state.database, &self.agent).await
+    }
+
+    #[tool("Describe this node as a name server: whether DNS is on, where it listens, the names it answers as and whether each leads back to it, and the zones it holds that are in no project. A project's zones are read with list_zones. Needs queries on the node.")]
+    async fn describe_node_dns(&self) -> Result<NodeDnsSeenResponse, String> {
+        agent_see_node_dns::run(&self.state.database, &self.state.container, &self.agent).await
+    }
+
+    #[tool("List the releases of wabot-deploy this node could run, with the one it runs, which are newer, which are pre-releases and whether each has a build for this machine. Needs queries on the node.")]
+    async fn list_releases(&self) -> Result<ReleasesListedResponse, String> {
+        agent_list_releases::run(&self.state.database, &self.state.catalogue, &self.agent).await
+    }
+
+    #[tool("Describe this node's own backups: where they go, how often, how long they are kept, and how the last one went. Never the credentials of where they go. Needs queries on the node.")]
+    async fn describe_backups(&self) -> Result<BackupsSeenResponse, String> {
+        agent_see_backups::run(&self.state.database, &self.agent).await
     }
 }
