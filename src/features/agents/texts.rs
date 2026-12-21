@@ -11,7 +11,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("24 hours", "24 horas"),
     ("7 days", "7 días"),
     ("8 hours", "8 horas"),
-    ("An administrator's agent may also change them. A project closed to agents stays closed, and what makes a way in is done here.", "El agente de un administrador también puede cambiarlos. Un proyecto cerrado a los agentes sigue cerrado, y lo que crea una forma de entrar se hace aquí."),
+    ("An administrator's agent may also change them, and that reaches everything that runs here. A project closed to agents is still not entered, and what makes a way in is done here.", "El agente de un administrador también puede cambiarlos, y eso alcanza a todo lo que corre aquí. A un proyecto cerrado a los agentes sigue sin entrar, y lo que crea una forma de entrar se hace aquí."),
     ("An administrator's agent may read it: nodes, settings, organisations, people.", "El agente de un administrador puede leerlo: nodos, ajustes, organizaciones, personas."),
     ("An agent asks to connect", "Un agente pide conectarse"),
     ("Approve", "Aprobar"),

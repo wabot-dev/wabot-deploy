@@ -46,7 +46,7 @@ fn choices() -> [(&'static str, Option<AgentLevel>, &'static str, &'static str);
             "control",
             Some(AgentLevel::Control),
             t("Control"),
-            t("An administrator's agent may also change them. A project closed to agents stays closed, and what makes a way in is done here."),
+            t("An administrator's agent may also change them, and that reaches everything that runs here. A project closed to agents is still not entered, and what makes a way in is done here."),
         ),
     ]
 }

@@ -59,37 +59,49 @@ pub struct ControlTools {
 
 /// What became of a question put to the person: go on, or the answer the
 /// call ends with.
-enum Answered {
+pub(crate) enum Answered {
     Yes,
     Ended(Result<String, String>),
 }
 
+pub(crate) fn answered(
+    request: &McpRequestContext,
+    agent: &Agent,
+    question: &str,
+    nothing: &str,
+) -> Answered {
+    match request.confirm(question) {
+        Confirmation::Accepted => Answered::Yes,
+        Confirmation::Asked => Answered::Ended(Ok(String::new())),
+        Confirmation::Declined => Answered::Ended(Err(format!("{nothing}: the person said no."))),
+        Confirmation::Unsupported => Answered::Ended(Err(format!(
+            "{nothing}: this client cannot put a question in front of its person, and this is \
+             not done without one. It is done in the console, at {}.",
+            agent.connection.issuer
+        ))),
+    }
+}
+
+/// Written in its person's Activity: it was done by them, through it.
+pub(crate) async fn recorded(state: &ConsoleState, agent: &Agent, what: String) {
+    events::note(
+        &state.database,
+        &agent.account.id,
+        AccountEvent::AgentActed,
+        &format!("{} · {what}", agent.connection.client_name),
+        agent.connection.last_address.as_deref(),
+        true,
+    )
+    .await;
+}
+
 impl ControlTools {
     fn answered(&self, question: &str, nothing: &str) -> Answered {
-        match self.request.confirm(question) {
-            Confirmation::Accepted => Answered::Yes,
-            Confirmation::Asked => Answered::Ended(Ok(String::new())),
-            Confirmation::Declined => {
-                Answered::Ended(Err(format!("{nothing}: the person said no.")))
-            }
-            Confirmation::Unsupported => Answered::Ended(Err(format!(
-                "{nothing}: this client cannot put a question in front of its person, and this \
-                 is not done without one. It is done in the console, at {}.",
-                self.agent.connection.issuer
-            ))),
-        }
+        answered(&self.request, &self.agent, question, nothing)
     }
 
     async fn recorded(&self, what: String) {
-        events::note(
-            &self.state.database,
-            &self.agent.account.id,
-            AccountEvent::AgentActed,
-            &format!("{} · {what}", self.agent.connection.client_name),
-            self.agent.connection.last_address.as_deref(),
-            true,
-        )
-        .await;
+        recorded(&self.state, &self.agent, what).await;
     }
 
     /// Queue what a use case allowed. Here because a deployment outlives

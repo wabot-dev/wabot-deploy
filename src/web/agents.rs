@@ -27,6 +27,7 @@ use wabot_feature_mcp::{
 use crate::domain::entities::agent::Agent;
 use crate::features::agents::access_tools::AccessTools;
 use crate::features::agents::control_tools::ControlTools;
+use crate::features::agents::node_control_tools::NodeControlTools;
 use crate::features::agents::node_tools::NodeTools;
 use crate::features::agents::query_tools::QueryTools;
 #[cfg(test)]
@@ -48,7 +49,14 @@ pub fn register(container: &Container) {
     // Transient, as a controller is: each holds the agent that is
     // calling, and a tool set built once would hand the first caller's
     // to everybody after them.
-    register_transients!(container, AccessTools, QueryTools, ControlTools, NodeTools);
+    register_transients!(
+        container,
+        AccessTools,
+        QueryTools,
+        ControlTools,
+        NodeTools,
+        NodeControlTools
+    );
 }
 
 /// What the node's own console answers agents with: the projects' tools,
@@ -79,10 +87,23 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
     if the_nodes_own {
         server = server
             .tools(NodeTools::register_tools(container))
+            .tools(NodeControlTools::register_tools(container))
             .tool_options("describe_node", read())
             .tool_options("list_nodes", read())
             .tool_options("list_organisations", read())
             .tool_options("list_people", read());
+        for asks_first in [
+            "set_node_capabilities",
+            "set_node_domain",
+            "set_node_allowlists",
+            "drain_node",
+            "forget_node",
+            "delete_organisation",
+            "set_organisation_domain",
+            "set_organisation_allowlist",
+        ] {
+            server = server.tool_options(asks_first, ToolOptions::new().destructive(true));
+        }
     }
     let server = server
         .tool_options("whoami", read())
@@ -2122,7 +2143,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 24, "{tools:#?}");
+        assert_eq!(tools.len(), 42, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2146,6 +2167,11 @@ mod tests {
             "delete_service",
             "remove_record",
             "delete_zone",
+            "drain_node",
+            "forget_node",
+            "delete_organisation",
+            "set_node_domain",
+            "set_node_allowlists",
         ] {
             assert_eq!(
                 named(destroys)["annotations"]["destructiveHint"],
@@ -2167,6 +2193,11 @@ mod tests {
             "list_nodes",
             "list_organisations",
             "list_people",
+            "set_node_reserves",
+            "set_node_capabilities",
+            "drain_node",
+            "create_organisation",
+            "set_organisation_quota",
         ];
         let at_the_node: Vec<String> = names(&world.agent.list_tools().await.expect("listed"));
         for tool in the_nodes_own {
@@ -2501,6 +2532,493 @@ mod tests {
         assert!(!world.call("describe_node", json!({})).await.is_error);
         let who = world.call("whoami", json!({})).await.json();
         assert_eq!(who["node"]["holds"], "queries");
+    }
+
+    /// A second node of the network, as an enrolment would have left it.
+    async fn peer(world: &World) -> crate::infra::network::Node {
+        let database = &world.console.database;
+        let mut far = crate::infra::network::all(database)
+            .await
+            .expect("nodes")
+            .into_iter()
+            .find(|node| node.is_self)
+            .expect("this node");
+        far.id = "nd-far".into();
+        far.name = "far.example".into();
+        far.is_self = false;
+        far.overlay_ip = Some("10.42.0.9".into());
+        far.endpoint = None;
+        crate::infra::network::save(database, &far)
+            .await
+            .expect("a peer");
+        far
+    }
+
+    /// A call that is done with nothing asked, and what it answered.
+    async fn done(world: &World, tool: &str, arguments: Value) -> String {
+        let answer = world.call(tool, arguments).await;
+        assert!(!answer.is_error, "{tool}: {}", answer.text());
+        assert!(
+            !answer.input_required,
+            "{tool} asked: {:?}",
+            answer.questions()
+        );
+        answer.text()
+    }
+
+    /// A call that asks first, said yes to, and what it answered.
+    async fn agreed(world: &World, tool: &str, arguments: Value) -> String {
+        let asked = world.call(tool, arguments.clone()).await;
+        assert!(asked.input_required, "{tool} did not ask: {}", asked.text());
+        let done = world
+            .agent
+            .answer_tool(tool, arguments, &asked, "accept")
+            .await
+            .expect("served");
+        assert!(!done.is_error, "{tool}: {}", done.text());
+        done.text()
+    }
+
+    /// Every tool that changes the node, with arguments that would do it.
+    fn every_change_to_the_node() -> Vec<(&'static str, Value)> {
+        vec![
+            ("set_node_reserves", json!({ "cpu": "0.5" })),
+            ("set_images_kept", json!({ "kept": 3 })),
+            (
+                "set_node_capabilities",
+                json!({ "provides": ["host"], "owns": true }),
+            ),
+            ("set_node_buckets", json!({ "on": true })),
+            ("set_node_acme", json!({ "on": true })),
+            ("set_node_domain", json!({ "domain": "node.example.test" })),
+            (
+                "set_node_allowlists",
+                json!({ "console": ["0.0.0.0/0"], "registry": [], "ssh": [] }),
+            ),
+            ("set_node_grants", json!({ "node": "nd-far", "agreed": [] })),
+            ("drain_node", json!({ "node": "nd-far" })),
+            ("return_node_to_service", json!({ "node": "nd-far" })),
+            ("forget_node", json!({ "node": "nd-far" })),
+            (
+                "set_wanted_version",
+                json!({ "node": "nd-far", "version": "0.51.1" }),
+            ),
+            ("ask_node", json!({ "node": "nd-far", "action": "restart" })),
+            ("create_organisation", json!({ "name": "Globex" })),
+            ("delete_organisation", json!({ "organisation": "acme" })),
+            (
+                "set_organisation_quota",
+                json!({ "organisation": "acme", "memory": "512 MB" }),
+            ),
+            (
+                "set_organisation_domain",
+                json!({ "organisation": "acme", "domain": "acme.example.test" }),
+            ),
+            (
+                "set_organisation_allowlist",
+                json!({ "organisation": "acme", "allowlist": [] }),
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn queries_on_the_node_change_nothing_of_it() {
+        let world = world().await;
+        let database = &world.console.database;
+        peer(&world).await;
+        crate::infra::repositories::tenants::create(database, "Acme")
+            .await
+            .expect("an organisation");
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "queries").await;
+
+        for (tool, arguments) in every_change_to_the_node() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error,
+                "{tool} was done on queries: {}",
+                refused.text()
+            );
+            assert!(
+                !refused.input_required,
+                "{tool} asked the person before refusing"
+            );
+            assert!(
+                refused.text().contains("control"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(
+            crate::infra::node::settings::images_kept(database).await,
+            None
+        );
+        assert_eq!(
+            crate::infra::node::settings::cpu_reserve(database).await,
+            None
+        );
+        assert_eq!(
+            crate::infra::network::all(database)
+                .await
+                .expect("nodes")
+                .len(),
+            2
+        );
+        let organisations = crate::infra::repositories::tenants::all(database)
+            .await
+            .expect("organisations");
+        assert_eq!(organisations.len(), 1);
+        assert_eq!(organisations[0].quota_memory, None);
+    }
+
+    #[tokio::test]
+    async fn an_agent_holding_control_of_the_node_changes_what_its_administrator_does() {
+        let world = world().await;
+        let database = &world.console.database;
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+
+        done(&world, "set_images_kept", json!({ "kept": 3 })).await;
+        assert_eq!(
+            crate::infra::node::settings::images_kept(database).await,
+            Some(3)
+        );
+        done(&world, "set_node_reserves", json!({ "cpu": "0.5" })).await;
+        assert_eq!(
+            crate::infra::node::settings::cpu_reserve(database).await,
+            Some(500)
+        );
+        assert_eq!(
+            crate::infra::node::settings::memory_reserve(database).await,
+            None
+        );
+        done(&world, "set_node_buckets", json!({ "on": true })).await;
+        assert!(crate::infra::node::settings::buckets_enabled(database).await);
+        done(&world, "set_node_acme", json!({ "on": false })).await;
+
+        let made = done(&world, "create_organisation", json!({ "name": "Acme" })).await;
+        assert!(made.contains("\"acme\""), "{made}");
+        done(
+            &world,
+            "set_organisation_quota",
+            json!({ "organisation": "acme", "memory": "512 MB", "cpu": "1" }),
+        )
+        .await;
+        let acme = crate::infra::repositories::tenants::find(database, "acme")
+            .await
+            .expect("read")
+            .expect("there");
+        assert_eq!(acme.quota_memory, Some(512 * 1024 * 1024));
+        assert_eq!(acme.quota_cpu, Some(1000));
+
+        let far = peer(&world).await;
+        done(
+            &world,
+            "ask_node",
+            json!({ "node": "nd-far", "action": "back_up" }),
+        )
+        .await;
+        done(&world, "set_wanted_version", json!({ "node": "nd-far" })).await;
+        done(
+            &world,
+            "return_node_to_service",
+            json!({ "node": "nd-far" }),
+        )
+        .await;
+        done(
+            &world,
+            "set_node_grants",
+            json!({ "node": "nd-far", "agreed": ["host", "store"] }),
+        )
+        .await;
+        let granted = crate::infra::network::capability::granted_to(database, &far.id).await;
+        assert_eq!(granted.len(), 2, "{granted:?}");
+
+        for (tool, arguments, why) in [
+            ("forget_node", json!({ "node": "nd-nobody" }), "list_nodes"),
+            (
+                "set_node_grants",
+                json!({ "node": "nd-far", "agreed": ["flying"] }),
+                "flying",
+            ),
+            (
+                "set_organisation_quota",
+                json!({ "organisation": "globex", "memory": "1 GB" }),
+                "list_organisations",
+            ),
+            ("set_node_reserves", json!({ "cpu": "a lot" }), "CPU"),
+        ] {
+            let refused = world.call(tool, arguments).await;
+            assert!(refused.is_error && !refused.input_required, "{tool}");
+            assert!(refused.text().contains(why), "{tool}: {}", refused.text());
+        }
+
+        let activity = page(&world.console, "/account/activity", &world.cookie)
+            .await
+            .body;
+        for said in [
+            "Claude Code · set how many images this node keeps",
+            "Claude Code · set this node&#x27;s reserves",
+            "Claude Code · made the organisation Acme",
+            "Claude Code · set the ceilings of organisation acme",
+            "Claude Code · asked node nd-far to take a backup",
+            "Claude Code · set what this node does for nd-far: host, store",
+        ] {
+            assert!(
+                activity.contains(said) || activity.contains(&said.replace("&#x27;", "'")),
+                "no {said:?} in {activity}"
+            );
+        }
+    }
+
+    /// **What Jorge decided on 2026-12-21**: what an administrator does to
+    /// the machine that reaches everything running on it is an agent's
+    /// too, and each asks first and says so. Declined, nothing changed.
+    #[tokio::test]
+    async fn what_reaches_everything_on_the_node_asks_the_person_first() {
+        let world = world().await;
+        let database = &world.console.database;
+        let far = peer(&world).await;
+        crate::infra::network::capability::set_granted(
+            database,
+            &far.id,
+            &[crate::domain::values::capability::Capability::Host],
+        )
+        .await
+        .expect("granted");
+        crate::infra::repositories::tenants::create(database, "Acme")
+            .await
+            .expect("an organisation");
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+
+        for (tool, arguments, says) in [
+            (
+                "set_node_capabilities",
+                json!({ "provides": [], "owns": true }),
+                "projects closed to agents included",
+            ),
+            ("set_node_acme", json!({ "on": true }), "public authority"),
+            (
+                "set_node_domain",
+                json!({ "domain": "node.example.test" }),
+                "this connection included",
+            ),
+            (
+                "set_node_allowlists",
+                json!({ "console": ["203.0.113.5"], "registry": [], "ssh": [] }),
+                "wabot-deploy allowlist",
+            ),
+            (
+                "set_node_grants",
+                json!({ "node": "nd-far", "agreed": [] }),
+                "whichever project",
+            ),
+            (
+                "drain_node",
+                json!({ "node": "nd-far" }),
+                "those closed to agents included",
+            ),
+            ("forget_node", json!({ "node": "nd-far" }), "joining again"),
+            (
+                "set_wanted_version",
+                json!({ "node": "nd-far", "version": "0.51.1" }),
+                "restarts itself",
+            ),
+            (
+                "ask_node",
+                json!({ "node": "nd-far", "action": "restart" }),
+                "restart",
+            ),
+            (
+                "delete_organisation",
+                json!({ "organisation": "acme" }),
+                "accounts of its people",
+            ),
+            (
+                "set_organisation_domain",
+                json!({ "organisation": "acme", "domain": "acme.example.test" }),
+                "every one of its projects",
+            ),
+            (
+                "set_organisation_allowlist",
+                json!({ "organisation": "acme", "allowlist": [] }),
+                "shut out",
+            ),
+        ] {
+            let asked = world.call(tool, arguments.clone()).await;
+            assert!(asked.input_required, "{tool} did not ask: {}", asked.text());
+            let question = asked.questions()[0].1.clone();
+            assert!(question.contains(says), "{tool}: {question}");
+            let declined = world
+                .agent
+                .answer_tool(tool, arguments.clone(), &asked, "decline")
+                .await
+                .expect("served");
+            assert!(declined.is_error, "{tool}: {}", declined.text());
+            let mute = world.agent.with_capabilities(json!({}));
+            let unasked = mute.call_tool(tool, arguments).await.expect("served");
+            assert!(unasked.is_error && !unasked.input_required, "{tool}");
+        }
+
+        use crate::domain::values::capability::Capability;
+        assert!(crate::infra::network::capability::provides(database, Capability::Host).await);
+        assert_eq!(crate::infra::node::settings::domain(database).await, None);
+        let nodes = crate::infra::network::all(database).await.expect("nodes");
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes.iter().all(|node| node.draining_at.is_none()));
+        assert_eq!(
+            crate::infra::network::capability::granted_to(database, &far.id).await,
+            vec![Capability::Host]
+        );
+        assert_eq!(
+            crate::infra::repositories::tenants::all(database)
+                .await
+                .expect("organisations")
+                .len(),
+            1
+        );
+    }
+
+    /// And said yes to, each does what the console's own form does.
+    #[tokio::test]
+    async fn what_the_person_agreed_to_on_the_node_is_done() {
+        let world = world().await;
+        let database = &world.console.database;
+        let far = peer(&world).await;
+        crate::infra::repositories::tenants::create(database, "Acme")
+            .await
+            .expect("an organisation");
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+
+        use crate::domain::values::capability::Capability;
+        agreed(
+            &world,
+            "set_node_capabilities",
+            json!({ "provides": ["host"], "owns": true }),
+        )
+        .await;
+        assert!(crate::infra::network::capability::provides(database, Capability::Host).await);
+        assert!(!crate::infra::network::capability::provides(database, Capability::Store).await);
+        let added = world
+            .call(
+                "set_node_capabilities",
+                json!({ "provides": ["host", "store"], "owns": true }),
+            )
+            .await;
+        assert!(!added.is_error && !added.input_required, "{}", added.text());
+        assert!(crate::infra::network::capability::provides(database, Capability::Store).await);
+
+        let drained = agreed(&world, "drain_node", json!({ "node": "nd-far" })).await;
+        assert!(drained.contains("0 copies"), "{drained}");
+        let draining = crate::infra::network::find(database, &far.id)
+            .await
+            .expect("read")
+            .expect("there");
+        assert!(draining.draining_at.is_some());
+
+        agreed(
+            &world,
+            "set_organisation_allowlist",
+            json!({ "organisation": "acme", "allowlist": ["203.0.113.0/24"] }),
+        )
+        .await;
+        agreed(
+            &world,
+            "delete_organisation",
+            json!({ "organisation": "acme" }),
+        )
+        .await;
+        assert!(crate::infra::repositories::tenants::all(database)
+            .await
+            .expect("organisations")
+            .is_empty());
+
+        agreed(&world, "forget_node", json!({ "node": "nd-far" })).await;
+        assert_eq!(
+            crate::infra::network::all(database)
+                .await
+                .expect("nodes")
+                .len(),
+            1
+        );
+
+        let activity = page(&world.console, "/account/activity", &world.cookie)
+            .await
+            .body;
+        for said in [
+            "Claude Code · set what this node offers: host",
+            "Claude Code · drained node nd-far",
+            "Claude Code · deleted the organisation acme",
+            "Claude Code · forgot node nd-far",
+        ] {
+            assert!(activity.contains(said), "no {said:?} in {activity}");
+        }
+    }
+
+    /// In the console deleting an organisation deletes its projects, and
+    /// an agent reaches no project it was not granted: least of all to
+    /// delete it, and least of all one closed to agents.
+    #[tokio::test]
+    async fn an_organisation_that_holds_a_project_is_not_an_agents_to_delete() {
+        let world = world().await;
+        let database = &world.console.database;
+        let acme = crate::infra::repositories::tenants::create(database, "Acme")
+            .await
+            .expect("an organisation");
+        projects::create_for(database, "Site", Some(&acme.id))
+            .await
+            .expect("its project");
+        node_opened(&world, "control")
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
+        node_granted(&world, "control").await;
+
+        let refused = world
+            .call("delete_organisation", json!({ "organisation": "acme" }))
+            .await;
+        assert!(
+            refused.is_error && !refused.input_required,
+            "{}",
+            refused.text()
+        );
+        assert!(
+            refused.text().contains("in the console"),
+            "{}",
+            refused.text()
+        );
+        assert!(!refused.text().contains("site"), "{}", refused.text());
+        assert_eq!(projects::all(database).await.expect("projects").len(), 1);
+
+        for (tool, arguments) in [
+            ("forget_node", json!({ "node": this_node(&world).await })),
+            (
+                "set_node_grants",
+                json!({ "node": this_node(&world).await, "agreed": [] }),
+            ),
+        ] {
+            let refused = world.call(tool, arguments).await;
+            assert!(refused.is_error && !refused.input_required, "{tool}");
+        }
+    }
+
+    async fn this_node(world: &World) -> String {
+        crate::infra::network::all(&world.console.database)
+            .await
+            .expect("nodes")
+            .into_iter()
+            .find(|node| node.is_self)
+            .expect("this node")
+            .id
     }
 
     #[tokio::test]

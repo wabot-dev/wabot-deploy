@@ -54,6 +54,12 @@ that organisation's people, by their access":
   node, a sign-in link, a passkey, a device. A tool answers with where
   the person does it. Something an agent minted would outlive the hours
   it was given, and its value would cross a model's provider.
+- **What an administrator does to the machine is an agent's too, even
+  where it reaches everything that runs on it** — draining a node,
+  turning off what it offers, changing its name or an organisation's,
+  asking a node for a release — **and each asks first and says so.**
+  Asked whether those should stay in the console, he chose this: what
+  keeps an agent off a production node is leaving that node closed.
 
 ## Three layers
 
@@ -112,6 +118,16 @@ an open one as anybody's agent does.
 An organisation's console has no node to ask for. Nothing of the machine
 is in an organisation's frontier, so its tools are not there to be
 refused, as its pages are not.
+
+**The machine is under every project, so some of what is done to it
+reaches all of them**, the closed ones included: a drain moves their
+copies, a capability turned off stops what the node did for them, a
+name changed moves their names. That is not entering a project and no
+ceiling of a project is asked. It is why the node has a ceiling of its
+own, and why each of those asks the person first with a question that
+says whom it reaches. An organisation that holds a project is the one
+thing here an agent is refused outright: deleting it deletes its
+projects.
 
 ## What each level reaches
 
@@ -349,7 +365,11 @@ for projects and never reading it. What may be held there is
 `agents.node`; and a grant on it is a row of `agent_grant` with no
 project, which migration `0091_agents_node` rebuilt the table to allow.
 `agent_reaches_the_node` is where every use case about the machine
-starts, as `agent_reaches_a_project` is for the rest. `web::agents` has
+starts, as `agent_reaches_a_project` is for the rest. What changes the
+node is **done by the administrator's own use case** once the agent is
+known to hold control — `node_user_set_reserves`, `node_user_drain_node`
+and the rest — so every refusal that stands in front of the person
+stands in front of the agent, and nothing is decided twice. `web::agents` has
 two routers, `routes` for the node's console and `tenant_routes` for an
 organisation's, and the node's tools are a set of their own
 (`node_tools.rs`) that only the first mounts.
@@ -370,7 +390,7 @@ organisation's, and the node's tools are a set of their own
 ## What an agent can call
 
 Nineteen tools at every console, every one listed to every caller, and
-five more at the node's own.
+twenty-three more at the node's own.
 
 | Tool | Needs | |
 |---|---|---|
@@ -413,16 +433,36 @@ At the node's own console only:
 | `list_organisations` | queries | each one's domain and ceilings |
 | `list_people` | queries | who can sign in and their role; changing any of it is done in the console |
 
-**Complete administration is being built in three parts**, asked for by
-Jorge on 2026-12-21. The first is above: the node as something an agent
-can be granted, and the two sets of tools. Still to come:
+With control of the node. "Asks first" is always, unless it says when:
 
-- **The node, changed**: its settings (domain, certificates, reserves,
-  images kept, capabilities, who may connect), the network (what each
-  node is allowed, draining, forgetting, the version wanted of each),
-  the names it answers DNS as and which nodes answer for a zone,
-  organisations (making, ceilings, domain, who may connect), updates and
-  backups.
+| Tool | | Asks first |
+|---|---|---|
+| `set_node_reserves` | memory and CPU kept back from services | |
+| `set_images_kept` | how many images each service keeps | |
+| `set_node_capabilities` | what the node offers the network, and whether projects are made on it | when it turns something off |
+| `set_node_buckets` | whether it runs stores of buckets | |
+| `set_node_acme` | whether it orders certificates from a public authority | when turned on |
+| `set_node_domain` | the name its console answers at | yes |
+| `set_node_allowlists` | who may reach its console, its registry and SSH; refused when it shuts out the address the agent calls from | yes |
+| `set_node_grants` | what this node does for another | when it takes something back |
+| `drain_node` | move every copy off a node | yes |
+| `return_node_to_service` | undo that | |
+| `forget_node` | never this node | yes |
+| `set_wanted_version` | the release asked of a node | when it names one |
+| `ask_node` | once: restart its service, or back up now | for a restart |
+| `create_organisation` | born with nobody in it | |
+| `delete_organisation` | **never one that holds a project** | yes |
+| `set_organisation_quota` | the most its services may be promised | |
+| `set_organisation_domain` | the name its console answers at | yes |
+| `set_organisation_allowlist` | who may reach its console | yes |
+
+**Complete administration is being built in three parts**, asked for by
+Jorge on 2026-12-21. The first is the node as something an agent can be
+granted and the two sets of tools; the second, above, is what changes
+the node. Still to come:
+
+- **The rest of the node**: the names it answers DNS as and which nodes
+  answer for a zone, updates, backups, and making a project.
 - **A project, whole**: what a deployer and an owner do that no tool
   does yet — ports, names, redirects, volumes, placement, resources,
   who may connect, where it may connect, shared variables and lists,
@@ -554,8 +594,9 @@ refusals are tested, and its answer is the VM's above.
 **The node as a scope was built on 2026-12-21 and is in no release
 yet**, with migration `0091_agents_node`: its ceiling on Node ›
 Capabilities › Agents, `request_node_access`, the four tools that read
-it, and the two routers. Its tools that change the node, and the rest of
-a project's, are not built.
+it, and the two routers. The eighteen tools that change its settings,
+its network and its organisations followed the same day. The rest of the
+node's, and the rest of a project's, are not built.
 
 Walked on the VM the same day. The migration ran over the seven grants
 earlier walks had left, and each kept its project. With the node closed,
@@ -565,6 +606,16 @@ walk · This node", the four tools answered — the two VMs, their
 versions, the one account. **Holding control of the node, a closed
 project still answered as one that does not exist.** Closing the node
 ended what was held on it, with no passkey asked.
+
+The eighteen tools that change the node were walked on the two VMs the
+same day. A reserve of 1 MB was refused with the administrator's own
+sentence; an organisation was made, given ceilings, and deleted after
+the question; **the other node carried out the backup it was asked
+for**, as an errand of its own; a drain, a capability turned off, the
+node's name and its lists each asked with what they reach and did
+nothing when declined; the node would not forget itself. Not walked to
+the end there, because the VMs are kept as they are: a drain, a name
+changed, a node forgotten. Their tests accept them.
 
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a
