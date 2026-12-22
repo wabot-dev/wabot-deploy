@@ -2158,6 +2158,39 @@ impl Deployer {
         }
     }
 
+    /// Whether a service nobody has made yet may be, or why not: its
+    /// organisation's quota, then the node its first copy goes on — `None`
+    /// is this one.
+    ///
+    /// **Asked by everything that makes one, whatever it is.** The two
+    /// questions stood in the use case behind the form for a plain service
+    /// and nowhere else, so a database, a store and a copy restored beside
+    /// either were never asked. With 2 MB left to promise, a VM node made
+    /// and started a 64 MB Valkey, a 128 MB PostgreSQL restored beside its
+    /// original and a 256 MB store (2026-12-22), and what then decides which
+    /// container dies is the kernel, for every project on the machine.
+    pub async fn room_to_make(
+        &self,
+        project: &Project,
+        first_on: Option<&crate::infra::network::Node>,
+        ceilings: crate::domain::entities::service::Ceilings,
+        disk: Option<u64>,
+    ) -> Result<(), String> {
+        if let Some(refusal) = quotas::admits_a_new_one(&self.database, project, ceilings, disk)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            return Err(refusal);
+        }
+        match self
+            .room_for_one_more(first_on, Some(ceilings.memory))
+            .await
+        {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
+    }
+
     /// Whether a stopped service may start again, or why not.
     ///
     /// Stopping took its copies to none, so starting is a promise like

@@ -4733,6 +4733,53 @@ mod tests {
         );
     }
 
+    /// What an agent makes is its person's to make, so the room on the node
+    /// stands in front of it too. It did not, for anybody: the VM node made
+    /// and started a database with 2 MB left to promise (2026-12-22).
+    #[tokio::test]
+    async fn a_database_an_agent_asks_for_is_not_made_where_there_is_no_room() {
+        const MB: u64 = 1024 * 1024;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let mut far = peer(&world).await;
+        far.allows = vec![crate::domain::values::capability::Capability::Store];
+        far.public_key = Some("k".into());
+        far.capacity = Some(crate::infra::network::Capacity {
+            memory_allocatable: 512 * MB,
+            memory_committed: 384 * MB,
+            cpu_allocatable: 1_000,
+            cpu_committed: 0,
+            unbounded: 0,
+        });
+        crate::infra::network::save(database, &far)
+            .await
+            .expect("a node keeping data, nearly full");
+        let asked = |memory: &str| {
+            json!({
+                "project": "shop",
+                "name": "orders",
+                "engine": "postgres",
+                "memory": memory,
+                "on": "far.example",
+            })
+        };
+
+        let refused = world.call("create_database", asked("256MB")).await;
+        assert!(refused.is_error && !refused.input_required);
+        assert!(
+            refused.text().contains("far.example has 512 MB to promise"),
+            "{}",
+            refused.text()
+        );
+        assert_eq!(services::all(database, None).await.expect("read").len(), 1);
+
+        done(&world, "create_database", asked("128MB")).await;
+        let (service, _) = orders(&world).await;
+        assert_eq!(service.memory_limit, Some(128 * MB));
+    }
+
     /// The managed database an agent made, as its rows read now.
     async fn orders(
         world: &World,

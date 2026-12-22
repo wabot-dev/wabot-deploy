@@ -121,7 +121,7 @@ async fn tally(
 pub async fn rooms_for(
     database: &SqliteDatabase,
     project: &crate::domain::entities::project::Project,
-    service: &crate::domain::entities::service::Service,
+    service: Option<&crate::domain::entities::service::Service>,
 ) -> PlatformResult<Option<(Rooms, String)>> {
     let Some(tenant_id) = &project.tenant_id else {
         return Ok(None);
@@ -130,7 +130,7 @@ pub async fn rooms_for(
         return Ok(None);
     };
     let charged = charged(database, tenant_id).await?;
-    let held = tally(database, tenant_id, Some(&service.id)).await?;
+    let held = held_by(database, tenant_id, service).await?;
     Ok(Some((
         Rooms {
             memory: Room {
@@ -173,6 +173,43 @@ pub async fn admits(
     disk: Option<u64>,
     copies: u64,
 ) -> PlatformResult<Option<String>> {
+    weighed(database, project, Some(service), memory, cpu, disk, copies).await
+}
+
+/// The same of a service nobody has made yet, which holds nothing to take
+/// back and is born with the ceiling it asks for.
+///
+/// Its own question rather than [`admits`] handed a service built for the
+/// asking: the one thing that had it to hand was the form for a plain
+/// service, so that was the only thing asked. A database, a store and a
+/// copy restored beside either were made past a spent quota.
+pub async fn admits_a_new_one(
+    database: &SqliteDatabase,
+    project: &crate::domain::entities::project::Project,
+    ceilings: crate::domain::entities::service::Ceilings,
+    disk: Option<u64>,
+) -> PlatformResult<Option<String>> {
+    weighed(
+        database,
+        project,
+        None,
+        Some(ceilings.memory),
+        Some(ceilings.cpu_millicores),
+        disk,
+        1,
+    )
+    .await
+}
+
+async fn weighed(
+    database: &SqliteDatabase,
+    project: &crate::domain::entities::project::Project,
+    service: Option<&crate::domain::entities::service::Service>,
+    memory: Option<u64>,
+    cpu: Option<u32>,
+    disk: Option<u64>,
+    copies: u64,
+) -> PlatformResult<Option<String>> {
     let Some((rooms, name)) = rooms_for(database, project, service).await? else {
         return Ok(None);
     };
@@ -186,7 +223,8 @@ pub async fn admits(
     // named the other, so neither could be given one through any door —
     // found on a VM node — and the test that said a ceiling clears the
     // way had set it through the repository, which no page can.
-    let gives_itself_one = memory.is_some() && service.memory_limit.is_none();
+    let gives_itself_one =
+        memory.is_some() && service.is_none_or(|service| service.memory_limit.is_none());
     if (rooms.memory.known || rooms.cpu.known) && !gives_itself_one {
         if let Some(offender) = limitless(database, project, service).await? {
             return Ok(Some(format!(
@@ -222,7 +260,7 @@ pub async fn admits(
         return Ok(None);
     };
     let charged = charged(database, tenant_id).await?;
-    let held = tally(database, tenant_id, Some(&service.id)).await?;
+    let held = held_by(database, tenant_id, service).await?;
     Ok(crate::infra::deploy::fits(
         Room {
             allocatable: tenant.quota_disk.unwrap_or(0),
@@ -237,6 +275,19 @@ pub async fn admits(
     ))
 }
 
+/// What the service being asked about already adds to [`charged`]: nothing
+/// for one that does not exist yet.
+async fn held_by(
+    database: &SqliteDatabase,
+    tenant_id: &str,
+    service: Option<&crate::domain::entities::service::Service>,
+) -> PlatformResult<Charged> {
+    match service {
+        Some(service) => tally(database, tenant_id, Some(&service.id)).await,
+        None => Ok(Charged::default()),
+    }
+}
+
 /// The first service of this tenant with no memory ceiling, if any.
 ///
 /// The service being changed is exempt: it is about to get one, and
@@ -245,7 +296,7 @@ pub async fn admits(
 async fn limitless(
     database: &SqliteDatabase,
     project: &crate::domain::entities::project::Project,
-    changing: &crate::domain::entities::service::Service,
+    changing: Option<&crate::domain::entities::service::Service>,
 ) -> PlatformResult<Option<String>> {
     let Some(tenant_id) = &project.tenant_id else {
         return Ok(None);
@@ -254,7 +305,9 @@ async fn limitless(
         for service in
             crate::infra::repositories::services::all(database, Some(&project.id)).await?
         {
-            if service.id != changing.id && service.memory_limit.is_none() {
+            if changing.is_none_or(|changing| changing.id != service.id)
+                && service.memory_limit.is_none()
+            {
                 return Ok(Some(service.slug));
             }
         }
@@ -689,7 +742,7 @@ mod tests {
         .await
         .expect("service");
 
-        assert!(rooms_for(&database, &project, &service)
+        assert!(rooms_for(&database, &project, Some(&service))
             .await
             .expect("asked")
             .is_none());

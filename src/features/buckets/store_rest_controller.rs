@@ -57,6 +57,7 @@ impl StoreRestController {
             true => {
                 crate::features::buckets::node_user_create_store::run(
                     &self.state.database,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )
@@ -65,6 +66,7 @@ impl StoreRestController {
             false => {
                 crate::features::buckets::tenant_user_create_store::run(
                     &self.state.database,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )
@@ -119,6 +121,7 @@ impl StoreRestController {
                 crate::features::buckets::node_user_restore_store::run(
                     &self.state.database,
                     &self.state.config,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )
@@ -128,6 +131,7 @@ impl StoreRestController {
                 crate::features::buckets::tenant_user_restore_store::run(
                     &self.state.database,
                     &self.state.config,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )

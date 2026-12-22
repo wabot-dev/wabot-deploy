@@ -12,6 +12,7 @@ use crate::features::agents::make_database_request::MakeDatabaseRequest;
 use crate::features::agents::{agent_finds_a_candidate, agent_reaches_a_project};
 use crate::features::databases::create_database_request::CreateDatabaseRequest;
 use crate::features::databases::{node_user_create_database, tenant_user_create_database};
+use crate::infra::deploy::Deployer;
 
 /// **Made by its person, through it**, as a service is: the use case
 /// their own console calls, so the engine's floor, the quota and the
@@ -23,6 +24,7 @@ use crate::features::databases::{node_user_create_database, tenant_user_create_d
 /// `secret_form`.
 pub async fn run(
     database: &SqliteDatabase,
+    deployer: &Deployer,
     agent: &Agent,
     asked: &MakeDatabaseRequest,
 ) -> Result<DeploymentAskedResponse, String> {
@@ -61,8 +63,10 @@ pub async fn run(
         allowlist: Allowlist::default(),
     };
     let (project, service) = match node_user::belongs_here(&agent.account) {
-        true => node_user_create_database::run(database, &agent.account, &request).await,
-        false => tenant_user_create_database::run(database, &agent.account, &request).await,
+        true => node_user_create_database::run(database, deployer, &agent.account, &request).await,
+        false => {
+            tenant_user_create_database::run(database, deployer, &agent.account, &request).await
+        }
     }?;
     Ok(DeploymentAskedResponse {
         say: format!(

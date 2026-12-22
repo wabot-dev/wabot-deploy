@@ -12,6 +12,7 @@ use crate::domain::policies::{garage, presets};
 use crate::features::buckets::create_store_request::CreateStoreRequest;
 use crate::features::services::add_service_port_command::AddServicePort;
 use crate::features::services::add_service_port_request::AddServicePortRequest;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::{object_stores, services, volumes};
 
 pub const DEFAULT_PRESET: u64 = 256 * 1024 * 1024;
@@ -28,7 +29,11 @@ struct Sized {
 }
 
 impl CreateStore<'_> {
-    pub async fn run(&self, database: &SqliteDatabase) -> Result<Service, String> {
+    pub async fn run(
+        &self,
+        database: &SqliteDatabase,
+        deployer: &Deployer,
+    ) -> Result<Service, String> {
         if !crate::infra::node::settings::buckets_enabled(database).await {
             return Err(garage::OFF.into());
         }
@@ -74,6 +79,13 @@ impl CreateStore<'_> {
             .ok_or("this node offers no version of the store's engine")?;
         let refused = |error: crate::domain::errors::PlatformError| error.to_string();
         let on = self.on(database).await?;
+        let ceilings = crate::domain::entities::service::Ceilings {
+            memory: sized.memory_limit,
+            ..Default::default()
+        };
+        deployer
+            .room_to_make(self.project, on.as_ref(), ceilings, Some(sized.disk_limit))
+            .await?;
 
         let service = services::create_on(
             database,
@@ -81,11 +93,8 @@ impl CreateStore<'_> {
             &self.asked.name,
             &image,
             &[],
-            on.as_deref(),
-            crate::domain::entities::service::Ceilings {
-                memory: sized.memory_limit,
-                ..Default::default()
-            },
+            on.as_ref().map(|node| node.id.as_str()),
+            ceilings,
         )
         .await
         .map_err(refused)?;
@@ -127,7 +136,10 @@ impl CreateStore<'_> {
 
     /// Where it runs, for good: the node is chosen here and nothing moves a
     /// store afterwards, as nothing moves a database's primary.
-    async fn on(&self, database: &SqliteDatabase) -> Result<Option<String>, String> {
+    async fn on(
+        &self,
+        database: &SqliteDatabase,
+    ) -> Result<Option<crate::infra::network::Node>, String> {
         let id = self.asked.on.trim();
         if id.is_empty() {
             return Ok(None);
@@ -159,7 +171,7 @@ impl CreateStore<'_> {
                 crate::infra::network::errand::STORES_SINCE
             ));
         }
-        Ok(Some(node.id))
+        Ok(Some(node))
     }
 
     async fn fill(
@@ -257,7 +269,13 @@ mod tests {
         project: &Project,
         asked: &CreateStoreRequest,
     ) -> Result<Service, String> {
-        CreateStore { project, asked }.run(database).await
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+        CreateStore { project, asked }
+            .run(database, &deployer)
+            .await
     }
 
     #[tokio::test]
@@ -288,6 +306,111 @@ mod tests {
             refused.contains(&presets::label(garage::FLOOR)),
             "{refused}"
         );
+    }
+
+    async fn acme(memory: u64, disk: u64) -> (SqliteDatabase, Project) {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let tenant = crate::infra::repositories::tenants::create(&database, "Acme")
+            .await
+            .expect("tenant");
+        crate::infra::repositories::tenants::set_quota(
+            &database,
+            &tenant.id,
+            Some(memory),
+            None,
+            Some(disk),
+        )
+        .await
+        .expect("quota");
+        let project =
+            crate::infra::repositories::projects::create_for(&database, "shop", Some(&tenant.id))
+                .await
+                .expect("project");
+        crate::infra::node::settings::set_buckets_enabled(&database, true)
+            .await
+            .expect("on");
+        (database, project)
+    }
+
+    const MB: u64 = 1024 * 1024;
+    const GB: u64 = 1024 * MB;
+
+    /// Only the form for a plain service asked its organisation's quota: a
+    /// store was made past a spent one, in memory and in disk, and started.
+    #[tokio::test]
+    async fn a_store_over_its_organisations_memory_is_not_made() {
+        let (database, project) = acme(128 * MB, 100 * GB).await;
+        let refused = made(&database, &project, &files())
+            .await
+            .expect_err("256 MB asked of 128");
+        assert!(
+            refused.starts_with("Acme has 128 MB to promise"),
+            "{refused}"
+        );
+        assert!(services::all(&database, Some(&project.id))
+            .await
+            .expect("services")
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_store_over_its_organisations_disk_is_not_made() {
+        let (database, project) = acme(GB, 5 * GB).await;
+        let refused = made(&database, &project, &files())
+            .await
+            .expect_err("10 GB asked of 5");
+        assert!(
+            refused.starts_with("Acme has 5.0 GB to promise"),
+            "{refused}"
+        );
+        assert!(services::all(&database, Some(&project.id))
+            .await
+            .expect("services")
+            .is_empty());
+    }
+
+    /// Nor was the node it goes on asked whether it had the room.
+    #[tokio::test]
+    async fn a_store_that_does_not_fit_where_it_would_run_is_not_made() {
+        let (database, project) = project().await;
+        crate::infra::node::settings::set_buckets_enabled(&database, true)
+            .await
+            .expect("on");
+        crate::features::fixtures::far_node(
+            &database,
+            Some(crate::infra::network::errand::STORES_SINCE),
+        )
+        .await;
+        let mut far = crate::infra::network::find(&database, "nd-far")
+            .await
+            .expect("query")
+            .expect("the far node");
+        far.capacity = Some(crate::infra::network::Capacity {
+            memory_allocatable: 512 * MB,
+            memory_committed: 384 * MB,
+            cpu_allocatable: 1_000,
+            cpu_committed: 0,
+            unbounded: 0,
+        });
+        crate::infra::network::save(&database, &far)
+            .await
+            .expect("what it reported");
+        let asked = CreateStoreRequest {
+            on: "nd-far".into(),
+            ..files()
+        };
+
+        let refused = made(&database, &project, &asked)
+            .await
+            .expect_err("128 MB left and 256 MB asked");
+        assert!(
+            refused.starts_with("far.example has 512 MB to promise"),
+            "{refused}"
+        );
+        assert!(services::all(&database, Some(&project.id))
+            .await
+            .expect("services")
+            .is_empty());
     }
 
     /// Without a name checked against DNS, the store would be a service

@@ -6,11 +6,13 @@ use crate::features::buckets::restore_store_command::RestoreStore;
 use crate::features::buckets::restore_store_request::RestoreStoreRequest;
 use crate::features::buckets::store_restored_response::StoreRestoredResponse;
 use crate::infra::config::Config;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::{access, services};
 
 pub async fn run(
     database: &SqliteDatabase,
     config: &Config,
+    deployer: &Deployer,
     account: &Account,
     asked: &RestoreStoreRequest,
 ) -> Result<StoreRestoredResponse, String> {
@@ -35,6 +37,6 @@ pub async fn run(
         service: &service,
         asked,
     }
-    .run(database, config)
+    .run(database, config, deployer)
     .await
 }

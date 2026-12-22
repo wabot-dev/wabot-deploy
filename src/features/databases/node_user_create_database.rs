@@ -5,10 +5,12 @@ use crate::domain::entities::account::Account;
 use crate::domain::entities::project::Project;
 use crate::domain::entities::service::Service;
 use crate::features::databases::create_database_request::CreateDatabaseRequest;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::access;
 
 pub async fn run(
     database: &SqliteDatabase,
+    deployer: &Deployer,
     account: &Account,
     asked: &CreateDatabaseRequest,
 ) -> Result<(Project, Service), String> {
@@ -44,10 +46,21 @@ pub async fn run(
         .find(|node| node.id == id)
         {
             Some(node) if node.is_self => None,
-            Some(node) => Some(node.id),
+            Some(node) => Some(node),
             None => return Err("that node has not agreed to keep data for this one".into()),
         },
     };
+    deployer
+        .room_to_make(
+            &project,
+            on.as_ref(),
+            crate::domain::entities::service::Ceilings {
+                memory: memory_limit,
+                ..Default::default()
+            },
+            None,
+        )
+        .await?;
 
     let (service, _) = crate::features::databases::create_database_command::CreateDatabase {
         project_id: &project.id,
@@ -56,7 +69,7 @@ pub async fn run(
         version: &asked.version,
         memory_limit,
         image: asked.image.as_deref(),
-        on: on.as_deref(),
+        on: on.as_ref().map(|node| node.id.as_str()),
         mode: crate::domain::entities::database::Mode::parse(&asked.mode),
     }
     .run(database)

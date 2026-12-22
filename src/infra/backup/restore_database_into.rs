@@ -9,6 +9,24 @@ use crate::domain::errors::PlatformResult;
 use crate::domain::policies::postgres;
 use crate::infra::clock::now_ms;
 
+/// What the copy is born holding: the original's memory, never under what
+/// its engine starts in, and the CPU every service is born with.
+///
+/// Here because [`restore_into`] writes it and whoever asks a node for the
+/// room has to ask for the same number before anything is written.
+pub fn ceilings_of(
+    source: &Database,
+    original: &Service,
+) -> crate::domain::entities::service::Ceilings {
+    crate::domain::entities::service::Ceilings {
+        memory: original
+            .memory_limit
+            .unwrap_or(0)
+            .max(source.engine.floor()),
+        ..Default::default()
+    }
+}
+
 /// Make a database that will be restored into, rather than initialised.
 ///
 /// **A new database, never the original rewound.** Rewinding is
@@ -49,10 +67,7 @@ pub async fn restore_into(
             original.slug
         )));
     }
-    let memory_limit = original
-        .memory_limit
-        .unwrap_or(0)
-        .max(source.engine.floor());
+    let memory_limit = ceilings_of(source, original).memory;
     let service = crate::infra::repositories::services::create(
         database,
         project_id,

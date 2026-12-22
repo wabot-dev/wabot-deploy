@@ -303,6 +303,7 @@ impl DatabaseRestController {
             true => {
                 crate::features::databases::node_user_create_database::run(
                     &self.state.database,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )
@@ -311,6 +312,7 @@ impl DatabaseRestController {
             false => {
                 crate::features::databases::tenant_user_create_database::run(
                     &self.state.database,
+                    &self.state.deployer,
                     &account,
                     &asked,
                 )
@@ -375,6 +377,7 @@ impl DatabaseRestController {
                 crate::features::databases::node_user_restore_database::run(
                     &self.state.database,
                     &self.state.config,
+                    &self.state.deployer,
                     &account,
                     &service,
                     field(&form, "at"),
@@ -386,6 +389,7 @@ impl DatabaseRestController {
                 crate::features::databases::tenant_user_restore_database::run(
                     &self.state.database,
                     &self.state.config,
+                    &self.state.deployer,
                     &account,
                     &service,
                     field(&form, "at"),

@@ -11,6 +11,7 @@ use crate::features::buckets::restore_store_request::RestoreStoreRequest;
 use crate::features::buckets::store_restored_response::StoreRestoredResponse;
 use crate::infra::backup::Wanted;
 use crate::infra::config::Config;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::{allowlists, object_stores, services};
 
 /// **Into a copy, never over the original**, as a database restores. The
@@ -28,6 +29,7 @@ impl RestoreStore<'_> {
         &self,
         database: &SqliteDatabase,
         config: &Config,
+        deployer: &Deployer,
     ) -> Result<StoreRestoredResponse, String> {
         if !self.service.kind.is_store() || self.service.project_id != self.project.id {
             return Err(NOT_A_STORE.into());
@@ -91,7 +93,7 @@ impl RestoreStore<'_> {
                 allowlist,
             },
         }
-        .run(database)
+        .run(database, deployer)
         .await?;
 
         if let Err(error) =
@@ -112,6 +114,10 @@ impl RestoreStore<'_> {
 mod tests {
     use super::*;
 
+    fn deployer(database: &SqliteDatabase) -> Deployer {
+        Deployer::new(std::sync::Arc::new(database.clone()), &Config::default())
+    }
+
     #[tokio::test]
     async fn a_store_no_backup_holds_is_refused_and_nothing_is_made() {
         let (database, service) =
@@ -129,7 +135,7 @@ mod tests {
             service: &service,
             asked: &RestoreStoreRequest::default(),
         }
-        .run(&database, &config)
+        .run(&database, &config, &deployer(&database))
         .await;
 
         assert!(refused.is_err());
@@ -159,7 +165,7 @@ mod tests {
                 ..RestoreStoreRequest::default()
             },
         }
-        .run(&database, &Config::default())
+        .run(&database, &Config::default(), &deployer(&database))
         .await;
         assert_eq!(
             refused.err().as_deref(),

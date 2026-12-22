@@ -6,10 +6,12 @@ use crate::domain::entities::project::Project;
 use crate::domain::entities::service::Service;
 use crate::features::buckets::create_store_command::CreateStore;
 use crate::features::buckets::create_store_request::CreateStoreRequest;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::access;
 
 pub async fn run(
     database: &SqliteDatabase,
+    deployer: &Deployer,
     account: &Account,
     asked: &CreateStoreRequest,
 ) -> Result<(Project, Service), String> {
@@ -29,7 +31,7 @@ pub async fn run(
         project: &project,
         asked,
     }
-    .run(database)
+    .run(database, deployer)
     .await?;
     Ok((project, service))
 }

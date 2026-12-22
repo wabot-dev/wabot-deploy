@@ -8,10 +8,12 @@ use crate::domain::entities::service::Service;
 use crate::features::databases::restore_database_command::RestoreDatabase;
 use crate::infra::backup::Restored;
 use crate::infra::config::Config;
+use crate::infra::deploy::Deployer;
 
 pub async fn run(
     database: &Arc<SqliteDatabase>,
     config: &Config,
+    deployer: &Deployer,
     account: &Account,
     service: &Service,
     at: &str,
@@ -22,6 +24,6 @@ pub async fn run(
     }
 
     RestoreDatabase { service, at, into }
-        .run(database, config)
+        .run(database, config, deployer)
         .await
 }

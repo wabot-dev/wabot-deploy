@@ -47,7 +47,7 @@ pub async fn run(
             service: &service,
             asked: &request,
         }
-        .run(database, config)
+        .run(database, config, deployer)
         .await?;
         deployer.sync_routes().await;
         return Ok(DeploymentAskedResponse {
@@ -76,7 +76,7 @@ pub async fn run(
         at,
         into,
     }
-    .run(database, config)
+    .run(database, config, deployer)
     .await?;
     Ok(DeploymentAskedResponse {
         say: format!(

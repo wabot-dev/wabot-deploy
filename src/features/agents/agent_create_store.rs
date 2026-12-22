@@ -53,8 +53,8 @@ pub async fn run(
         allowlist: Allowlist::default(),
     };
     let (project, service) = match node_user::belongs_here(&agent.account) {
-        true => node_user_create_store::run(database, &agent.account, &request).await,
-        false => tenant_user_create_store::run(database, &agent.account, &request).await,
+        true => node_user_create_store::run(database, deployer, &agent.account, &request).await,
+        false => tenant_user_create_store::run(database, deployer, &agent.account, &request).await,
     }?;
     deployer.sync_routes().await;
     Ok(DeploymentAskedResponse {

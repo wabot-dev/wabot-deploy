@@ -68,7 +68,13 @@ impl DataTools {
 impl DataTools {
     #[tool("Make a managed database in a project: PostgreSQL, MySQL or Valkey, closed to everybody and not published, then deploy it. Its address, user and password are in no answer: a person reads them in the console. Needs control on the project.")]
     async fn create_database(&self, args: MakeDatabaseRequest) -> Result<String, String> {
-        let made = agent_create_database::run(&self.state.database, &self.agent, &args).await?;
+        let made = agent_create_database::run(
+            &self.state.database,
+            &self.state.deployer,
+            &self.agent,
+            &args,
+        )
+        .await?;
         recorded(
             &self.state,
             &self.agent,
