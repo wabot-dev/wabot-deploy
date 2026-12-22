@@ -3823,7 +3823,24 @@ mod tests {
         assert!(already.is_error && !already.input_required);
         assert!(already.text().contains("already"), "{}", already.text());
 
+        // What would be refused is refused before anybody is asked: on the
+        // VM the question came first and the refusal after the yes.
         let arguments = of_api(json!({ "slot": 1, "to": "far.example" }));
+        let kept =
+            crate::infra::repositories::volumes::create(database, &service.id, "data", "/data")
+                .await
+                .expect("a volume");
+        let rooted = world.call("move_copy", arguments.clone()).await;
+        assert!(
+            rooted.is_error && !rooted.input_required,
+            "{}",
+            rooted.text()
+        );
+        assert!(rooted.text().contains("volume"), "{}", rooted.text());
+        crate::infra::repositories::volumes::delete(database, &kept.id)
+            .await
+            .expect("taken off");
+
         let asked = world.call("move_copy", arguments.clone()).await;
         assert!(asked.input_required, "{}", asked.text());
         assert!(asked.questions()[0].1.contains("far.example"));

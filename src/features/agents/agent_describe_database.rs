@@ -13,7 +13,7 @@ use crate::infra::backup::Window;
 use crate::infra::edge::policy;
 use crate::infra::repositories::{allowlists, databases, ports};
 
-fn moment(at_ms: i64) -> String {
+pub fn moment(at_ms: i64) -> String {
     match time::OffsetDateTime::from_unix_timestamp(at_ms / 1000) {
         Ok(at) => format!(
             "{:04}-{:02}-{:02} {:02}:{:02}",

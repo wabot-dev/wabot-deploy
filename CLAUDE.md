@@ -512,9 +512,10 @@ A separate subject, with its own documents and its own decisions:
   as a project's resource, which nodes answer for each zone, and the names
   each node answers as.
 - [`docs/mcp.md`](docs/mcp.md) — agents over the Model Context Protocol:
-  what a project lets one hold, connecting one, what a person grants and
-  until when, the nineteen tools, and why no value of a variable is ever in
-  an answer.
+  what a project or the node lets one hold, connecting one, what a person
+  grants and until when, the tools at each console, what stays in the
+  console and in no tool, and why no value of a variable is ever in an
+  answer.
 
 Four things belong here because they change what you may do, not what
 happened:
@@ -533,13 +534,17 @@ happened:
 ## Things that are still open
 
 - Agents over MCP (`docs/mcp.md`) shipped in the v0.51.1 beta; v0.51.0
-  could not connect one from a browser. The seven DNS tools (2026-12-21)
-  are in no release yet; walked on the VM, where the node's name server
-  answered what an agent wrote. Since the same day an agent may be
-  granted **the node itself** (`docs/mcp.md`, "The node is a scope
-  too"), with tools of its own at the node's console and none at an
-  organisation's: it reads the node, and the tools that change it and
-  the rest of a project's are still to build. Migration 0091.
+  could not connect one from a browser. **What was built since is in no
+  release yet** (2026-12-21 and 22): a project's DNS; **the node itself as
+  something an agent can be granted** (`docs/mcp.md`, "The node is a scope
+  too", migration 0091), with thirty-three tools at the node's console and
+  none at an organisation's; and the rest of a project, thirty-four more
+  at every console — a service whole, shared variables, databases, stores
+  and buckets, and what is an owner's. Fifty-three tools at an
+  organisation's console and eighty-six at the node's. Who may connect and
+  where a project may connect are in no tool, and neither is anything
+  that makes a way in. Each part was walked on the two VMs; `deploy_release`
+  and a name answered by two nodes were not.
   Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
   and with Claude Code 2.1.347 as the client (2026-12-19): connecting,
   queries, control, the question before a stop and the token's renewal.

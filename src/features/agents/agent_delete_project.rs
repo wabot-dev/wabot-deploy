@@ -46,27 +46,35 @@ pub async fn run(
             .await
             .map_err(|error| error.to_string())?
             .len();
+        let mut goes = Vec::new();
+        match held.as_slice() {
+            [] => {}
+            [only] => goes.push(format!(
+                "its service {} with its containers, volumes and data",
+                only.slug
+            )),
+            several => goes.push(format!(
+                "its {} services ({}) with their containers, volumes and data",
+                several.len(),
+                several
+                    .iter()
+                    .map(|service| service.slug.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+        match zones {
+            0 => {}
+            1 => goes.push("its DNS zone".to_string()),
+            many => goes.push(format!("its {many} DNS zones")),
+        }
+        goes.push("its shared variables and lists".to_string());
+        goes.push("its push tokens".to_string());
         return Ok(AgentActedResponse::Ask(format!(
-            "Delete the project \"{}\"? Accepting deletes it for good: {}, with their \
-             containers, volumes and data, {}, its shared variables and lists, its push tokens \
-             and what everybody was granted on it.",
+            "Delete the project \"{}\"? Accepting deletes it for good: {} and what everybody \
+             was granted on it.",
             project.slug,
-            match held.len() {
-                0 => "no service".to_string(),
-                1 => format!("its service {}", held[0].slug),
-                many => format!(
-                    "its {many} services ({})",
-                    held.iter()
-                        .map(|service| service.slug.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            },
-            match zones {
-                0 => "no DNS zone".to_string(),
-                1 => "its DNS zone".to_string(),
-                many => format!("its {many} DNS zones"),
-            }
+            goes.join(", ")
         )));
     }
     match node_user::belongs_here(&agent.account) {

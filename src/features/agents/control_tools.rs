@@ -261,7 +261,7 @@ impl ControlTools {
         Ok(self.deployed(asked).await)
     }
 
-    #[tool("Make a new service in a project, with the smallest ceilings and closed to everybody. Its ports, names and who may connect are set by a person in the console. Needs control on the project.")]
+    #[tool("Make a new service in a project, with the smallest ceilings and closed to everybody. add_port gives it ports and names; who may connect to them is set by a person in the console. Needs control on the project.")]
     async fn create_service(&self, args: MakeServiceRequest) -> Result<String, String> {
         let made = agent_create_service::run(
             &self.state.database,

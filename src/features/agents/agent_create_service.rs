@@ -49,8 +49,8 @@ pub async fn run(
     Ok(DeploymentAskedResponse {
         say: format!(
             "Service \"{}\" is made in project \"{}\", with the smallest ceilings and closed to \
-             everybody: who may connect to it, and its ports and names, are set in the console \
-             at {}/projects/{}/services/{}. {}",
+             everybody. add_port gives it ports and names; who may connect to them is set by a \
+             person, at {}/projects/{}/services/{}/settings/access. {}",
             made.service_slug,
             made.project_slug,
             agent.connection.issuer,

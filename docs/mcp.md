@@ -61,6 +61,30 @@ that organisation's people, by their access":
   Asked whether those should stay in the console, he chose this: what
   keeps an agent off a production node is leaving that node closed.
 
+And for the rest of a project, the third part of the same request. The
+first of these was put to him before it was built and he said to go on;
+the other three were decided while building, and are his to overrule:
+
+- **Who may connect, and where a project may connect, stay a person's.**
+  A service's list, a shared list, a registry's list, a bucket made
+  public, the pages that may reach a bucket from a browser, a project's
+  destinations and the nodes it leaves through are set in the console
+  and by no tool. So what an agent adds is reached by whoever a person
+  already let in: a name or a port on a service that lets nobody in
+  reaches nobody, and one on a service that is open **asks that person
+  first**, saying whom it would be open to.
+- **What is an owner's is done by an owner's agent**, where it is neither
+  a way in nor a ceiling: deleting the project, and naming its registry.
+  There is no third level. It takes control held and a person who is an
+  owner, and each asks first.
+- **No tool deletes what a project keeps.** A managed database or a
+  store is not deleted by an agent, nor a project that holds one; a
+  restore makes a copy beside the original; a bucket goes only when it
+  is empty.
+- **A setting does not start what somebody stopped.** Changing a stopped
+  service's ports, volumes, ceilings or command deploys nothing, and the
+  answer says so. The console's own forms queue a deployment there.
+
 ## Three layers
 
 | Layer | Who sets it | What it gives | How long |
@@ -88,8 +112,8 @@ The levels are `ProjectRole`, which is already ordered:
 | Level | Role | |
 |---|---|---|
 | Queries | `Viewer` | reads, and changes nothing |
-| Control | `Deployer` | services and ports: create, deploy, stop, remove |
-| — | `Owner` | never an agent's: the project itself and who is in it |
+| Control | `Deployer` | what somebody who deploys does: services with their names, ports and copies, shared variables, databases and stores |
+| — | `Owner` | no level of its own. An owner's agent that holds control also deletes the project and names its registry, asking first. Who is in it, its tokens and what agents may hold are never an agent's |
 
 ## The node is a scope too
 
@@ -135,21 +159,32 @@ projects.
 
 - services and their copies, releases, events and Stability;
 - logs;
-- configuration: image, command, ports, redirects, names, placement,
-  resources, allowlists, egress, env groups;
+- configuration: image, command, ports, redirects, names and the nodes
+  answering for each, volumes, placement, resources, who a list lets in,
+  where the project may connect, shared groups and lists;
 - env: which variables exist and which group each comes from;
-- databases and stores: engine, size and state;
+- databases: engine, version, name, whether published, who signs its
+  certificate, and what it could be restored to;
+- stores: their buckets, what each holds and may hold, whether it is
+  public, and its keys by name;
 - DNS zones: their records, the name servers a registrar has to list,
   and what it listed when it was last asked.
 
-**Control** adds what a `Deployer` does today. What deletes, or stops
-something running, asks again before it acts.
+**Control** adds what a `Deployer` does. What deletes, stops something
+running or takes a name away asks again before it acts, and so does
+what would open something to people a list already lets in.
 
 **Nothing, at any level:**
 
-- an env value, a database password, a bucket key, a push token;
+- an env value, a database's user and password, a bucket key, a push
+  token;
 - whatever makes a way in: passkeys, devices, links, invitations,
   minting a push token or a bucket key;
+- **who may connect**: a service's list and a project's shared lists, a
+  registry's list, making a bucket public, the pages that may reach one
+  from a browser;
+- **where a project may connect** and the nodes it leaves through;
+- deleting a managed database or a store, or anything in a bucket;
 - a project's members;
 - the machine, for anybody who was not granted the node itself: updates,
   reserves, capabilities, the network, the node's own allowlists, which
@@ -374,6 +409,23 @@ two routers, `routes` for the node's console and `tenant_routes` for an
 organisation's, and the node's tools are a set of their own
 (`node_tools.rs`) that only the first mounts.
 
+**The rest of a project** is three more sets every console mounts:
+`service_tools.rs`, `project_tools.rs` and `data_tools.rs`, with what
+reads in `query_tools.rs` as before. Three things in them are worth
+knowing before adding a fourth:
+
+- `agent_finds_a_service::to_change` is where every change to a service
+  starts, and `let_in` beside it says whom a service's list admits: a
+  use case that would open something to them asks first with that
+  sentence in its question.
+- `agent_owns_a_project` is what stands in front of what only an owner
+  does. It asks for control and then asks the person's own standing,
+  and the use case it guards is the person's own
+  (`node_user_delete_project`), which asks again.
+- `DeploymentAskedResponse::of_a_setting` is the one place that decides
+  whether a changed setting queues a deployment: only for a service
+  somebody wants running.
+
 ## Not solved here
 
 - **Env at rest.** `service.env` and `env_group.env` are JSON in the
@@ -389,8 +441,8 @@ organisation's, and the node's tools are a set of their own
 
 ## What an agent can call
 
-Nineteen tools at every console, every one listed to every caller, and
-thirty-three more at the node's own.
+Fifty-three tools at every console, every one listed to every caller,
+and thirty-three more at the node's own. The first nineteen:
 
 | Tool | Needs | |
 |---|---|---|
@@ -422,6 +474,80 @@ changing is control, and what is the operator's — turning DNS on, the
 names a node answers as, which nodes answer for a zone — is in no tool.
 A zone of another project answers an agent as a domain nobody keeps
 does, as it answers a person.
+
+**The rest of a project** was the third part of what Jorge asked for on
+2026-12-21, built the same day: thirty-four more tools at every
+console. Each that changes something needs control and is written in
+its person's Activity.
+
+A service, whole:
+
+| Tool | | Asks first |
+|---|---|---|
+| `add_port` | a port, with a hostname to answer HTTPS on, a published TCP port of the node, both or neither; its certificate ordered from an authority or signed here | when the service's list already lets somebody in and the port would be reached |
+| `remove_port` | by the id `describe_service` gives it | yes |
+| `add_redirect` | a hostname sent to one of the service's own | |
+| `remove_redirect` | | yes |
+| `add_volume` | a directory kept between deployments, empty to begin with | |
+| `remove_volume` | the files stay on the node until the service is deleted | yes |
+| `set_resources` | memory, CPU and disk; what is left out stays | |
+| `set_command` | entrypoint and command, both at once: a half left out is the image's own | |
+| `set_log_settings` | how much is kept and whether lines are timestamped; deploys nothing | |
+| `set_tracking` | the tag that counts, and whether a push deploys on its own | |
+| `set_env_groups` | the shared groups it takes, by name, as the whole list | |
+| `deploy_release` | one release by its id: the newest, or a rollback | |
+| `revert_variables` | back to a revision `describe_service` lists by the names it set | |
+| `set_copies` | how many, and where the ones it adds go | when it runs fewer |
+| `move_copy` | one copy to a node that agreed to run it | yes |
+| `set_name_nodes` | which public nodes answer for one of its names | when it takes one off |
+
+A project's own:
+
+| Tool | Needs | |
+|---|---|---|
+| `describe_project` | queries | its shared groups with the names each sets, its shared lists, its registry's name and list, where it may connect; never a value |
+| `create_env_group` | control | a shared group of variables |
+| `set_group_variables` | control | values go in and never come out; every running service that takes the group is deployed again |
+| `delete_env_group` | control | asks first; refused while a service takes it |
+| `set_registry_domain` | control, **and an owner** | asks first when it takes a name away |
+| `delete_project` | control, **and an owner** | asks first, saying what goes; **never a project that keeps a managed database or a store** |
+
+What a project keeps:
+
+| Tool | Needs | |
+|---|---|---|
+| `describe_database` | queries | engine, version, name, whether published, who signs its certificate, who its list lets in, and what it could be restored to; **never its user or password** |
+| `list_buckets` | queries | a store's buckets: what each holds and may hold, whether it is public, its keys by name |
+| `describe_stability` | queries | the Stability tab's judgement, a day at a time, in UTC |
+| `create_database` | control | PostgreSQL, MySQL or Valkey, **closed to everybody and not published** |
+| `name_database` | control | asks first when it replaces a name |
+| `publish_database` | control | asks first when its list already lets somebody in, and when taking it back |
+| `set_database_certificate` | control | signed here or ordered from an authority; asks first when that changes |
+| `restore_copy` | control | a database or a store brought back **into a copy beside it** |
+| `create_store` | control | closed to everybody |
+| `create_bucket` | control | private, and with no key |
+| `set_bucket_limits` | control | the most it may hold and how long it keeps things; a shorter life asks first |
+| `delete_bucket` | control | asks first; the store refuses one that holds anything |
+
+**A setting is deployed if the service is running**, and a stopped one
+takes it when somebody starts it. `set_image`, `set_variables`,
+`revert_variables`, `deploy_service` and `deploy_release` deploy
+whatever its state, because deploying is what each says it does.
+
+**A blank is a thing left out.** The framework reads an empty string in
+an optional argument as nothing said, because that is what a model
+means by one, so "none" is never spelled empty: a disk ceiling is lifted
+with `none`, a log budget goes back with `default`, any tag is `*`, and
+a command half is the image's own when it is left out.
+
+In the console and in no tool, of a project's: who may connect (a
+service's list, the shared lists, the registry's list, a bucket made
+public, the pages that may reach a bucket from a browser); where it may
+connect and the nodes it leaves through; who is in it and its push
+tokens; a bucket's keys; a database's user and password, which a person
+reads there; a certificate read from files; a database or a store with
+an image of somebody's own; deleting a managed database, a store or a
+project that holds one; and what agents may hold on it.
 
 At the node's own console only:
 
@@ -471,20 +597,6 @@ token to join a node, inviting an organisation's owner, people and their
 roles, sign-in links), the credentials of a bucket backups go to,
 whether databases keep their write-ahead log, where the node's
 certificate comes from, and taking back an enrolment.
-
-**Complete administration is being built in three parts**, asked for by
-Jorge on 2026-12-21. The first is the node as something an agent can be
-granted and the two sets of tools; the second, above, is the node read
-and changed. Still to come:
-- **A project, whole**: what a deployer and an owner do that no tool
-  does yet — ports, names, redirects, volumes, placement, resources,
-  who may connect, where it may connect, shared variables and lists,
-  databases, stores and buckets, restores, and deleting the project.
-
-Not there yet, and done in the console: ports, names, redirects,
-volumes, placement, resources, allowlists, egress, shared env groups and
-allowlists, databases, stores and buckets, backups and restores, push
-tokens, and anything a project's owner does.
 
 ## Phases
 
@@ -610,7 +722,9 @@ Capabilities › Agents, `request_node_access`, the four tools that read
 it, and the two routers. The eighteen tools that change its settings,
 its network and its organisations followed the same day, and then its
 DNS, its releases, its backups and making a project: thirty-three in
-all. The rest of a project's are not built.
+all. The rest of a project's followed on 2026-12-22: thirty-four more at
+every console, and with them the page that approves a request says what
+control reaches in the agent of the person answering.
 
 Walked on the VM the same day. The migration ran over the seven grants
 earlier walks had left, and each kept its project. With the node closed,
@@ -639,6 +753,59 @@ the agent answered it as one that does not exist until an owner opens
 it; a name taken away from the node and a release to install each asked
 first.
 
+**The rest of a project was walked on the two VMs on 2026-12-22**, in a
+project made for it, every refusal and every question read as the
+client received it.
+
+- A service of 128 MB was refused on a node with 66 MB left to promise,
+  in the sentence its person would have read; with room made, it was
+  made, and each setting that followed was checked on the machine and
+  not on the answer: the command in what the container printed, the
+  ceiling in its cgroup's `memory.max`, the volume's directory on disk,
+  the log's writer in the process table, and its variables in the
+  running process's environment, where the one a revert took away was
+  gone.
+- **A port published and a name given by the agent answered the machine
+  itself and nobody else**: the other node got no answer on the port and
+  403 on the name, because the service's list was empty and nothing here
+  writes to it. A redirect answered 301, and 404 once removed after the
+  question.
+- A copy that keeps a volume would not move; once the volume was taken
+  off, after the question, it moved to the other node, the name went on
+  answering from there, and it came back.
+- A shared group was made, taken by the service and written, with a
+  deployment queued for it, and no value was in any answer or in
+  Activity.
+- PostgreSQL at 64 MB was refused with the reason about `initdb`; at
+  128 MB it was made, closed to everybody. Published, its port was shut
+  to the other node and open to the machine. A new name asked first,
+  naming the one it replaced.
+- **A backup was taken and the database restored into a copy beside
+  it**, which started; before the backup, the restore was refused with
+  the sentence about there being none.
+- A store was made and started Garage on the 512 MB VM; a bucket was
+  made, given a size, given a life of 30 days after the question, and
+  deleted after the question, each answered by the running store.
+- The registry was given a name of its own and lost it after the
+  question. `delete_project` was refused while the project kept two
+  databases and a store; with those deleted by a person in the console,
+  it asked, said what would go, and the project went, its name answering
+  404.
+
+Not walked there: `deploy_release`, because the service had no release
+of its own without a push; a second node answering for a name, because
+the VM's names resolve to one; a stranger's address at a project's
+registry, because a node of the network is always let in there; and a
+certificate ordered from an authority, which is never a VM's to try.
+Their refusals were read; the first is tested.
+
+One thing it found was fixed before this was written: `move_copy` put
+its question to the person and only then learned the copy keeps a
+volume. It refuses before it asks now, which a test holds and the VM,
+still on the build before, was not asked again. The same walk is why a
+restore's answer says when its backup was taken and not the path it is
+kept at on the node's disk.
+
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a
 public name. Each page was read as text.
@@ -648,6 +815,22 @@ connected.
 
 Known and left:
 
+- **A database, a store and a restored copy are not asked of the node's
+  room or of the organisation's quota when they are made**, by a
+  person's form or by an agent: only a plain service is
+  (`node_user_create_service`), and `Deployer::room_to_start` asks only
+  of one that was stopped. On the VM, with 2 MB left to promise, a
+  Valkey of 64 MB, a restored PostgreSQL of 128 MB and a store of 256 MB
+  were each made and started. So an agent holding control on one project
+  can promise memory the node does not have, and what then decides which
+  container dies is the kernel's guard, for every project on the
+  machine. It is the console's own gap and it reaches further through
+  an agent. The cure is the two questions `create_service` asks, in the
+  use cases that make a database and a store and in the two restores.
+- A copy taken away by running fewer leaves its volume's directory on
+  the node, and deleting the service or the project afterwards leaves it
+  too: `walk-three.web.2` was there after the project had gone, and
+  `doctor` listed it as an orphan. The console does the same.
 - **A node with no way out to the internet cannot be connected to by
   Claude Code.** It names itself by a URL at `claude.ai`, and a document
   the node cannot fetch vouches for nobody: the person is told the agent

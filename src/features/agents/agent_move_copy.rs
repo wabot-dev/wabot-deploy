@@ -6,10 +6,15 @@ use crate::features::agents::move_copy_request::MoveCopyRequest;
 use crate::features::agents::{agent_finds_a_candidate, agent_finds_a_service};
 use crate::features::services::set_service_placement_command::{On, SetServicePlacement};
 use crate::infra::deploy::Deployer;
-use crate::infra::repositories::replicas;
+use crate::infra::repositories::{databases, replicas};
 
 /// One copy to another node, asked first: it is stopped where it runs
 /// and started there, and for a moment the service has one copy fewer.
+///
+/// What the placement command would refuse is refused here before the
+/// question, in the three cases a person meets: on the VM the question
+/// came first and the refusal after the yes, which is asking somebody
+/// to agree to nothing.
 pub async fn run(
     database: &SqliteDatabase,
     deployer: &Deployer,
@@ -43,6 +48,30 @@ pub async fn run(
     if to.as_deref() == copy.node_id.as_deref() {
         return Err(format!(
             "Copy #{} of \"{}\" runs on {there} already.",
+            copy.slot, service.slug
+        ));
+    }
+    if deployer.keeps_volumes(&service).await {
+        return Err(format!(
+            "\"{}\" keeps a volume, which stays on the node each copy runs on: nothing carries \
+             it to another, so its copies are not moved.",
+            service.slug
+        ));
+    }
+    if service.kind.is_store() {
+        return Err(format!(
+            "\"{}\" is a store, which stays on the node it was made on: its objects are a \
+             directory there.",
+            service.slug
+        ));
+    }
+    let primary = databases::of_service(database, &service.id)
+        .await
+        .map_err(|error| error.to_string())?
+        .is_some_and(|row| row.primary_slot == copy.slot);
+    if primary {
+        return Err(format!(
+            "Copy #{} of \"{}\" is its primary, which stays on the node it was made on.",
             copy.slot, service.slug
         ));
     }

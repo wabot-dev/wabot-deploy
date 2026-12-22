@@ -21,10 +21,16 @@ fn typed(days: Option<u32>) -> String {
     days.map(|days| days.to_string()).unwrap_or_default()
 }
 
+fn span(days: u32) -> String {
+    match days {
+        1 => "1 day".to_string(),
+        days => format!("{days} days"),
+    }
+}
+
 fn kept(days: Option<u32>) -> String {
     match days {
-        Some(1) => "1 day".to_string(),
-        Some(days) => format!("{days} days"),
+        Some(days) => format!("for {}", span(days)),
         None => "for ever".to_string(),
     }
 }
@@ -63,7 +69,7 @@ pub async fn run(
             bucket.name.as_str(),
             service.slug,
             project.slug,
-            kept(expire),
+            expire.map(span).unwrap_or_default(),
             kept(bucket.expire_days)
         )));
     }
