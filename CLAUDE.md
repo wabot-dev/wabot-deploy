@@ -661,7 +661,9 @@ happened:
   copy that keeps one. Such a copy is never moved, by the form or by a
   drain, because nothing carries its data to another node; its backup is
   that node's own. Deleting the service leaves the far copy's directory
-  there as an orphan `doctor` reports. Not yet run between two machines.
+  there as an orphan `doctor` reports; on its own node a deletion takes
+  every directory named for it, the ones of copies it no longer has
+  included (`volumes::kept_for`). Not yet run between two machines.
 - Disk is not enforced — a container's writable layer and its volumes
   can fill the machine's filesystem.
 - A service made before every one was born with a ceiling keeps no CPU
@@ -782,7 +784,10 @@ sized to the node, because Jorge found 256 MB too much; a POST that never
 saw the form gets the same, an emptied field is refused. Databases and
 stores are born with their size and ½ core. Creating is a promise like any
 other: refused when the memory does not fit the node the first copy goes
-on, or the organisation's quota. A service from before that has no memory
+on, or the organisation's quota. **Whatever makes a service asks
+`Deployer::room_to_make`** — until 2026-12-22 only the form for a plain
+one asked, and a database, a store and a copy restored beside either were
+made past a full node (`docs/architecture.md` §10.24). A service from before that has no memory
 ceiling is given one at boot, before `reconcile`, from what its copies
 used — the smallest rung at or over half again their `memory.peak`, never
 under 128 MB — written into the running container's own cgroup without a

@@ -1224,3 +1224,45 @@ el principio de la ventana puede haberse enviado a otro sitio, donde esta
 pasada no lo ve. Lo de antes se borra, nunca dejando un hueco. Y cada
 archivo se mide contra el backup conservado más antiguo que lo nombra, no
 solo contra el más antiguo de todos.
+
+### 10.24 Crear es una promesa, lo cree quien lo cree
+
+10.18 dice que crear es una promesa como cualquier otra, y solo era
+verdad de un servicio normal. Las dos preguntas —la cuota de la
+organización y el sitio en el nodo donde va la primera copia— estaban en
+el caso de uso detrás del formulario de servicios y en ningún otro
+sitio, así que una base de datos, un store y la copia que deja una
+restauración nacían sin que nadie preguntara. En el nodo de la VM, con
+2 MB por prometer, se crearon y arrancaron un Valkey de 64 MB, un
+PostgreSQL de 128 MB restaurado junto a su original y un store de 256 MB
+(2026-12-22). Apareció recorriendo las herramientas de los agentes, y
+con un agente llegaba más lejos: quien controla un proyecto prometía la
+memoria de todos los demás, y lo que decide entonces qué contenedor
+muere es el kernel.
+
+Ahora la pregunta es una, `Deployer::room_to_make`, con el techo con
+que nace la cosa. La hace todo lo que crea un servicio: los casos de uso
+de un servicio normal y de una base de datos, la orden que crea un
+store —que es también la que usa su restauración— y la orden que
+restaura una base de datos, antes de buscar el respaldo. Un store
+pregunta además por su disco, que la cuota de la organización cuenta
+aunque nada lo haga cumplir. La mitad de la cuota es
+`quotas::admits_a_new_one`: un servicio que no existe todavía no tiene
+nada que descontar, y fabricar uno solo para poder preguntar era lo que
+hacía que solo preguntara quien ya lo tenía a mano.
+
+No lo pregunta `wabot-deploy restore`, en la terminal: es de quien
+opera la máquina, y la copia que crea arranca con el despliegue que esa
+persona lanza después.
+
+El mismo recorrido dejó `volumes/walk-three.web.2` en el disco después
+de borrar su proyecto. Una copia que se quita al pedir menos conserva lo
+que guardó —`forget_replica` lo dice y es a propósito: nadie confirmó
+borrar datos— pero su fila se va, y el borrado del servicio descartaba
+solo lo que las filas nombraban. El siguiente servicio con ese nombre que
+pidiera una segunda copia habría arrancado sobre los datos de otro.
+`discard_storage` lee ahora el disco además de las filas
+(`volumes::kept_for`), con `replica::slot_named` como la lectura de
+`container_id_for`, hecha preguntándole a ella. La copia de otro nodo
+sigue como estaba: ese nodo no sabe distinguir un borrado de un cambio
+de sitio, y su directorio se queda.

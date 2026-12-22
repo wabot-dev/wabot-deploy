@@ -815,22 +815,15 @@ connected.
 
 Known and left:
 
-- **A database, a store and a restored copy are not asked of the node's
-  room or of the organisation's quota when they are made**, by a
-  person's form or by an agent: only a plain service is
-  (`node_user_create_service`), and `Deployer::room_to_start` asks only
-  of one that was stopped. On the VM, with 2 MB left to promise, a
-  Valkey of 64 MB, a restored PostgreSQL of 128 MB and a store of 256 MB
-  were each made and started. So an agent holding control on one project
-  can promise memory the node does not have, and what then decides which
-  container dies is the kernel's guard, for every project on the
-  machine. It is the console's own gap and it reaches further through
-  an agent. The cure is the two questions `create_service` asks, in the
-  use cases that make a database and a store and in the two restores.
-- A copy taken away by running fewer leaves its volume's directory on
-  the node, and deleting the service or the project afterwards leaves it
-  too: `walk-three.web.2` was there after the project had gone, and
-  `doctor` listed it as an orphan. The console does the same.
+- A copy taken away by running fewer keeps what it stored on the node
+  it ran on, which the question says, and `doctor` lists that directory
+  as an orphan until the service is deleted. Deleting the service or its
+  project takes it now, on the service's own node; a copy on another
+  node leaves its directory there, as it did (`CLAUDE.md`, "Things that
+  are still open").
+- `wabot-deploy restore`, at the node's terminal, does not ask the
+  node's room or a quota: the copy it makes is started by the deployment
+  whoever is at the terminal runs next.
 - **A node with no way out to the internet cannot be connected to by
   Claude Code.** It names itself by a URL at `claude.ai`, and a document
   the node cannot fetch vouches for nobody: the person is told the agent
