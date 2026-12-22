@@ -54,7 +54,7 @@ fn choices() -> [(&'static str, Option<AgentLevel>, &'static str, &'static str);
             "control",
             Some(AgentLevel::Control),
             t("Control"),
-            t("An agent may also deploy and change its services. Whoever controls what runs can read its secrets."),
+            t("An agent may also change what it holds, and an owner's may delete it. Whoever controls what runs can read its secrets."),
         ),
     ]
 }

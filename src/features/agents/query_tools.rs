@@ -6,6 +6,7 @@ use std::sync::Arc;
 use wabot::prelude::*;
 
 use crate::domain::entities::agent::Agent;
+use crate::features::agents::project_described_response::ProjectDescribedResponse;
 use crate::features::agents::project_named_request::ProjectNamedRequest;
 use crate::features::agents::read_service_logs_request::ReadServiceLogsRequest;
 use crate::features::agents::service_described_response::ServiceDescribedResponse;
@@ -16,8 +17,8 @@ use crate::features::agents::zone_described_response::ZoneDescribedResponse;
 use crate::features::agents::zone_named_request::ZoneNamedRequest;
 use crate::features::agents::zones_listed_response::ZonesListedResponse;
 use crate::features::agents::{
-    agent_describe_service, agent_describe_zone, agent_list_services, agent_list_zones,
-    agent_read_service_logs,
+    agent_describe_project, agent_describe_service, agent_describe_zone, agent_list_services,
+    agent_list_zones, agent_read_service_logs,
 };
 use crate::shell::state::ConsoleState;
 
@@ -57,6 +58,14 @@ impl QueryTools {
             &args,
         )
         .await
+    }
+
+    #[tool("Describe what a project holds beside its services: its shared groups of variables with the names each sets (never a value) and the services taking them, its shared lists of who may connect, the name and list of its registry, and where its containers may connect. Needs queries on the project.")]
+    async fn describe_project(
+        &self,
+        args: ProjectNamedRequest,
+    ) -> Result<ProjectDescribedResponse, String> {
+        agent_describe_project::run(&self.state.database, &self.agent, &args).await
     }
 
     #[tool("List the DNS zones of a project: the domains these name servers answer for, how many records each has, and the name servers a domain's registrar has to list. Needs queries on the project.")]

@@ -93,11 +93,23 @@ impl AgentUiController {
             Some(_) => verify_prompt(&self.state, &self.auth, &self.asked.host).await,
             None => None,
         };
+        let owns = match asked
+            .as_ref()
+            .and_then(|shown| shown.grant.project_id.as_deref())
+        {
+            Some(project_id) => {
+                crate::infra::repositories::access::of(database, &account, project_id)
+                    .await?
+                    .may_administer()
+            }
+            None => false,
+        };
 
         layout::head("Your account");
         let page = AccessPage {
             asked: asked.as_ref(),
             most,
+            owns,
             verify: verify.as_ref(),
             error: query.error.as_deref(),
         };

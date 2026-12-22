@@ -10,7 +10,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Add person", "Añadir persona"),
     ("Addresses several services let in. Each service chooses its lists under Who may connect.", "Direcciones que varios servicios dejan entrar. Cada servicio elige sus listas en Quién puede conectarse."),
     ("Administered from the node that sent it.", "Se administra desde el nodo que lo envió."),
-    ("An agent may also deploy and change its services. Whoever controls what runs can read its secrets.", "Un agente también puede desplegar y cambiar sus servicios. Quien controla lo que corre puede leer sus secretos."),
+    ("An agent may also change what it holds, and an owner's may delete it. Whoever controls what runs can read its secrets.", "Un agente también puede cambiar lo que tiene, y el de un dueño borrarlo. Quien controla lo que corre puede leer sus secretos."),
     ("An agent may read it: services, settings, logs. Never the value of a variable.", "Un agente puede leerlo: servicios, ajustes, logs. Nunca el valor de una variable."),
     ("An owner of this project decides it.", "Lo decide un propietario de este proyecto."),
     ("Asked for by its containers here, and not on the list.", "Los pidieron sus contenedores aquí, y no están en la lista."),

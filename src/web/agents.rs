@@ -29,6 +29,7 @@ use crate::features::agents::access_tools::AccessTools;
 use crate::features::agents::control_tools::ControlTools;
 use crate::features::agents::node_control_tools::NodeControlTools;
 use crate::features::agents::node_tools::NodeTools;
+use crate::features::agents::project_tools::ProjectTools;
 use crate::features::agents::query_tools::QueryTools;
 use crate::features::agents::service_tools::ServiceTools;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub fn register(container: &Container) {
         QueryTools,
         ControlTools,
         ServiceTools,
+        ProjectTools,
         NodeTools,
         NodeControlTools
     );
@@ -86,7 +88,8 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tools(AccessTools::register_tools(container))
         .tools(QueryTools::register_tools(container))
         .tools(ControlTools::register_tools(container))
-        .tools(ServiceTools::register_tools(container));
+        .tools(ServiceTools::register_tools(container))
+        .tools(ProjectTools::register_tools(container));
     if the_nodes_own {
         server = server
             .tools(NodeTools::register_tools(container))
@@ -130,6 +133,10 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tool_options("remove_redirect", ToolOptions::new().destructive(true))
         .tool_options("remove_volume", ToolOptions::new().destructive(true))
         .tool_options("move_copy", ToolOptions::new().destructive(true))
+        .tool_options("describe_project", read())
+        .tool_options("delete_env_group", ToolOptions::new().destructive(true))
+        .tool_options("set_registry_domain", ToolOptions::new().destructive(true))
+        .tool_options("delete_project", ToolOptions::new().destructive(true))
         .authorization(Arc::new(Bearer {
             state: state.clone(),
         }));
@@ -2155,7 +2162,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 68, "{tools:#?}");
+        assert_eq!(tools.len(), 74, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2163,6 +2170,7 @@ mod tests {
             "read_logs",
             "list_zones",
             "describe_zone",
+            "describe_project",
             "describe_node",
             "list_nodes",
             "list_organisations",
@@ -2186,6 +2194,9 @@ mod tests {
             "remove_redirect",
             "remove_volume",
             "move_copy",
+            "delete_env_group",
+            "set_registry_domain",
+            "delete_project",
             "drain_node",
             "forget_node",
             "delete_organisation",
@@ -2227,7 +2238,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 35, "{there:?}");
+        assert_eq!(there.len(), 41, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -4109,6 +4120,483 @@ mod tests {
             );
         }
         assert_eq!(everything_about(&world).await, before);
+    }
+
+    /// Every tool that changes what a project holds beside its services.
+    fn every_change_to_a_project() -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "create_env_group",
+                json!({ "project": "shop", "name": "mail", "set": ["SMTP_HOST=mail.example"] }),
+            ),
+            (
+                "set_group_variables",
+                json!({ "project": "shop", "group": "shared", "set": ["A=1"] }),
+            ),
+            (
+                "delete_env_group",
+                json!({ "project": "shop", "group": "shared" }),
+            ),
+            ("set_registry_domain", json!({ "project": "shop" })),
+            ("delete_project", json!({ "project": "shop" })),
+        ]
+    }
+
+    /// A shared group its person made in the console, holding one secret.
+    async fn shared_group(world: &World, project: &crate::domain::entities::project::Project) {
+        crate::infra::repositories::env_groups::create(
+            &world.console.database,
+            &project.id,
+            "shared",
+            &[("SMTP_PASSWORD".to_string(), "p-very-secret".to_string())]
+                .into_iter()
+                .collect(),
+        )
+        .await
+        .expect("a group");
+    }
+
+    /// What a project holds beside its services, as its rows read now.
+    async fn everything_in(
+        world: &World,
+        project: &crate::domain::entities::project::Project,
+    ) -> String {
+        use crate::infra::repositories::env_groups;
+        let database = &world.console.database;
+        format!(
+            "{:?} {:?} {:?}",
+            projects::find(database, &project.id).await.expect("read"),
+            projects::registry_domain(database, &project.id)
+                .await
+                .expect("read"),
+            env_groups::of_project(database, &project.id)
+                .await
+                .expect("read"),
+        )
+    }
+
+    #[tokio::test]
+    async fn queries_and_a_closed_project_change_nothing_of_a_project() {
+        let world = world().await;
+        let project = world.project(None).await;
+        shared_group(&world, &project).await;
+        projects::set_registry_domain(
+            &world.console.database,
+            &project.id,
+            Some("registry.shop.example"),
+        )
+        .await
+        .expect("a name");
+        let before = everything_in(&world, &project).await;
+
+        for (tool, arguments) in every_change_to_a_project() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+            assert!(
+                refused
+                    .text()
+                    .contains("No project \"shop\" is open to you"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_in(&world, &project).await, before);
+
+        projects::set_agents_ceiling(
+            &world.console.database,
+            &project.id,
+            Some(AgentLevel::Control),
+        )
+        .await
+        .expect("opened");
+        world.granted("queries").await;
+        for (tool, arguments) in every_change_to_a_project() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool} was done or asked on queries: {}",
+                refused.text()
+            );
+            assert!(
+                refused.text().contains("control"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_in(&world, &project).await, before);
+    }
+
+    #[tokio::test]
+    async fn an_agent_holding_queries_reads_what_a_project_holds_and_no_value_of_it() {
+        use crate::domain::values::allowlist::Allowlist;
+        use crate::infra::repositories::allowlist_sets;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Queries)).await;
+        shared_group(&world, &project).await;
+        let database = &world.console.database;
+        allowlist_sets::create(
+            database,
+            &project.id,
+            "office",
+            &Allowlist::parse("203.0.113.0/24 the office").expect("a list"),
+        )
+        .await
+        .expect("a shared list");
+        projects::set_registry_domain(database, &project.id, Some("registry.shop.example"))
+            .await
+            .expect("a name");
+
+        let unheld = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await;
+        assert!(unheld.is_error, "{}", unheld.text());
+        assert!(
+            unheld.text().contains("request_access"),
+            "{}",
+            unheld.text()
+        );
+
+        world.granted("queries").await;
+        let described = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await;
+        assert!(!described.is_error, "{}", described.text());
+        assert!(
+            !described.text().contains("p-very-secret"),
+            "{}",
+            described.text()
+        );
+        let answer = described.json();
+        assert_eq!(answer["registry"], json!("registry.shop.example"));
+        assert_eq!(answer["groups"][0]["name"], json!("shared"));
+        assert_eq!(answer["groups"][0]["variables"], json!(["SMTP_PASSWORD"]));
+        assert_eq!(answer["lists"][0]["name"], json!("office"));
+        assert_eq!(answer["lists"][0]["lets_in"], json!(["203.0.113.0/24"]));
+        assert_eq!(answer["may_connect_to"], json!(["0.0.0.0/0"]));
+        assert!(answer["in_the_console"]
+            .as_str()
+            .expect("a sentence")
+            .contains("/projects/shop/settings"));
+    }
+
+    #[tokio::test]
+    async fn what_a_shared_group_holds_goes_in_and_never_comes_out() {
+        use crate::infra::repositories::env_groups;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let held = || async {
+            env_groups::find(database, &project.id, "mail")
+                .await
+                .expect("read")
+        };
+
+        let said = done(
+            &world,
+            "create_env_group",
+            json!({ "project": "shop", "name": "Mail", "set": ["SMTP_PASSWORD=p-very-secret"] }),
+        )
+        .await;
+        assert!(
+            said.contains("SMTP_PASSWORD") && !said.contains("p-very-secret"),
+            "{said}"
+        );
+        assert_eq!(
+            held()
+                .await
+                .expect("the group")
+                .env
+                .get("SMTP_PASSWORD")
+                .map(String::as_str),
+            Some("p-very-secret")
+        );
+
+        let said = done(
+            &world,
+            "set_group_variables",
+            json!({ "project": "shop", "group": "mail", "set": ["SMTP_HOST=h-very-secret"] }),
+        )
+        .await;
+        assert!(said.contains("nothing was deployed"), "{said}");
+        done(
+            &world,
+            "set_env_groups",
+            json!({ "project": "shop", "service": "api", "groups": ["mail"] }),
+        )
+        .await;
+        let said = done(
+            &world,
+            "set_group_variables",
+            json!({ "project": "shop", "group": "mail", "set": ["SMTP_USER=u-very-secret"], "unset": ["SMTP_HOST"] }),
+        )
+        .await;
+        assert!(
+            said.contains("api") && !said.contains("very-secret"),
+            "{said}"
+        );
+        let env = held().await.expect("the group").env;
+        assert_eq!(
+            env.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec!["SMTP_PASSWORD", "SMTP_USER"]
+        );
+        let unknown = world
+            .call(
+                "set_group_variables",
+                json!({ "project": "shop", "group": "nothing", "set": ["A=1"] }),
+            )
+            .await;
+        assert!(unknown.is_error, "{}", unknown.text());
+
+        for reads in [
+            ("describe_project", json!({ "project": "shop" })),
+            (
+                "describe_service",
+                json!({ "project": "shop", "service": "api" }),
+            ),
+        ] {
+            let read = world.call(reads.0, reads.1).await;
+            assert!(!read.text().contains("very-secret"), "{}", read.text());
+            assert!(read.text().contains("SMTP_USER"), "{}", read.text());
+        }
+
+        let taken = world
+            .call(
+                "delete_env_group",
+                json!({ "project": "shop", "group": "mail" }),
+            )
+            .await;
+        assert!(taken.is_error && !taken.input_required, "{}", taken.text());
+        assert!(taken.text().contains("api"), "{}", taken.text());
+        done(
+            &world,
+            "set_env_groups",
+            json!({ "project": "shop", "service": "api", "groups": [] }),
+        )
+        .await;
+
+        let arguments = json!({ "project": "shop", "group": "mail" });
+        let asked = world.call("delete_env_group", arguments.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("2 variables"));
+        let declined = world
+            .agent
+            .answer_tool("delete_env_group", arguments.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(held().await.is_some());
+        agreed(&world, "delete_env_group", arguments).await;
+        assert!(held().await.is_none());
+
+        let activity = page(&world.console, "/account/activity", &world.cookie)
+            .await
+            .body;
+        assert!(!activity.contains("very-secret"));
+        for said in [
+            "Claude Code · made the shared group Mail in shop",
+            "Claude Code · changed the shared group mail in shop: set SMTP_USER; removed SMTP_HOST",
+            "Claude Code · deleted the shared group mail in shop",
+        ] {
+            assert!(activity.contains(said), "no {said:?} in {activity}");
+        }
+    }
+
+    /// The operator stops being an administrator and becomes somebody
+    /// who deploys in the project: what their agent holds is still
+    /// control, and it is no owner's.
+    async fn demoted_to_deployer(
+        world: &World,
+        project: &crate::domain::entities::project::Project,
+    ) {
+        use crate::domain::values::roles::{NodeRole, ProjectRole};
+        let database = &world.console.database;
+        world.console.joined_as(&world.cookie, "ana").await;
+        let people = crate::infra::accounts::all(database)
+            .await
+            .expect("accounts");
+        let id = |name: &str| {
+            people
+                .iter()
+                .find(|account| account.username == name)
+                .expect("somebody")
+                .id
+                .clone()
+        };
+        crate::infra::accounts::set_role(database, &id("ana"), NodeRole::Admin)
+            .await
+            .expect("another administrator");
+        crate::infra::accounts::set_role(database, &id("jorge"), NodeRole::Member)
+            .await
+            .expect("no longer one");
+        crate::infra::repositories::access::grant(
+            database,
+            &id("jorge"),
+            &project.id,
+            ProjectRole::Deployer,
+        )
+        .await
+        .expect("a deployer");
+    }
+
+    /// **There is no third level.** What is a project's owner's is done
+    /// by an agent holding control whose person is an owner, asked
+    /// first; and an agent of somebody who deploys is told it is not
+    /// theirs, with nobody asked.
+    #[tokio::test]
+    async fn what_is_an_owners_is_done_only_by_an_owners_agent_and_only_after_asking() {
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        projects::set_registry_domain(database, &project.id, Some("registry.shop.example"))
+            .await
+            .expect("a name");
+        let exists = || async {
+            projects::find(database, &project.id)
+                .await
+                .expect("read")
+                .is_some()
+        };
+        let registry = || async {
+            projects::registry_domain(database, &project.id)
+                .await
+                .expect("read")
+        };
+
+        let asked = world
+            .call("set_registry_domain", json!({ "project": "shop" }))
+            .await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("registry.shop.example"));
+        let declined = world
+            .agent
+            .answer_tool(
+                "set_registry_domain",
+                json!({ "project": "shop" }),
+                &asked,
+                "decline",
+            )
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(registry().await.is_some());
+
+        let asked = world
+            .call("delete_project", json!({ "project": "shop" }))
+            .await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(
+            asked.questions()[0].1.contains("api"),
+            "{:?}",
+            asked.questions()
+        );
+        let declined = world
+            .agent
+            .answer_tool(
+                "delete_project",
+                json!({ "project": "shop" }),
+                &asked,
+                "decline",
+            )
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(exists().await);
+
+        demoted_to_deployer(&world, &project).await;
+        let still = world
+            .call(
+                "deploy_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await;
+        assert!(!still.is_error, "it still holds control: {}", still.text());
+        for tool in ["set_registry_domain", "delete_project"] {
+            let refused = world.call(tool, json!({ "project": "shop" })).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+            assert!(
+                refused.text().contains("owner"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert!(exists().await && registry().await.is_some());
+    }
+
+    /// One word and two things to agree to: the page says which, for the
+    /// person in front of it.
+    #[tokio::test]
+    async fn approving_control_says_what_it_reaches_in_the_agent_of_whoever_answers() {
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        let (grant, _) = world.asks("control").await;
+        let path = format!("/account/agents/requests/{grant}");
+        let body = page(&world.console, &path, &world.cookie).await.body;
+        assert!(body.contains("and may delete it"), "{body}");
+
+        demoted_to_deployer(&world, &project).await;
+        let body = page(&world.console, &path, &world.cookie).await.body;
+        assert!(
+            body.contains("deploys and changes what the project holds"),
+            "{body}"
+        );
+        assert!(!body.contains("may delete it"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_owners_agent_deletes_a_project_once_its_person_said_so_and_never_its_data() {
+        use crate::domain::entities::service::Kind;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        projects::set_registry_domain(database, &project.id, Some("registry.shop.example"))
+            .await
+            .expect("a name");
+
+        agreed(&world, "set_registry_domain", json!({ "project": "shop" })).await;
+        assert_eq!(
+            projects::registry_domain(database, &project.id)
+                .await
+                .expect("read"),
+            None
+        );
+
+        let service = api(&world).await;
+        services::set_kind(database, &service.id, Kind::Postgres)
+            .await
+            .expect("a database");
+        let kept = world
+            .call("delete_project", json!({ "project": "shop" }))
+            .await;
+        assert!(kept.is_error && !kept.input_required, "{}", kept.text());
+        assert!(kept.text().contains("api"), "{}", kept.text());
+        assert!(projects::find(database, &project.id)
+            .await
+            .expect("read")
+            .is_some());
+
+        services::set_kind(database, &service.id, Kind::Container)
+            .await
+            .expect("a container again");
+        agreed(&world, "delete_project", json!({ "project": "shop" })).await;
+        assert!(projects::find(database, &project.id)
+            .await
+            .expect("read")
+            .is_none());
+        assert!(services::all(database, None)
+            .await
+            .expect("read")
+            .is_empty());
     }
 
     async fn this_node(world: &World) -> String {

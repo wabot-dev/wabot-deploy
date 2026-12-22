@@ -1,0 +1,207 @@
+//! What a project holds beside its services: the variables its services
+//! share, where its images are pushed, and the project itself.
+//!
+//! **The last two are its owner's**, so they are done by an agent
+//! holding control whose person is an owner there, each after asking.
+//! Who is in the project, its push tokens, who may reach its registry,
+//! where it may connect and what agents may hold on it are in no tool.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use wabot::prelude::*;
+use wabot_feature_mcp::McpRequestContext;
+
+use crate::domain::entities::agent::Agent;
+use crate::features::agents::control_tools::{after_asking, deployed, recorded};
+use crate::features::agents::group_named_request::GroupNamedRequest;
+use crate::features::agents::make_env_group_request::MakeEnvGroupRequest;
+use crate::features::agents::project_named_request::ProjectNamedRequest;
+use crate::features::agents::set_group_variables_request::SetGroupVariablesRequest;
+use crate::features::agents::set_registry_name_request::SetRegistryNameRequest;
+use crate::features::agents::{
+    agent_create_env_group, agent_delete_env_group, agent_delete_project,
+    agent_set_group_variables, agent_set_registry_domain,
+};
+use crate::shell::auth::parse_env;
+use crate::shell::state::ConsoleState;
+
+/// A group as an agent makes one: lines, as a service's variables are.
+#[derive(Debug, Deserialize, Serialize, Validate)]
+pub struct MakeGroupArgs {
+    #[description("The project's slug, as whoami lists it.")]
+    #[min_length(1)]
+    pub project: String,
+    #[description("What the group is called, such as mail. Letters, digits and dashes.")]
+    #[min_length(1)]
+    #[max_length(60)]
+    pub name: String,
+    #[description("Variables it starts with, each as one KEY=value string. A value you were not given is not yours to invent: a person types it in the console.")]
+    pub set: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Validate)]
+pub struct SetGroupVariablesArgs {
+    #[description("The project's slug, as whoami lists it.")]
+    #[min_length(1)]
+    pub project: String,
+    #[description("The shared group's name, as describe_project gives it.")]
+    #[min_length(1)]
+    #[max_length(60)]
+    pub group: String,
+    #[description("Variables to set, each as one KEY=value string.")]
+    pub set: Option<Vec<String>>,
+    #[description("Names of variables to remove.")]
+    pub unset: Option<Vec<String>>,
+}
+
+#[injectable]
+pub struct ProjectTools {
+    state: Arc<ConsoleState>,
+    agent: Arc<Agent>,
+    request: Arc<McpRequestContext>,
+}
+
+impl ProjectTools {
+    async fn said(&self, what: String, said: Option<String>) -> Result<String, String> {
+        match said {
+            Some(said) => {
+                recorded(&self.state, &self.agent, what).await;
+                Ok(said)
+            }
+            None => Ok(String::new()),
+        }
+    }
+}
+
+#[tools]
+impl ProjectTools {
+    #[tool("Make a shared group of variables in a project, for several services to take. Values go in and never come out. Needs control on the project.")]
+    async fn create_env_group(&self, args: MakeGroupArgs) -> Result<String, String> {
+        let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
+        let asked = MakeEnvGroupRequest {
+            project: args.project.clone(),
+            name: args.name.clone(),
+            set,
+        };
+        let said = agent_create_env_group::run(&self.state.database, &self.agent, &asked).await?;
+        self.said(
+            format!(
+                "made the shared group {} in {}",
+                args.name.trim(),
+                args.project
+            ),
+            Some(said),
+        )
+        .await
+    }
+
+    #[tool("Set or remove variables of a shared group, then deploy every running service that takes it. Values go in and never come out: nothing reads one back. Needs control on the project.")]
+    async fn set_group_variables(&self, args: SetGroupVariablesArgs) -> Result<String, String> {
+        let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
+        let names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+        let asked = SetGroupVariablesRequest {
+            project: args.project.clone(),
+            group: args.group.clone(),
+            set,
+            unset: args.unset.unwrap_or_default(),
+        };
+        let changed =
+            agent_set_group_variables::run(&self.state.database, &self.agent, &asked).await?;
+        let mut parts = Vec::new();
+        if !names.is_empty() {
+            parts.push(format!("set {}", names.join(", ")));
+        }
+        if !asked.unset.is_empty() {
+            parts.push(format!("removed {}", asked.unset.join(", ")));
+        }
+        recorded(
+            &self.state,
+            &self.agent,
+            format!(
+                "changed the shared group {} in {}: {}",
+                changed.group,
+                args.project,
+                parts.join("; ")
+            ),
+        )
+        .await;
+        let mut unqueued = false;
+        for again in changed.redeploy {
+            unqueued |= !deployed(&self.state, again).await.is_empty();
+        }
+        Ok(match unqueued {
+            true => format!(
+                "{} But a deployment could not be queued: call deploy_service for each.",
+                changed.say
+            ),
+            false => changed.say,
+        })
+    }
+
+    #[tool("Delete a shared group of variables for good; its values are read back by nothing. Refused while a service takes it. Asks the person to confirm first. Needs control on the project.")]
+    async fn delete_env_group(&self, args: GroupNamedRequest) -> Result<String, String> {
+        let state = &self.state;
+        let said = after_asking(
+            &self.request,
+            &self.agent,
+            "Nothing was deleted",
+            |confirmed| agent_delete_env_group::run(&state.database, &self.agent, &args, confirmed),
+        )
+        .await?;
+        self.said(
+            format!(
+                "deleted the shared group {} in {}",
+                args.group.trim(),
+                args.project
+            ),
+            said,
+        )
+        .await
+    }
+
+    #[tool("Set the hostname a project's registry answers at, or give it back the node's own name. Only for an agent of an owner of the project. Taking away a name it has asks the person first. Who may reach it is set by a person in the console. Needs control on the project.")]
+    async fn set_registry_domain(&self, args: SetRegistryNameRequest) -> Result<String, String> {
+        let state = &self.state;
+        let said = after_asking(
+            &self.request,
+            &self.agent,
+            "Nothing was changed",
+            |confirmed| {
+                agent_set_registry_domain::run(
+                    &state.database,
+                    &state.deployer,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            },
+        )
+        .await?;
+        self.said(format!("set where {} is pushed to", args.project), said)
+            .await
+    }
+
+    #[tool("Delete a project for good, with its services, their volumes and data, its DNS zones, its shared variables and its tokens. Only for an agent of an owner of the project, and never a project that keeps a managed database or a store. Asks the person to confirm first. Needs control on the project.")]
+    async fn delete_project(&self, args: ProjectNamedRequest) -> Result<String, String> {
+        let state = &self.state;
+        let said = after_asking(
+            &self.request,
+            &self.agent,
+            "Nothing was deleted",
+            |confirmed| {
+                agent_delete_project::run(
+                    &state.database,
+                    &state.container,
+                    &state.deployer,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            },
+        )
+        .await?;
+        self.said(format!("deleted the project {}", args.project), said)
+            .await
+    }
+}

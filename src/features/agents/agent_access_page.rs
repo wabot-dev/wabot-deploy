@@ -17,6 +17,9 @@ pub struct AccessPage<'a> {
     /// The most that may be given: what was asked, or less when the
     /// project or this person's own standing allows less.
     pub most: Option<AgentLevel>,
+    /// Whether the person answering owns the project asked about: control
+    /// in an owner's agent reaches what only an owner does.
+    pub owns: bool,
     pub verify: Option<&'a Begun>,
     pub error: Option<&'a str>,
 }
@@ -30,11 +33,16 @@ pub fn level(level: AgentLevel) -> &'static str {
 
 /// What a level gives, said where it is given: control of a project and
 /// control of the node are one word and two different things to agree to.
-fn what(level: AgentLevel, on_the_node: bool) -> &'static str {
-    match (level, on_the_node) {
-        (AgentLevel::Queries, _) => t("Queries — reads, and changes nothing"),
-        (AgentLevel::Control, false) => t("Control — deploys and changes services"),
-        (AgentLevel::Control, true) => {
+fn what(level: AgentLevel, on_the_node: bool, owns: bool) -> &'static str {
+    match (level, on_the_node, owns) {
+        (AgentLevel::Queries, ..) => t("Queries — reads, and changes nothing"),
+        (AgentLevel::Control, false, false) => {
+            t("Control — deploys and changes what the project holds")
+        }
+        (AgentLevel::Control, false, true) => {
+            t("Control — changes what the project holds, and may delete it")
+        }
+        (AgentLevel::Control, true, _) => {
             t("Control — changes the machine, its network and its organisations")
         }
     }
@@ -66,7 +74,7 @@ pub fn render<'a>(page: &'a AccessPage<'a>) -> impl Renderable + 'a {
                     <span>(t("Give it"))</span>
                     <select name="level">
                         @for offered in &levels {
-                            <option value=(offered.as_str())>(what(*offered, asked.grant.project_id.is_none()))</option>
+                            <option value=(offered.as_str())>(what(*offered, asked.grant.project_id.is_none(), page.owns))</option>
                         }
                     </select>
                 </label>

@@ -1,0 +1,106 @@
+use wabot::sqlite::SqliteDatabase;
+
+use crate::domain::entities::agent::Agent;
+use crate::domain::values::agents_level::AgentLevel;
+use crate::domain::values::allowlist::Door;
+use crate::features::agents::agent_reaches_a_project;
+use crate::features::agents::project_described_response::{
+    Group, ProjectDescribedResponse, SharedList,
+};
+use crate::features::agents::project_named_request::ProjectNamedRequest;
+use crate::infra::repositories::{
+    allowlist_sets, allowlists, egress, env_groups, projects, services,
+};
+
+pub async fn run(
+    database: &SqliteDatabase,
+    agent: &Agent,
+    asked: &ProjectNamedRequest,
+) -> Result<ProjectDescribedResponse, String> {
+    let reach =
+        agent_reaches_a_project::run(database, agent, &asked.project, AgentLevel::Queries).await?;
+    let project = reach.project;
+    let said = |error: crate::domain::errors::PlatformError| error.to_string();
+    let held = services::all(database, Some(&project.id))
+        .await
+        .map_err(said)?;
+    let named = |ids: Vec<String>| -> Vec<String> {
+        held.iter()
+            .filter(|service| ids.contains(&service.id))
+            .map(|service| service.slug.clone())
+            .collect()
+    };
+
+    let mut groups = Vec::new();
+    for group in env_groups::of_project(database, &project.id)
+        .await
+        .map_err(said)?
+    {
+        groups.push(Group {
+            taken_by: named(
+                env_groups::services_using(database, &group.id)
+                    .await
+                    .map_err(said)?,
+            ),
+            name: group.name,
+            variables: group.env.into_keys().collect(),
+        });
+    }
+    let mut lists = Vec::new();
+    for set in allowlist_sets::of_project(database, &project.id)
+        .await
+        .map_err(said)?
+    {
+        lists.push(SharedList {
+            used_by: named(
+                allowlist_sets::services_using(database, &set.id)
+                    .await
+                    .map_err(said)?,
+            ),
+            lets_in: set
+                .list
+                .entries()
+                .iter()
+                .map(|entry| entry.address())
+                .collect(),
+            name: set.name,
+        });
+    }
+
+    Ok(ProjectDescribedResponse {
+        registry: projects::registry_domain(database, &project.id)
+            .await
+            .map_err(said)?,
+        registry_lets_in: allowlists::of(database, &Door::ProjectRegistry(project.id.clone()))
+            .await
+            .map_err(said)?
+            .entries()
+            .iter()
+            .map(|entry| entry.address())
+            .collect(),
+        groups,
+        lists,
+        may_connect_to: egress::of_project(database, &project.id)
+            .await
+            .map_err(said)?
+            .text()
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .map(str::to_string)
+            .collect(),
+        leaves_through: egress::exits_of(database, &project.id)
+            .await
+            .map_err(said)?
+            .into_iter()
+            .map(|address| address.to_string())
+            .collect(),
+        in_the_console: format!(
+            "Who is in the project, its push tokens, who may reach its registry and its \
+             services, where it may connect and which nodes it leaves through, and what agents \
+             may hold on it are set by a person, at {}/projects/{}/settings.",
+            agent.connection.issuer, project.slug
+        ),
+        project: project.slug,
+        name: project.name,
+    })
+}
