@@ -9,7 +9,8 @@ use crate::infra::deploy::Deployer;
 use crate::infra::repositories::replicas;
 
 /// How many copies, and where the ones it adds go. **Fewer asks first**:
-/// the copies over the count are stopped, the highest slots first.
+/// the copies over the count are stopped, the highest slots first, and
+/// what one kept in a volume stays where it ran, which the question says.
 /// Moving one that exists is `move_copy`.
 pub async fn run(
     database: &SqliteDatabase,
@@ -41,11 +42,17 @@ pub async fn run(
     if asked.copies < held && !confirmed {
         return Ok(AgentActedResponse::Ask(format!(
             "Run \"{}\" of project \"{}\" as {} instead of {}? Accepting stops the copies over \
-             that, the highest slots first.",
+             that, the highest slots first.{}",
             service.slug,
             project.slug,
             copies(asked.copies),
-            copies(held)
+            copies(held),
+            match deployer.keeps_volumes(&service).await {
+                true =>
+                    " What a copy kept in its volumes is not deleted with it: it stays on the \
+                     node it ran on.",
+                false => "",
+            }
         )));
     }
     SetServicePlacement {

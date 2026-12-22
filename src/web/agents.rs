@@ -3669,6 +3669,16 @@ mod tests {
             2
         );
         let before = everything_about(&world).await;
+        let fewer = world
+            .call("set_copies", of_api(json!({ "copies": 1 })))
+            .await;
+        assert!(
+            fewer.questions()[0]
+                .1
+                .contains("is not deleted with it: it stays on the node it ran on"),
+            "{:?}",
+            fewer.questions()
+        );
 
         for (tool, arguments, names) in [
             (

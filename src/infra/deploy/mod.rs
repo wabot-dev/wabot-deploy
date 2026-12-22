@@ -5299,6 +5299,11 @@ impl Deployer {
     /// Before the rows, always. The directory is named after the
     /// container id, which is derived from the rows — so deleting them
     /// first leaves bytes on the disk that nothing can name.
+    ///
+    /// **And what its earlier copies stored, which no row names any
+    /// more.** A copy taken away by running fewer keeps its volume, as
+    /// [`Self::forget_replica`] says it must, so the rows alone left that
+    /// directory behind a deletion somebody had confirmed.
     pub async fn discard_storage(&self, project: &Project, service: &Service) {
         let placements = match replicas::of_service(&self.database, &service.id).await {
             Ok(placements) => placements,
@@ -5308,8 +5313,18 @@ impl Deployer {
             }
         };
 
-        for replica in placements.iter().filter(|replica| replica.is_here()) {
-            let id = replica.container_id(&project.slug, &service.slug);
+        let mut ids: Vec<String> = placements
+            .iter()
+            .filter(|replica| replica.is_here())
+            .map(|replica| replica.container_id(&project.slug, &service.slug))
+            .collect();
+        for left in volumes::kept_for(&self.config.node.data_dir, &project.slug, &service.slug) {
+            if !ids.contains(&left) {
+                ids.push(left);
+            }
+        }
+
+        for id in ids {
             if let Err(error) = volumes::discard(&self.config.node.data_dir, &id) {
                 // Said out loud and carried on from: the rows are going
                 // either way, and storage this node could not remove is
@@ -8350,6 +8365,64 @@ mod tests {
                 .expect("query")
                 .is_none(),
             "and the row went with it"
+        );
+    }
+
+    /// Running fewer keeps what the copy taken away stored, and its row
+    /// goes: a deletion that discarded what the rows named left that
+    /// directory behind for good. `walk-three.web.2` outlived its project
+    /// on the VM node on 2026-12-22.
+    #[tokio::test]
+    async fn deleting_a_service_takes_what_a_copy_it_no_longer_has_left_behind() {
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let project = crate::infra::repositories::projects::create(&database, "shop")
+            .await
+            .expect("project");
+        let service = services::create(
+            &database,
+            &project.id,
+            "web",
+            "docker.io/library/nginx:1",
+            &[],
+        )
+        .await
+        .expect("service");
+        volumes::create(&database, &service.id, "data", "/data")
+            .await
+            .expect("volume");
+        let node = tempfile::tempdir().expect("tempdir");
+        let mut config = crate::infra::config::Config::default();
+        config.node.data_dir = node.path().to_path_buf();
+        let deployer = Deployer::new(std::sync::Arc::new(database.clone()), &config);
+
+        replicas::ensure_here(&database, &service.id, 2)
+            .await
+            .expect("a second copy");
+        let second = replicas::in_slot(&database, &service.id, 2)
+            .await
+            .expect("query")
+            .expect("there");
+        for id in ["shop.web", "shop.web.2", "shop.web-2", "shop.api.2"] {
+            volumes::ensure(node.path(), id, "data").expect("volume");
+        }
+        let kept = |id: &str| volumes::directory(node.path(), id, "data").exists();
+
+        deployer
+            .forget_replica(&project, &service, &second)
+            .await
+            .expect("forgotten");
+        assert!(
+            kept("shop.web.2"),
+            "running fewer is not a deletion: what the copy stored stays"
+        );
+
+        deployer.discard_storage(&project, &service).await;
+
+        assert!(!kept("shop.web"), "the copy it has");
+        assert!(!kept("shop.web.2"), "and the one it had");
+        assert!(
+            kept("shop.web-2") && kept("shop.api.2"),
+            "and nothing of another service"
         );
     }
 

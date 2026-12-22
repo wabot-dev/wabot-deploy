@@ -147,6 +147,29 @@ pub fn discard(data_dir: &Path, container_id: &str) -> std::io::Result<()> {
     }
 }
 
+/// Every directory under `volumes/` named for a copy of this service,
+/// whatever its slot: the copies it has and the ones it had.
+///
+/// Read off the disk, because the rows cannot say. A copy taken away by
+/// running fewer keeps what it stored and loses its row, so a deletion
+/// that discarded what the rows named left that directory for good:
+/// `walk-three.web.2` outlived its service and its project on the VM node
+/// (2026-12-22), where the next service of that name to run a second copy
+/// would have started on a stranger's data.
+pub fn kept_for(data_dir: &Path, project_slug: &str, service_slug: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root(data_dir)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| {
+            crate::domain::entities::replica::slot_named(name, project_slug, service_slug).is_some()
+        })
+        .collect()
+}
+
 /// Directories under `volumes/` that no live container id claims.
 ///
 /// Reported rather than removed. A node that deletes storage it does
@@ -470,6 +493,27 @@ mod tests {
 
         discard(dir.path(), "demo.db").expect("discard");
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_services_directories_are_found_whatever_slot_they_were_for() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for id in [
+            "shop.web",
+            "shop.web.2",
+            "shop.web.11",
+            "shop.web-2",
+            "shop.webs.2",
+            "shop.web.old",
+            "shop-2.web",
+            "shop.api",
+        ] {
+            ensure(dir.path(), id, "data").expect("made");
+        }
+
+        let mut kept = kept_for(dir.path(), "shop", "web");
+        kept.sort();
+        assert_eq!(kept, ["shop.web", "shop.web.11", "shop.web.2"]);
     }
 
     /// Reported, never removed: a directory whose rows are missing for

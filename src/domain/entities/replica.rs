@@ -175,3 +175,50 @@ pub fn container_id_for(project_slug: &str, service_slug: &str, slot: u32) -> St
         slot => format!("{project_slug}.{service_slug}.{slot}"),
     }
 }
+
+/// Which slot of this service a container id names, if it names one.
+///
+/// The reading of [`container_id_for`], answered by asking it: an id
+/// names a slot when that slot's id is the same text, so a rule added to
+/// one cannot be forgotten in the other.
+pub fn slot_named(container_id: &str, project_slug: &str, service_slug: &str) -> Option<u32> {
+    let slot = match container_id == container_id_for(project_slug, service_slug, 1) {
+        true => 1,
+        false => container_id.rsplit_once('.')?.1.parse().ok()?,
+    };
+    (container_id_for(project_slug, service_slug, slot) == container_id).then_some(slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_is_read_back_as_the_slot_it_was_written_for() {
+        for slot in [1, 2, 11] {
+            let id = container_id_for("shop", "web", slot);
+            assert_eq!(slot_named(&id, "shop", "web"), Some(slot), "{id}");
+        }
+        assert_eq!(slot_named("shop.2", "shop", "2"), Some(1));
+        assert_eq!(slot_named("shop.2.3", "shop", "2"), Some(3));
+    }
+
+    #[test]
+    fn an_id_of_another_service_names_no_slot_of_this_one() {
+        for other in [
+            "shop.web-2",
+            "shop.webs",
+            "shop.webs.2",
+            "shop.web.1",
+            "shop.web.02",
+            "shop.web.+2",
+            "shop.web.",
+            "shop.web.old",
+            "shop-2.web",
+            "shop.api.2",
+            "web",
+        ] {
+            assert_eq!(slot_named(other, "shop", "web"), None, "{other}");
+        }
+    }
+}
