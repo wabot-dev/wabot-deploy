@@ -2,6 +2,7 @@
 //! asks the person in front of the agent first, and every one of these
 //! is written in its person's Activity: it was done by them, through it.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,55 @@ pub(crate) async fn recorded(state: &ConsoleState, agent: &Agent, what: String) 
     .await;
 }
 
+/// Run what may have to be asked first: once to learn whether there is a
+/// question, and again once the person said yes. `None` is a question
+/// that is with the person, and nothing done yet.
+pub(crate) async fn after_asking<Act, Acting, Did>(
+    request: &McpRequestContext,
+    agent: &Agent,
+    nothing: &str,
+    act: Act,
+) -> Result<Option<Did>, String>
+where
+    Act: Fn(bool) -> Acting,
+    Acting: Future<Output = Result<AgentActedResponse<Did>, String>>,
+{
+    match act(false).await? {
+        AgentActedResponse::Done(did) => return Ok(Some(did)),
+        AgentActedResponse::Ask(question) => match answered(request, agent, &question, nothing) {
+            Answered::Yes => {}
+            Answered::Ended(Ok(_)) => return Ok(None),
+            Answered::Ended(Err(why)) => return Err(why),
+        },
+    }
+    match act(true).await? {
+        AgentActedResponse::Done(did) => Ok(Some(did)),
+        AgentActedResponse::Ask(_) => Err(format!("{nothing}.")),
+    }
+}
+
+/// Queue what a use case allowed. Here because a deployment outlives the
+/// call, and the queue is the console's.
+pub(crate) async fn deployed(state: &ConsoleState, asked: DeploymentAskedResponse) -> String {
+    if asked.service_id.is_empty() {
+        return asked.say;
+    }
+    let command = match asked.afresh {
+        true => DeployService::afresh(&asked.service_id),
+        false => DeployService::new(&asked.service_id, asked.release_id.as_deref()),
+    };
+    match wabot::async_jobs::run_command(&state.container, &command).await {
+        Ok(_) => asked.say,
+        Err(error) => {
+            tracing::error!(service = %asked.service_id, %error, "could not queue a deployment");
+            format!(
+                "{} But the deployment could not be queued: call deploy_service.",
+                asked.say
+            )
+        }
+    }
+}
+
 impl ControlTools {
     fn answered(&self, question: &str, nothing: &str) -> Answered {
         answered(&self.request, &self.agent, question, nothing)
@@ -104,26 +154,8 @@ impl ControlTools {
         recorded(&self.state, &self.agent, what).await;
     }
 
-    /// Queue what a use case allowed. Here because a deployment outlives
-    /// the call, and the queue is the console's.
     async fn deployed(&self, asked: DeploymentAskedResponse) -> String {
-        if asked.service_id.is_empty() {
-            return asked.say;
-        }
-        let command = match asked.afresh {
-            true => DeployService::afresh(&asked.service_id),
-            false => DeployService::new(&asked.service_id, asked.release_id.as_deref()),
-        };
-        match wabot::async_jobs::run_command(&self.state.container, &command).await {
-            Ok(_) => asked.say,
-            Err(error) => {
-                tracing::error!(service = %asked.service_id, %error, "could not queue a deployment");
-                format!(
-                    "{} But the deployment could not be queued: call deploy_service.",
-                    asked.say
-                )
-            }
-        }
+        deployed(&self.state, asked).await
     }
 }
 

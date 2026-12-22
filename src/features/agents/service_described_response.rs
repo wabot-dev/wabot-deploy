@@ -20,11 +20,22 @@ pub struct ServiceDescribedResponse {
     pub command: Option<String>,
     pub memory_bytes: Option<u64>,
     pub cpu_millicores: Option<u32>,
+    pub disk_bytes: Option<u64>,
+    pub track_tag: Option<String>,
     pub auto_deploy: bool,
+    pub log_budget_bytes: Option<u64>,
+    pub log_timestamps: bool,
     pub copies: Vec<Copy>,
     pub ports: Vec<Opened>,
-    pub redirects: Vec<String>,
+    pub redirects: Vec<Redirected>,
+    pub volumes: Vec<Kept>,
+    /// The addresses and ranges its list lets in. Empty is nobody, and
+    /// changing it is a person's, in the console.
+    pub lets_in: Vec<String>,
+    /// The shared groups it takes variables from, by name.
+    pub groups: Vec<String>,
     pub variables: Vec<Variable>,
+    pub revisions: Vec<Revised>,
     pub releases: Vec<Released>,
     pub events: Vec<Happened>,
 }
@@ -40,9 +51,36 @@ pub struct Copy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opened {
+    pub port: String,
     pub container_port: u16,
     pub hostname: Option<String>,
     pub published_port: Option<u16>,
+    /// The nodes chosen to answer for the hostname, by name. Empty is
+    /// whichever node the name resolves to.
+    pub answered_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Redirected {
+    pub hostname: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    pub volume: String,
+    pub name: String,
+    pub path: String,
+}
+
+/// A state its variables were in, to go back to. **The names and never
+/// the values**, as everywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Revised {
+    pub revision: String,
+    pub seconds_ago: i64,
+    pub reason: String,
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

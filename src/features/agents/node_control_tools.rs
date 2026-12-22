@@ -17,7 +17,7 @@ use crate::domain::entities::agent::Agent;
 use crate::features::agents::agent_acted_response::AgentActedResponse;
 use crate::features::agents::ask_node_request::AskNodeRequest;
 use crate::features::agents::choose_zone_servers_request::ChooseZoneServersRequest;
-use crate::features::agents::control_tools::{answered, recorded, Answered};
+use crate::features::agents::control_tools::{after_asking, recorded};
 use crate::features::agents::declare_name_servers_request::DeclareNameServersRequest;
 use crate::features::agents::install_release_request::InstallReleaseRequest;
 use crate::features::agents::keep_images_request::KeepImagesRequest;
@@ -56,9 +56,6 @@ pub struct NodeControlTools {
 }
 
 impl NodeControlTools {
-    /// Run what may have to be asked first: once to learn whether there
-    /// is a question, and again once the person said yes. `None` is a
-    /// question that is with the person, and nothing done yet.
     async fn after_asking<Act, Acting>(
         &self,
         nothing: &str,
@@ -68,20 +65,7 @@ impl NodeControlTools {
         Act: Fn(bool) -> Acting,
         Acting: Future<Output = Result<AgentActedResponse<String>, String>>,
     {
-        match act(false).await? {
-            AgentActedResponse::Done(said) => return Ok(Some(said)),
-            AgentActedResponse::Ask(question) => {
-                match answered(&self.request, &self.agent, &question, nothing) {
-                    Answered::Yes => {}
-                    Answered::Ended(Ok(_)) => return Ok(None),
-                    Answered::Ended(Err(why)) => return Err(why),
-                }
-            }
-        }
-        match act(true).await? {
-            AgentActedResponse::Done(said) => Ok(Some(said)),
-            AgentActedResponse::Ask(_) => Err(format!("{nothing}.")),
-        }
+        after_asking(&self.request, &self.agent, nothing, act).await
     }
 
     /// The answer of a call, written in Activity when something was done.

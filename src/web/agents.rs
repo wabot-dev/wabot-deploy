@@ -30,6 +30,7 @@ use crate::features::agents::control_tools::ControlTools;
 use crate::features::agents::node_control_tools::NodeControlTools;
 use crate::features::agents::node_tools::NodeTools;
 use crate::features::agents::query_tools::QueryTools;
+use crate::features::agents::service_tools::ServiceTools;
 #[cfg(test)]
 use crate::infra::agents::connecting;
 use crate::infra::agents::knocks::Knock;
@@ -54,6 +55,7 @@ pub fn register(container: &Container) {
         AccessTools,
         QueryTools,
         ControlTools,
+        ServiceTools,
         NodeTools,
         NodeControlTools
     );
@@ -83,7 +85,8 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .instructions(INSTRUCTIONS)
         .tools(AccessTools::register_tools(container))
         .tools(QueryTools::register_tools(container))
-        .tools(ControlTools::register_tools(container));
+        .tools(ControlTools::register_tools(container))
+        .tools(ServiceTools::register_tools(container));
     if the_nodes_own {
         server = server
             .tools(NodeTools::register_tools(container))
@@ -123,6 +126,10 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tool_options("delete_service", ToolOptions::new().destructive(true))
         .tool_options("remove_record", ToolOptions::new().destructive(true))
         .tool_options("delete_zone", ToolOptions::new().destructive(true))
+        .tool_options("remove_port", ToolOptions::new().destructive(true))
+        .tool_options("remove_redirect", ToolOptions::new().destructive(true))
+        .tool_options("remove_volume", ToolOptions::new().destructive(true))
+        .tool_options("move_copy", ToolOptions::new().destructive(true))
         .authorization(Arc::new(Bearer {
             state: state.clone(),
         }));
@@ -2148,7 +2155,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 52, "{tools:#?}");
+        assert_eq!(tools.len(), 68, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2175,6 +2182,10 @@ mod tests {
             "delete_service",
             "remove_record",
             "delete_zone",
+            "remove_port",
+            "remove_redirect",
+            "remove_volume",
+            "move_copy",
             "drain_node",
             "forget_node",
             "delete_organisation",
@@ -2216,7 +2227,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 19, "{there:?}");
+        assert_eq!(there.len(), 35, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -3212,6 +3223,892 @@ mod tests {
             let refused = world.call(tool, arguments).await;
             assert!(refused.is_error && !refused.input_required, "{tool}");
         }
+    }
+
+    /// One service's arguments, with what a tool adds to them.
+    fn of_api(more: Value) -> Value {
+        let mut arguments = json!({ "project": "shop", "service": "api" });
+        if let (Some(all), Some(more)) = (arguments.as_object_mut(), more.as_object()) {
+            all.extend(more.clone());
+        }
+        arguments
+    }
+
+    /// Every tool that changes a service beyond deploying it, with
+    /// arguments that would do it.
+    fn every_change_to_a_service() -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "add_port",
+                of_api(json!({ "container_port": 8080, "publish": true })),
+            ),
+            ("remove_port", of_api(json!({ "port": "prt-none" }))),
+            (
+                "add_redirect",
+                of_api(json!({ "hostname": "www.shop.example", "to": "shop.example" })),
+            ),
+            (
+                "remove_redirect",
+                of_api(json!({ "hostname": "www.shop.example" })),
+            ),
+            ("add_volume", of_api(json!({ "path": "/var/lib/data" }))),
+            ("remove_volume", of_api(json!({ "volume": "vol-none" }))),
+            ("set_resources", of_api(json!({ "memory": "256MB" }))),
+            ("set_command", of_api(json!({ "command": "serve" }))),
+            ("set_log_settings", of_api(json!({ "timestamps": true }))),
+            (
+                "set_tracking",
+                of_api(json!({ "tag": "main", "auto_deploy": true })),
+            ),
+            ("set_env_groups", of_api(json!({ "groups": [] }))),
+            ("deploy_release", of_api(json!({ "release": "rel-none" }))),
+            (
+                "revert_variables",
+                of_api(json!({ "revision": "rev-none" })),
+            ),
+            ("set_copies", of_api(json!({ "copies": 2 }))),
+            (
+                "move_copy",
+                of_api(json!({ "slot": 1, "to": "far.example" })),
+            ),
+            (
+                "set_name_nodes",
+                of_api(json!({ "hostname": "shop.example", "nodes": [] })),
+            ),
+        ]
+    }
+
+    /// The one service of `World::project`, as its row reads now.
+    async fn api(world: &World) -> crate::domain::entities::service::Service {
+        services::all(&world.console.database, None)
+            .await
+            .expect("services")
+            .into_iter()
+            .find(|service| service.slug == "api")
+            .expect("the service")
+    }
+
+    /// Everything about a service a tool here could change.
+    async fn everything_about(world: &World) -> String {
+        use crate::infra::repositories::{edges, env_groups, ports, redirects, volumes};
+        let database = &world.console.database;
+        let service = api(world).await;
+        format!(
+            "{service:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            ports::of_service(database, &service.id)
+                .await
+                .expect("read"),
+            redirects::of_service(database, &service.id)
+                .await
+                .expect("read"),
+            volumes::of_service(database, &service.id)
+                .await
+                .expect("read"),
+            replicas::of_service(database, &service.id)
+                .await
+                .expect("read"),
+            env_groups::of_service(database, &service.id)
+                .await
+                .expect("read"),
+            edges::of_service(database, &service.id)
+                .await
+                .expect("read"),
+        )
+    }
+
+    #[tokio::test]
+    async fn queries_change_nothing_of_a_service() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("queries").await;
+        let before = everything_about(&world).await;
+
+        for (tool, arguments) in every_change_to_a_service() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error,
+                "{tool} was done on queries: {}",
+                refused.text()
+            );
+            assert!(
+                !refused.input_required,
+                "{tool} asked the person before refusing"
+            );
+            assert!(
+                refused.text().contains("control"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_about(&world).await, before);
+    }
+
+    /// Holding control somewhere is not holding it here: a project its
+    /// owner never opened answers every one of these as one that does not
+    /// exist.
+    #[tokio::test]
+    async fn a_closed_project_has_no_service_for_an_agent_to_change() {
+        let world = world().await;
+        world.project(None).await;
+        let before = everything_about(&world).await;
+
+        for (tool, arguments) in every_change_to_a_service() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+            assert!(
+                refused
+                    .text()
+                    .contains("No project \"shop\" is open to you"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_about(&world).await, before);
+    }
+
+    #[tokio::test]
+    async fn an_agent_holding_control_sets_what_a_service_runs_keeps_and_is_promised() {
+        use crate::infra::repositories::volumes;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+
+        done(
+            &world,
+            "set_command",
+            of_api(json!({ "entrypoint": "/bin/app", "command": "serve --port 80" })),
+        )
+        .await;
+        let service = api(&world).await;
+        assert_eq!(
+            service.entrypoint.as_ref().map(ToString::to_string),
+            Some("/bin/app".to_string())
+        );
+        assert_eq!(
+            service.command.as_ref().map(ToString::to_string),
+            Some("serve --port 80".to_string())
+        );
+        let said = done(
+            &world,
+            "set_command",
+            of_api(json!({ "entrypoint": "/bin/app" })),
+        )
+        .await;
+        assert!(said.contains("the image's own"), "{said}");
+        let service = api(&world).await;
+        assert!(service.command.is_none(), "a half left out is the image's");
+        assert!(service.entrypoint.is_some());
+
+        let cpu = service.cpu_millicores;
+        done(
+            &world,
+            "set_resources",
+            of_api(json!({ "memory": "256MB" })),
+        )
+        .await;
+        let service = api(&world).await;
+        assert_eq!(service.memory_limit, Some(256 * 1024 * 1024));
+        assert_eq!(service.cpu_millicores, cpu, "what was left out stays");
+        done(
+            &world,
+            "set_resources",
+            of_api(json!({ "cpu": "1", "disk": "2GB" })),
+        )
+        .await;
+        let service = api(&world).await;
+        assert_eq!(service.memory_limit, Some(256 * 1024 * 1024));
+        assert_eq!(service.cpu_millicores, Some(1000));
+        assert_eq!(service.disk_limit, Some(2 * 1024 * 1024 * 1024));
+        let refused = world
+            .call("set_resources", of_api(json!({ "memory": "1MB" })))
+            .await;
+        assert!(refused.is_error, "{}", refused.text());
+        assert_eq!(api(&world).await.memory_limit, Some(256 * 1024 * 1024));
+        done(&world, "set_resources", of_api(json!({ "disk": "none" }))).await;
+        let service = api(&world).await;
+        assert_eq!(service.disk_limit, None);
+        assert_eq!(service.cpu_millicores, Some(1000));
+
+        let said = done(
+            &world,
+            "set_log_settings",
+            of_api(json!({ "budget": "50MB", "timestamps": true })),
+        )
+        .await;
+        assert!(said.contains("nothing was deployed"), "{said}");
+        let service = api(&world).await;
+        assert!(service.log_timestamps);
+        assert_eq!(service.log_budget, Some(50 * 1024 * 1024));
+        done(
+            &world,
+            "set_log_settings",
+            of_api(json!({ "timestamps": false })),
+        )
+        .await;
+        let service = api(&world).await;
+        assert!(!service.log_timestamps);
+        assert_eq!(service.log_budget, Some(50 * 1024 * 1024));
+
+        done(
+            &world,
+            "set_tracking",
+            of_api(json!({ "tag": "main", "auto_deploy": true })),
+        )
+        .await;
+        let service = api(&world).await;
+        assert_eq!(service.track_tag.as_deref(), Some("main"));
+        assert!(service.auto_deploy);
+        done(&world, "set_tracking", of_api(json!({ "tag": "*" }))).await;
+        let service = api(&world).await;
+        assert_eq!(service.track_tag, None);
+        assert!(service.auto_deploy, "what was left out stays");
+        done(
+            &world,
+            "set_log_settings",
+            of_api(json!({ "budget": "default" })),
+        )
+        .await;
+        assert_eq!(api(&world).await.log_budget, None);
+
+        done(
+            &world,
+            "add_volume",
+            of_api(json!({ "path": "/var/lib/data" })),
+        )
+        .await;
+        let kept = volumes::of_service(&world.console.database, &service.id)
+            .await
+            .expect("volumes");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            (kept[0].name.as_str(), kept[0].path.as_str()),
+            ("data", "/var/lib/data")
+        );
+        let described = world
+            .call("describe_service", of_api(json!({})))
+            .await
+            .json();
+        assert_eq!(described["volumes"][0]["volume"], json!(kept[0].id));
+        assert_eq!(described["track_tag"], json!(null));
+        assert_eq!(described["log_timestamps"], json!(false));
+
+        let activity = page(&world.console, "/account/activity", &world.cookie)
+            .await
+            .body;
+        for said in [
+            "Claude Code · set what api in shop runs",
+            "Claude Code · set what api in shop is promised",
+            "Claude Code · had api in shop keep /var/lib/data",
+        ] {
+            assert!(activity.contains(said), "no {said:?} in {activity}");
+        }
+    }
+
+    /// A setting is not a reason to start what somebody stopped.
+    #[tokio::test]
+    async fn a_stopped_service_is_not_started_by_changing_a_setting() {
+        use crate::domain::entities::service::DesiredState;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        services::set_desired_state(&world.console.database, &service.id, DesiredState::Stopped)
+            .await
+            .expect("stopped");
+
+        for (tool, arguments) in [
+            ("set_command", of_api(json!({ "command": "serve" }))),
+            ("set_resources", of_api(json!({ "cpu": "1" }))),
+            ("add_volume", of_api(json!({ "path": "/data" }))),
+            (
+                "add_port",
+                of_api(json!({ "container_port": 8080, "publish": true })),
+            ),
+            ("set_env_groups", of_api(json!({ "groups": [] }))),
+        ] {
+            let said = done(&world, tool, arguments).await;
+            assert!(said.contains("nothing was deployed"), "{tool}: {said}");
+        }
+        assert_eq!(api(&world).await.desired_state, DesiredState::Stopped);
+    }
+
+    /// **Who may connect is a person's to say.** A port on a service
+    /// nobody may reach is declared with nothing asked and reaches
+    /// nobody; the same port on a service whose list lets people in is
+    /// put to the person first, with whom it would be open to.
+    #[tokio::test]
+    async fn what_an_agent_opens_on_a_service_that_lets_people_in_asks_its_person_first() {
+        use crate::domain::values::allowlist::{Allowlist, Door};
+        use crate::infra::repositories::{allowlists, ports};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let opened = || async {
+            ports::of_service(database, &service.id)
+                .await
+                .expect("ports")
+        };
+
+        let said = done(
+            &world,
+            "add_port",
+            of_api(json!({ "container_port": 8080, "publish": true })),
+        )
+        .await;
+        assert!(said.contains("lets nobody in"), "{said}");
+        assert!(said.contains("/settings/access"), "{said}");
+        let first = opened().await;
+        assert_eq!(first.len(), 1);
+        assert!(first[0].host_port.is_some());
+
+        allowlists::set(
+            database,
+            &Door::Service(service.id.clone()),
+            &Allowlist::everyone(),
+        )
+        .await
+        .expect("opened by a person");
+        done(
+            &world,
+            "add_port",
+            of_api(json!({ "container_port": 9000 })),
+        )
+        .await;
+        assert_eq!(
+            opened().await.len(),
+            2,
+            "a port nothing reaches asks nothing"
+        );
+
+        let arguments = of_api(json!({ "container_port": 9090, "publish": true }));
+        let asked = world.call("add_port", arguments.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(
+            asked.questions()[0].1.contains("everybody"),
+            "{:?}",
+            asked.questions()
+        );
+        assert_eq!(opened().await.len(), 2, "nothing was done by asking");
+        let declined = world
+            .agent
+            .answer_tool("add_port", arguments.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert_eq!(opened().await.len(), 2);
+        let mute = world.agent.with_capabilities(json!({}));
+        let unasked = mute
+            .call_tool("add_port", arguments.clone())
+            .await
+            .expect("served");
+        assert!(unasked.is_error && !unasked.input_required);
+        assert_eq!(opened().await.len(), 2);
+
+        agreed(&world, "add_port", arguments).await;
+        assert_eq!(opened().await.len(), 3);
+        assert!(
+            allowlists::of(database, &Door::Service(service.id.clone()))
+                .await
+                .expect("the list")
+                .is_everyone(),
+            "the list is as its person left it"
+        );
+    }
+
+    #[tokio::test]
+    async fn taking_a_port_a_name_a_volume_or_a_copy_off_a_service_asks_the_person_first() {
+        use crate::infra::repositories::{ports, redirects, volumes};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let named = ports::create(database, &service.id, 80, false, Some("shop.example"), &[])
+            .await
+            .expect("a port with a name");
+        redirects::create(database, &named, "www.shop.example", &[])
+            .await
+            .expect("a redirect");
+        let volume = volumes::create(database, &service.id, "data", "/data")
+            .await
+            .expect("a volume");
+        done(&world, "set_copies", of_api(json!({ "copies": 2 }))).await;
+        assert_eq!(
+            replicas::of_service(database, &service.id)
+                .await
+                .expect("copies")
+                .len(),
+            2
+        );
+        let before = everything_about(&world).await;
+
+        for (tool, arguments, names) in [
+            (
+                "remove_redirect",
+                of_api(json!({ "hostname": "www.shop.example" })),
+                "www.shop.example",
+            ),
+            (
+                "remove_volume",
+                of_api(json!({ "volume": volume.id })),
+                "/data",
+            ),
+            ("set_copies", of_api(json!({ "copies": 1 })), "1 copy"),
+            (
+                "remove_port",
+                of_api(json!({ "port": named.id })),
+                "https://shop.example stops answering",
+            ),
+        ] {
+            let asked = world.call(tool, arguments.clone()).await;
+            assert!(asked.input_required, "{tool}: {}", asked.text());
+            assert!(
+                asked.questions()[0].1.contains(names),
+                "{tool}: {:?}",
+                asked.questions()
+            );
+            let declined = world
+                .agent
+                .answer_tool(tool, arguments, &asked, "decline")
+                .await
+                .expect("served");
+            assert!(declined.is_error, "{tool}");
+            assert_eq!(everything_about(&world).await, before, "{tool}");
+        }
+
+        agreed(
+            &world,
+            "remove_redirect",
+            of_api(json!({ "hostname": "www.shop.example" })),
+        )
+        .await;
+        assert!(redirects::of_service(database, &service.id)
+            .await
+            .expect("read")
+            .is_empty());
+        agreed(
+            &world,
+            "remove_volume",
+            of_api(json!({ "volume": volume.id })),
+        )
+        .await;
+        assert!(volumes::of_service(database, &service.id)
+            .await
+            .expect("read")
+            .is_empty());
+        agreed(&world, "set_copies", of_api(json!({ "copies": 1 }))).await;
+        assert_eq!(
+            replicas::of_service(database, &service.id)
+                .await
+                .expect("copies")
+                .len(),
+            1
+        );
+        agreed(&world, "remove_port", of_api(json!({ "port": named.id }))).await;
+        assert!(ports::of_service(database, &service.id)
+            .await
+            .expect("read")
+            .is_empty());
+
+        for (tool, arguments) in [
+            ("remove_port", of_api(json!({ "port": named.id }))),
+            ("remove_volume", of_api(json!({ "volume": volume.id }))),
+            (
+                "remove_redirect",
+                of_api(json!({ "hostname": "www.shop.example" })),
+            ),
+        ] {
+            let gone = world.call(tool, arguments).await;
+            assert!(gone.is_error && !gone.input_required, "{tool}");
+            assert!(gone.text().contains("describe_service"), "{}", gone.text());
+        }
+    }
+
+    /// A node that agreed to run copies for this one, as an operator's
+    /// grant on the other side makes it.
+    async fn host(world: &World) -> crate::infra::network::Node {
+        let mut far = peer(world).await;
+        far.allows = vec![crate::domain::values::capability::Capability::Host];
+        far.public_key = Some("k".into());
+        crate::infra::network::save(&world.console.database, &far)
+            .await
+            .expect("a host");
+        far
+    }
+
+    #[tokio::test]
+    async fn a_copy_goes_only_to_a_node_that_agreed_and_only_once_its_person_said_so() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let far = host(&world).await;
+        let placed = || async {
+            replicas::of_service(database, &service.id)
+                .await
+                .expect("copies")
+                .into_iter()
+                .map(|copy| copy.node_id)
+                .collect::<Vec<_>>()
+        };
+
+        let mut idle = far.clone();
+        idle.id = "nd-idle".into();
+        idle.name = "idle.example".into();
+        idle.overlay_ip = Some("10.42.0.10".into());
+        idle.allows = Vec::new();
+        crate::infra::network::save(database, &idle)
+            .await
+            .expect("a node that agreed to nothing");
+        let unagreed = world
+            .call(
+                "move_copy",
+                of_api(json!({ "slot": 1, "to": "idle.example" })),
+            )
+            .await;
+        assert!(unagreed.is_error && !unagreed.input_required);
+        assert!(
+            unagreed.text().contains("has agreed"),
+            "{}",
+            unagreed.text()
+        );
+
+        let nowhere = world
+            .call(
+                "move_copy",
+                of_api(json!({ "slot": 1, "to": "nowhere.example" })),
+            )
+            .await;
+        assert!(nowhere.is_error && !nowhere.input_required);
+        assert!(nowhere.text().contains("far.example"), "{}", nowhere.text());
+        let no_copy = world
+            .call(
+                "move_copy",
+                of_api(json!({ "slot": 7, "to": "far.example" })),
+            )
+            .await;
+        assert!(no_copy.is_error && !no_copy.input_required);
+        let already = world
+            .call("move_copy", of_api(json!({ "slot": 1, "to": "here" })))
+            .await;
+        assert!(already.is_error && !already.input_required);
+        assert!(already.text().contains("already"), "{}", already.text());
+
+        let arguments = of_api(json!({ "slot": 1, "to": "far.example" }));
+        let asked = world.call("move_copy", arguments.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("far.example"));
+        assert_eq!(placed().await, vec![None]);
+        let declined = world
+            .agent
+            .answer_tool("move_copy", arguments.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert_eq!(placed().await, vec![None]);
+
+        agreed(&world, "move_copy", arguments).await;
+        assert_eq!(placed().await, vec![Some(far.id.clone())]);
+
+        let said = done(
+            &world,
+            "set_copies",
+            of_api(json!({ "copies": 2, "on": "far.example" })),
+        )
+        .await;
+        assert!(said.contains("far.example"), "{said}");
+        assert_eq!(
+            placed().await,
+            vec![Some(far.id.clone()), Some(far.id.clone())]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_groups_a_service_takes_are_named_and_what_they_hold_is_never_read() {
+        use crate::infra::repositories::env_groups;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        env_groups::create(
+            database,
+            &project.id,
+            "shared",
+            &[("SMTP_PASSWORD".to_string(), "p-very-secret".to_string())]
+                .into_iter()
+                .collect(),
+        )
+        .await
+        .expect("a group");
+
+        let unknown = world
+            .call("set_env_groups", of_api(json!({ "groups": ["mail"] })))
+            .await;
+        assert!(unknown.is_error);
+        assert!(unknown.text().contains("shared"), "{}", unknown.text());
+
+        let said = done(
+            &world,
+            "set_env_groups",
+            of_api(json!({ "groups": ["shared"] })),
+        )
+        .await;
+        assert!(
+            said.contains("shared") && !said.contains("p-very-secret"),
+            "{said}"
+        );
+        assert_eq!(
+            env_groups::of_service(database, &service.id)
+                .await
+                .expect("groups")
+                .len(),
+            1
+        );
+        let described = world.call("describe_service", of_api(json!({}))).await;
+        assert!(!described.text().contains("p-very-secret"));
+        assert_eq!(described.json()["groups"], json!(["shared"]));
+        assert!(described.text().contains("SMTP_PASSWORD"));
+
+        done(&world, "set_env_groups", of_api(json!({ "groups": [] }))).await;
+        assert!(env_groups::of_service(database, &service.id)
+            .await
+            .expect("groups")
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_release_and_a_revision_are_gone_back_to_by_id_and_only_this_services_own() {
+        use crate::domain::entities::release::Source;
+        use crate::infra::repositories::releases;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let other = services::create(
+            database,
+            &project.id,
+            "worker",
+            "docker.io/library/nginx:1",
+            &[],
+        )
+        .await
+        .expect("another service");
+        let ours = releases::record(
+            database,
+            &service.id,
+            "nginx:1.26",
+            "sha256:aa",
+            Source::Push,
+        )
+        .await
+        .expect("a release");
+        let theirs = releases::record(database, &other.id, "nginx:1.27", "sha256:bb", Source::Push)
+            .await
+            .expect("a release");
+
+        let said = done(
+            &world,
+            "deploy_release",
+            of_api(json!({ "release": ours.id })),
+        )
+        .await;
+        assert!(said.contains("nginx:1.26"), "{said}");
+        let stolen = world
+            .call("deploy_release", of_api(json!({ "release": theirs.id })))
+            .await;
+        assert!(stolen.is_error, "{}", stolen.text());
+
+        done(
+            &world,
+            "set_variables",
+            of_api(json!({ "set": ["MODE=first-secret"], "unset": ["DATABASE_URL"] })),
+        )
+        .await;
+        done(
+            &world,
+            "set_variables",
+            of_api(json!({ "set": ["MODE=second-secret", "EXTRA=x-secret"] })),
+        )
+        .await;
+        let described = world.call("describe_service", of_api(json!({}))).await;
+        assert!(
+            !described.text().contains("secret"),
+            "a revision lists names and never values: {}",
+            described.text()
+        );
+        let revisions = described.json()["revisions"]
+            .as_array()
+            .expect("revisions")
+            .clone();
+        let first = revisions
+            .iter()
+            .find(|revision| revision["names"] == json!(["MODE"]))
+            .expect("the first change");
+
+        let said = done(
+            &world,
+            "revert_variables",
+            of_api(json!({ "revision": first["revision"] })),
+        )
+        .await;
+        assert!(said.contains("MODE") && !said.contains("secret"), "{said}");
+        let now = api(&world).await.env;
+        assert_eq!(now.get("MODE").map(String::as_str), Some("first-secret"));
+        assert!(!now.contains_key("EXTRA"));
+
+        done(
+            &world,
+            "set_variables",
+            json!({ "project": "shop", "service": "worker", "set": ["TOKEN=w-secret"] }),
+        )
+        .await;
+        let theirs = crate::infra::repositories::config_history::of_service(database, &other.id)
+            .await
+            .expect("history")
+            .remove(0);
+        let stolen = world
+            .call("revert_variables", of_api(json!({ "revision": theirs.id })))
+            .await;
+        assert!(stolen.is_error, "{}", stolen.text());
+        assert!(!api(&world).await.env.contains_key("TOKEN"));
+    }
+
+    #[tokio::test]
+    async fn which_nodes_answer_for_a_name_is_asked_only_of_the_services_own_names() {
+        use crate::infra::repositories::{edges, ports};
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let far = peer(&world).await;
+        let other = services::create(
+            database,
+            &project.id,
+            "worker",
+            "docker.io/library/nginx:1",
+            &[],
+        )
+        .await
+        .expect("another service");
+        ports::create(database, &other.id, 80, false, Some("other.example"), &[])
+            .await
+            .expect("its port");
+        edges::set(
+            database,
+            &other.id,
+            "other.example",
+            std::slice::from_ref(&far.id),
+        )
+        .await
+        .expect("its nodes");
+        ports::create(database, &service.id, 80, false, Some("shop.example"), &[])
+            .await
+            .expect("a port");
+        edges::set(
+            database,
+            &service.id,
+            "shop.example",
+            std::slice::from_ref(&far.id),
+        )
+        .await
+        .expect("its nodes");
+
+        let theirs = world
+            .call(
+                "set_name_nodes",
+                of_api(json!({ "hostname": "other.example", "nodes": [] })),
+            )
+            .await;
+        assert!(
+            theirs.is_error && !theirs.input_required,
+            "{}",
+            theirs.text()
+        );
+        assert!(!theirs.text().contains("far.example"), "{}", theirs.text());
+        assert_eq!(
+            edges::nodes_for(database, "other.example")
+                .await
+                .expect("read"),
+            vec![far.id.clone()]
+        );
+
+        let described = world
+            .call("describe_service", of_api(json!({})))
+            .await
+            .json();
+        assert_eq!(described["ports"][0]["answered_by"], json!(["far.example"]));
+
+        let arguments = of_api(json!({ "hostname": "shop.example", "nodes": [] }));
+        let asked = world.call("set_name_nodes", arguments.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("far.example"));
+        assert_eq!(
+            edges::nodes_for(database, "shop.example")
+                .await
+                .expect("read")
+                .len(),
+            1,
+            "nothing was done by asking"
+        );
+        agreed(&world, "set_name_nodes", arguments).await;
+        assert!(edges::nodes_for(database, "shop.example")
+            .await
+            .expect("read")
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_managed_services_ports_and_volumes_are_not_an_agents_to_change() {
+        use crate::domain::entities::service::Kind;
+        use crate::infra::repositories::{ports, volumes};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let port = ports::create(database, &service.id, 5432, false, None, &[])
+            .await
+            .expect("its port");
+        let volume = volumes::create(database, &service.id, "data", "/var/lib/postgresql/data")
+            .await
+            .expect("its volume");
+        services::set_kind(database, &service.id, Kind::Postgres)
+            .await
+            .expect("a database");
+        let before = everything_about(&world).await;
+
+        for (tool, arguments) in [
+            (
+                "add_port",
+                of_api(json!({ "container_port": 8080, "publish": true })),
+            ),
+            ("remove_port", of_api(json!({ "port": port.id }))),
+            ("add_volume", of_api(json!({ "path": "/extra" }))),
+            ("remove_volume", of_api(json!({ "volume": volume.id }))),
+            (
+                "set_command",
+                of_api(json!({ "command": "postgres -c fsync=off" })),
+            ),
+            ("set_tracking", of_api(json!({ "auto_deploy": true }))),
+        ] {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_about(&world).await, before);
     }
 
     async fn this_node(world: &World) -> String {

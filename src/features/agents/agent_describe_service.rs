@@ -2,17 +2,20 @@ use wabot::sqlite::SqliteDatabase;
 
 use crate::domain::entities::agent::Agent;
 use crate::domain::values::agents_level::AgentLevel;
+use crate::domain::values::allowlist::Door;
 use crate::features::agents::agent_finds_a_service;
 use crate::features::agents::service_described_response::{
-    Copy, Happened, Opened, Released, ServiceDescribedResponse, Variable,
+    Copy, Happened, Kept, Opened, Redirected, Released, Revised, ServiceDescribedResponse, Variable,
 };
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::infra::clock::now_ms;
 use crate::infra::repositories::{
-    env_groups, ports, redirects, releases, replicas, service_events,
+    allowlists, config_history, edges, env_groups, ports, redirects, releases, replicas,
+    service_events, volumes,
 };
 
 const RELEASES: usize = 5;
+const REVISIONS: usize = 5;
 const EVENTS: usize = 15;
 
 pub async fn run(
@@ -33,6 +36,7 @@ pub async fn run(
             from: "service".into(),
         })
         .collect();
+    let mut groups = Vec::new();
     for group in env_groups::of_service(database, &service.id)
         .await
         .map_err(said)?
@@ -41,6 +45,35 @@ pub async fn run(
             name: name.clone(),
             from: group.name.clone(),
         }));
+        groups.push(group.name);
+    }
+    let chosen = edges::of_service(database, &service.id)
+        .await
+        .map_err(said)?;
+    let mut opened = Vec::new();
+    for port in ports::of_service(database, &service.id)
+        .await
+        .map_err(said)?
+    {
+        let mut answered_by = Vec::new();
+        for (_, node) in chosen
+            .iter()
+            .filter(|(hostname, _)| port.hostname.as_deref() == Some(hostname.as_str()))
+        {
+            answered_by.push(
+                crate::infra::network::find(database, node)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_or_else(|| node.clone(), |row| row.name),
+            );
+        }
+        opened.push(Opened {
+            port: port.id,
+            container_port: port.container_port,
+            hostname: port.hostname,
+            published_port: port.host_port,
+            answered_by,
+        });
     }
 
     Ok(ServiceDescribedResponse {
@@ -56,7 +89,11 @@ pub async fn run(
         command: service.command.as_ref().map(ToString::to_string),
         memory_bytes: service.memory_limit,
         cpu_millicores: service.cpu_millicores,
+        disk_bytes: service.disk_limit,
+        track_tag: service.track_tag.clone(),
         auto_deploy: service.auto_deploy,
+        log_budget_bytes: service.log_budget,
+        log_timestamps: service.log_timestamps,
         copies: replicas::of_service(database, &service.id)
             .await
             .map_err(said)?
@@ -69,23 +106,47 @@ pub async fn run(
                 failing: copy.last_error,
             })
             .collect(),
-        ports: ports::of_service(database, &service.id)
-            .await
-            .map_err(said)?
-            .into_iter()
-            .map(|port| Opened {
-                container_port: port.container_port,
-                hostname: port.hostname,
-                published_port: port.host_port,
-            })
-            .collect(),
+        ports: opened,
         redirects: redirects::of_service(database, &service.id)
             .await
             .map_err(said)?
             .into_iter()
-            .map(|redirect| redirect.hostname)
+            .map(|redirect| Redirected {
+                hostname: redirect.hostname,
+                to: redirect.target,
+            })
             .collect(),
+        volumes: volumes::of_service(database, &service.id)
+            .await
+            .map_err(said)?
+            .into_iter()
+            .map(|volume| Kept {
+                volume: volume.id,
+                name: volume.name,
+                path: volume.path,
+            })
+            .collect(),
+        lets_in: allowlists::admitted(database, &Door::Service(service.id.clone()))
+            .await
+            .map_err(said)?
+            .entries()
+            .iter()
+            .map(|entry| entry.address())
+            .collect(),
+        groups,
         variables,
+        revisions: config_history::of_service(database, &service.id)
+            .await
+            .map_err(said)?
+            .into_iter()
+            .take(REVISIONS)
+            .map(|revision| Revised {
+                revision: revision.id,
+                seconds_ago: (now - revision.created_at) / 1000,
+                reason: revision.reason,
+                names: revision.env.into_keys().collect(),
+            })
+            .collect(),
         releases: releases::of_service(database, &service.id)
             .await
             .map_err(said)?

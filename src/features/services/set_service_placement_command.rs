@@ -36,8 +36,9 @@ pub struct On<'a> {
 pub struct SetServicePlacement<'a> {
     pub project: &'a Project,
     pub service: &'a Service,
-    /// The form, read as `slot-{n}` → node id; empty means "here".
-    pub fields: &'a std::collections::HashMap<String, String>,
+    /// Where each copy named is asked to be, by slot: empty is this node.
+    /// A slot not named stays where it is.
+    pub slots: &'a [(u32, String)],
     pub replicas: &'a str,
     /// `ANYWHERE`, empty for here, or a node id.
     pub on: &'a str,
@@ -74,7 +75,8 @@ impl SetServicePlacement<'_> {
         let moves: Vec<(&crate::domain::entities::replica::Replica, Option<String>)> = placements
             .iter()
             .filter_map(|replica| {
-                let chosen = self.fields.get(&format!("slot-{}", replica.slot))?.trim();
+                let (_, chosen) = self.slots.iter().find(|(slot, _)| *slot == replica.slot)?;
+                let chosen = chosen.trim();
                 let wanted = (!chosen.is_empty()).then(|| chosen.to_string());
                 (wanted.as_deref() != replica.node_id.as_deref()).then_some((replica, wanted))
             })

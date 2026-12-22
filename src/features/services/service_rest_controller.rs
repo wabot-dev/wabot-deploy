@@ -1535,11 +1535,17 @@ impl ServiceRestController {
             database: &self.state.database,
             deployer: &self.state.deployer,
         };
+        let slots: Vec<(u32, String)> = form
+            .iter()
+            .filter_map(|(name, node)| {
+                Some((name.strip_prefix("slot-")?.parse().ok()?, node.clone()))
+            })
+            .collect();
         let command =
             crate::features::services::set_service_placement_command::SetServicePlacement {
                 project: &project,
                 service: &service,
-                fields: &form,
+                slots: &slots,
                 replicas: field(&form, "replicas"),
                 on: field(&form, "new-on"),
             };
