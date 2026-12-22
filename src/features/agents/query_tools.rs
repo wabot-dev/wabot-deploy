@@ -6,18 +6,23 @@ use std::sync::Arc;
 use wabot::prelude::*;
 
 use crate::domain::entities::agent::Agent;
+use crate::features::agents::buckets_listed_response::BucketsListedResponse;
+use crate::features::agents::database_described_response::DatabaseDescribedResponse;
 use crate::features::agents::project_described_response::ProjectDescribedResponse;
 use crate::features::agents::project_named_request::ProjectNamedRequest;
 use crate::features::agents::read_service_logs_request::ReadServiceLogsRequest;
+use crate::features::agents::see_stability_request::SeeStabilityRequest;
 use crate::features::agents::service_described_response::ServiceDescribedResponse;
 use crate::features::agents::service_logs_read_response::ServiceLogsReadResponse;
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::features::agents::services_listed_response::ServicesListedResponse;
+use crate::features::agents::stability_described_response::StabilityDescribedResponse;
 use crate::features::agents::zone_described_response::ZoneDescribedResponse;
 use crate::features::agents::zone_named_request::ZoneNamedRequest;
 use crate::features::agents::zones_listed_response::ZonesListedResponse;
 use crate::features::agents::{
-    agent_describe_project, agent_describe_service, agent_describe_zone, agent_list_services,
+    agent_describe_database, agent_describe_project, agent_describe_service,
+    agent_describe_stability, agent_describe_zone, agent_list_buckets, agent_list_services,
     agent_list_zones, agent_read_service_logs,
 };
 use crate::shell::state::ConsoleState;
@@ -76,5 +81,35 @@ impl QueryTools {
     #[tool("Describe one DNS zone: every record with its id, the name servers its registrar has to list, and what the registrar listed when it was last asked. Needs queries on the project.")]
     async fn describe_zone(&self, args: ZoneNamedRequest) -> Result<ZoneDescribedResponse, String> {
         agent_describe_zone::run(&self.state.database, &self.agent, &args).await
+    }
+
+    #[tool("Describe one managed database beyond what describe_service says: its engine and version, the name it is reached at, whether it is published, who signs its certificate, who its list lets in, and what restore_copy could bring it back to. Never its user or password. Needs queries on the project.")]
+    async fn describe_database(
+        &self,
+        args: ServiceNamedRequest,
+    ) -> Result<DatabaseDescribedResponse, String> {
+        agent_describe_database::run(
+            &self.state.database,
+            &self.state.config.node.data_dir,
+            &self.agent,
+            &args,
+        )
+        .await
+    }
+
+    #[tool("List the buckets of a store: what each holds and may hold, whether it is public, how long it keeps things, and its keys by name (never a secret). Needs queries on the project.")]
+    async fn list_buckets(
+        &self,
+        args: ServiceNamedRequest,
+    ) -> Result<BucketsListedResponse, String> {
+        agent_list_buckets::run(&self.state.database, &self.agent, &args).await
+    }
+
+    #[tool("Say how a service held up over the last days, a day at a time, as its Stability tab judges it: availability, memory, CPU, traffic, and disk, backups and replicas where it has them, each with why, and the day's deploys, crashes and memory kills. Days and times are UTC. Needs queries on the project.")]
+    async fn describe_stability(
+        &self,
+        args: SeeStabilityRequest,
+    ) -> Result<StabilityDescribedResponse, String> {
+        agent_describe_stability::run(&self.state.database, &self.agent, &args).await
     }
 }

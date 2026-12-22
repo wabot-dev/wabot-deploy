@@ -27,6 +27,7 @@ use wabot_feature_mcp::{
 use crate::domain::entities::agent::Agent;
 use crate::features::agents::access_tools::AccessTools;
 use crate::features::agents::control_tools::ControlTools;
+use crate::features::agents::data_tools::DataTools;
 use crate::features::agents::node_control_tools::NodeControlTools;
 use crate::features::agents::node_tools::NodeTools;
 use crate::features::agents::project_tools::ProjectTools;
@@ -58,6 +59,7 @@ pub fn register(container: &Container) {
         ControlTools,
         ServiceTools,
         ProjectTools,
+        DataTools,
         NodeTools,
         NodeControlTools
     );
@@ -89,7 +91,8 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tools(QueryTools::register_tools(container))
         .tools(ControlTools::register_tools(container))
         .tools(ServiceTools::register_tools(container))
-        .tools(ProjectTools::register_tools(container));
+        .tools(ProjectTools::register_tools(container))
+        .tools(DataTools::register_tools(container));
     if the_nodes_own {
         server = server
             .tools(NodeTools::register_tools(container))
@@ -134,6 +137,10 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tool_options("remove_volume", ToolOptions::new().destructive(true))
         .tool_options("move_copy", ToolOptions::new().destructive(true))
         .tool_options("describe_project", read())
+        .tool_options("describe_database", read())
+        .tool_options("list_buckets", read())
+        .tool_options("describe_stability", read())
+        .tool_options("delete_bucket", ToolOptions::new().destructive(true))
         .tool_options("delete_env_group", ToolOptions::new().destructive(true))
         .tool_options("set_registry_domain", ToolOptions::new().destructive(true))
         .tool_options("delete_project", ToolOptions::new().destructive(true))
@@ -2162,7 +2169,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 74, "{tools:#?}");
+        assert_eq!(tools.len(), 86, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2171,6 +2178,9 @@ mod tests {
             "list_zones",
             "describe_zone",
             "describe_project",
+            "describe_database",
+            "list_buckets",
+            "describe_stability",
             "describe_node",
             "list_nodes",
             "list_organisations",
@@ -2197,6 +2207,7 @@ mod tests {
             "delete_env_group",
             "set_registry_domain",
             "delete_project",
+            "delete_bucket",
             "drain_node",
             "forget_node",
             "delete_organisation",
@@ -2238,7 +2249,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 41, "{there:?}");
+        assert_eq!(there.len(), 53, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -4597,6 +4608,595 @@ mod tests {
             .await
             .expect("read")
             .is_empty());
+    }
+
+    /// Every tool that changes what a project keeps, with arguments that
+    /// would do it.
+    fn every_change_to_what_a_project_keeps() -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "create_database",
+                json!({ "project": "shop", "name": "orders", "engine": "postgres" }),
+            ),
+            (
+                "name_database",
+                of_api(json!({ "hostname": "db.shop.example" })),
+            ),
+            ("publish_database", of_api(json!({ "published": true }))),
+            (
+                "set_database_certificate",
+                of_api(json!({ "signed_here": true })),
+            ),
+            ("restore_copy", of_api(json!({}))),
+            (
+                "create_store",
+                json!({ "project": "shop", "name": "files", "disk": "1GB" }),
+            ),
+            (
+                "create_bucket",
+                json!({ "project": "shop", "store": "api", "name": "media", "max_size": "1GB" }),
+            ),
+            (
+                "set_bucket_limits",
+                json!({ "project": "shop", "store": "api", "bucket": "media", "max_size": "2GB" }),
+            ),
+            (
+                "delete_bucket",
+                json!({ "project": "shop", "store": "api", "bucket": "media" }),
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn queries_and_a_closed_project_change_nothing_a_project_keeps() {
+        let world = world().await;
+        let project = world.project(None).await;
+        let before = everything_about(&world).await;
+
+        for (tool, arguments) in every_change_to_what_a_project_keeps() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+            assert!(
+                refused
+                    .text()
+                    .contains("No project \"shop\" is open to you"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        for reads in ["describe_database", "list_buckets", "describe_stability"] {
+            let refused = world.call(reads, of_api(json!({}))).await;
+            assert!(
+                refused.is_error && refused.text().contains("No project \"shop\""),
+                "{reads}: {}",
+                refused.text()
+            );
+        }
+
+        projects::set_agents_ceiling(
+            &world.console.database,
+            &project.id,
+            Some(AgentLevel::Control),
+        )
+        .await
+        .expect("opened");
+        for reads in ["describe_database", "list_buckets", "describe_stability"] {
+            let unheld = world.call(reads, of_api(json!({}))).await;
+            assert!(
+                unheld.is_error && unheld.text().contains("request_access"),
+                "{reads}: {}",
+                unheld.text()
+            );
+        }
+        world.granted("queries").await;
+        for (tool, arguments) in every_change_to_what_a_project_keeps() {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool} was done or asked on queries: {}",
+                refused.text()
+            );
+            assert!(
+                refused.text().contains("control"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(everything_about(&world).await, before);
+        assert_eq!(
+            services::all(&world.console.database, None)
+                .await
+                .expect("services")
+                .len(),
+            1
+        );
+    }
+
+    /// The managed database an agent made, as its rows read now.
+    async fn orders(
+        world: &World,
+    ) -> (
+        crate::domain::entities::service::Service,
+        crate::domain::entities::database::Database,
+    ) {
+        let database = &world.console.database;
+        let service = services::all(database, None)
+            .await
+            .expect("services")
+            .into_iter()
+            .find(|service| service.slug == "orders")
+            .expect("the database");
+        let row = crate::infra::repositories::databases::of_service(database, &service.id)
+            .await
+            .expect("read")
+            .expect("its row");
+        (service, row)
+    }
+
+    #[tokio::test]
+    async fn a_database_an_agent_makes_is_closed_to_everybody_and_its_password_is_in_no_answer() {
+        use crate::domain::values::allowlist::Door;
+        use crate::infra::repositories::{allowlists, ports};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+
+        for (refused, arguments) in [
+            (
+                "a size nobody offers",
+                json!({ "project": "shop", "name": "orders", "engine": "postgres", "memory": "100MB" }),
+            ),
+            (
+                "an engine under its floor",
+                json!({ "project": "shop", "name": "orders", "engine": "mysql", "memory": "64MB" }),
+            ),
+            (
+                "a cache that is not Valkey",
+                json!({ "project": "shop", "name": "orders", "engine": "postgres", "mode": "cache" }),
+            ),
+        ] {
+            let answer = world.call("create_database", arguments).await;
+            assert!(answer.is_error, "{refused}: {}", answer.text());
+        }
+        assert_eq!(services::all(database, None).await.expect("read").len(), 1);
+
+        let made = done(
+            &world,
+            "create_database",
+            json!({ "project": "shop", "name": "orders", "engine": "postgres", "memory": "256MB" }),
+        )
+        .await;
+        let (service, row) = orders(&world).await;
+        assert!(service.kind.is_database());
+        assert_eq!(service.memory_limit, Some(256 * 1024 * 1024));
+        assert!(
+            allowlists::of(database, &Door::Service(service.id.clone()))
+                .await
+                .expect("its list")
+                .is_empty(),
+            "born closed to everybody"
+        );
+        assert!(ports::of_service(database, &service.id)
+            .await
+            .expect("its port")
+            .iter()
+            .all(|port| port.host_port.is_none()));
+        assert!(made.contains("closed to everybody"), "{made}");
+
+        let arguments = json!({ "project": "shop", "service": "orders" });
+        for (tool, answer) in [
+            ("create_database", made),
+            (
+                "describe_database",
+                world
+                    .call("describe_database", arguments.clone())
+                    .await
+                    .text(),
+            ),
+            (
+                "describe_service",
+                world
+                    .call("describe_service", arguments.clone())
+                    .await
+                    .text(),
+            ),
+            (
+                "list_services",
+                world
+                    .call("list_services", json!({ "project": "shop" }))
+                    .await
+                    .text(),
+            ),
+        ] {
+            assert!(
+                !answer.contains(&row.admin_password)
+                    && !answer.contains(&row.replication_password),
+                "{tool} carries a password: {answer}"
+            );
+        }
+        let described = world
+            .call("describe_database", arguments.clone())
+            .await
+            .json();
+        assert_eq!(described["engine"], json!("postgres"));
+        assert_eq!(described["published_port"], json!(null));
+        assert_eq!(described["lets_in"], json!([]));
+        assert!(described["restorable"]
+            .as_str()
+            .expect("a sentence")
+            .contains("No backup"));
+
+        let unrestored = world.call("restore_copy", arguments.clone()).await;
+        assert!(
+            unrestored.is_error && !unrestored.input_required,
+            "{}",
+            unrestored.text()
+        );
+        let plain = world.call("restore_copy", of_api(json!({}))).await;
+        assert!(
+            plain.is_error && plain.text().contains("neither"),
+            "{}",
+            plain.text()
+        );
+        assert_eq!(services::all(database, None).await.expect("read").len(), 2);
+
+        let not_one = world.call("describe_database", of_api(json!({}))).await;
+        assert!(not_one.is_error && not_one.text().contains("not a managed database"));
+        let not_one = world
+            .call("publish_database", of_api(json!({ "published": true })))
+            .await;
+        assert!(
+            not_one.is_error && !not_one.input_required,
+            "{}",
+            not_one.text()
+        );
+    }
+
+    /// **Who may connect is a person's to say**, for a database as for
+    /// any service: published while its list lets nobody in, it reaches
+    /// nobody; published once somebody is let in, the person is asked;
+    /// and what cuts a client off is asked too.
+    #[tokio::test]
+    async fn publishing_naming_and_signing_a_database_ask_when_somebody_is_on_the_other_side() {
+        use crate::domain::values::allowlist::{Allowlist, Door};
+        use crate::infra::edge::policy::{self, RenewWith};
+        use crate::infra::repositories::{allowlists, ports};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        done(
+            &world,
+            "create_database",
+            json!({ "project": "shop", "name": "orders", "engine": "postgres" }),
+        )
+        .await;
+        let (service, _) = orders(&world).await;
+        let of_orders = |more: Value| {
+            let mut arguments = json!({ "project": "shop", "service": "orders" });
+            if let (Some(all), Some(more)) = (arguments.as_object_mut(), more.as_object()) {
+                all.extend(more.clone());
+            }
+            arguments
+        };
+        let port = || async {
+            ports::of_service(database, &service.id)
+                .await
+                .expect("its port")
+                .remove(0)
+        };
+
+        let said = done(
+            &world,
+            "publish_database",
+            of_orders(json!({ "published": true })),
+        )
+        .await;
+        assert!(said.contains("lets nobody in"), "{said}");
+        assert!(port().await.host_port.is_some());
+        let again = world
+            .call("publish_database", of_orders(json!({ "published": true })))
+            .await;
+        assert!(again.is_error && !again.input_required, "{}", again.text());
+
+        let back = of_orders(json!({ "published": false }));
+        let asked = world.call("publish_database", back.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        let declined = world
+            .agent
+            .answer_tool("publish_database", back.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(port().await.host_port.is_some());
+        agreed(&world, "publish_database", back).await;
+        assert!(port().await.host_port.is_none());
+
+        allowlists::set(
+            database,
+            &Door::Service(service.id.clone()),
+            &Allowlist::everyone(),
+        )
+        .await
+        .expect("opened by a person");
+        let open = of_orders(json!({ "published": true }));
+        let asked = world.call("publish_database", open.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("everybody"));
+        assert!(
+            port().await.host_port.is_none(),
+            "nothing was done by asking"
+        );
+        agreed(&world, "publish_database", open).await;
+        assert!(port().await.host_port.is_some());
+
+        // A database always answers to a name, its own to begin with, so
+        // giving it one replaces one.
+        let named = of_orders(json!({ "hostname": "db.shop.example" }));
+        let asked = world.call("name_database", named.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("instead of orders"));
+        assert_eq!(port().await.hostname, None, "nothing was done by asking");
+        agreed(&world, "name_database", named.clone()).await;
+        let same = done(&world, "name_database", named).await;
+        assert!(same.contains("already"), "{same}");
+        assert_eq!(port().await.hostname.as_deref(), Some("db.shop.example"));
+        let renamed = of_orders(json!({ "hostname": "sql.shop.example" }));
+        let asked = world.call("name_database", renamed.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("db.shop.example"));
+        assert_eq!(port().await.hostname.as_deref(), Some("db.shop.example"));
+        agreed(&world, "name_database", renamed).await;
+        assert_eq!(port().await.hostname.as_deref(), Some("sql.shop.example"));
+
+        let signed = of_orders(json!({ "signed_here": true }));
+        let asked = world.call("set_database_certificate", signed.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert_ne!(
+            policy::for_name(database, "sql.shop.example")
+                .await
+                .renew_with,
+            RenewWith::SelfSigned
+        );
+        agreed(&world, "set_database_certificate", signed.clone()).await;
+        assert_eq!(
+            policy::for_name(database, "sql.shop.example")
+                .await
+                .renew_with,
+            RenewWith::SelfSigned
+        );
+        let already = done(&world, "set_database_certificate", signed).await;
+        assert!(already.contains("already"), "{already}");
+    }
+
+    /// A store its person made in the console, in a project open to
+    /// agents as far as control, and the agent granted that.
+    async fn a_store(world: &World) -> crate::domain::entities::service::Service {
+        let database = &world.console.database;
+        let store = crate::features::fixtures::store_in(database, 10 * 1024 * 1024 * 1024).await;
+        projects::set_agents_ceiling(database, &store.project_id, Some(AgentLevel::Control))
+            .await
+            .expect("opened");
+        world.granted("control").await;
+        store
+    }
+
+    #[tokio::test]
+    async fn a_bucket_an_agent_makes_is_private_and_a_key_is_never_read_or_made() {
+        use crate::infra::repositories::object_stores;
+        let world = world().await;
+        let store = a_store(&world).await;
+        let database = &world.console.database;
+        let of_files = |more: Value| {
+            let mut arguments = json!({ "project": "shop", "store": "files" });
+            if let (Some(all), Some(more)) = (arguments.as_object_mut(), more.as_object()) {
+                all.extend(more.clone());
+            }
+            arguments
+        };
+        let media = || async {
+            object_stores::bucket(database, &store.id, "media")
+                .await
+                .expect("read")
+        };
+
+        let said = done(
+            &world,
+            "create_bucket",
+            of_files(json!({ "name": "media", "max_size": "1GB" })),
+        )
+        .await;
+        assert!(
+            said.contains("private") && said.contains("no key"),
+            "{said}"
+        );
+        let bucket = media().await.expect("the bucket");
+        assert!(!bucket.public);
+        assert_eq!(bucket.max_size, 1024 * 1024 * 1024);
+
+        let mut ruled = bucket.clone();
+        ruled.cors_origins =
+            crate::domain::values::cors_origin::CorsOrigin::parse_lines("https://app.example")
+                .expect("an origin");
+        object_stores::set_access_rules(database, &ruled)
+            .await
+            .expect("a person's rule");
+        object_stores::create_key(
+            database,
+            &crate::domain::entities::bucket_key::BucketKey {
+                id: "key-1".into(),
+                bucket_id: bucket.id.clone(),
+                name: "uploader".into(),
+                access_key_id: "GK0000".into(),
+                secret_key: "k-very-secret".into(),
+                access: crate::domain::entities::bucket_key::Access::ReadWrite,
+            },
+        )
+        .await
+        .expect("a person's key");
+
+        let listed = world
+            .call(
+                "list_buckets",
+                json!({ "project": "shop", "service": "files" }),
+            )
+            .await;
+        assert!(!listed.is_error, "{}", listed.text());
+        assert!(
+            !listed.text().contains("k-very-secret"),
+            "{}",
+            listed.text()
+        );
+        let answer = listed.json();
+        assert_eq!(answer["buckets"][0]["bucket"], json!("media"));
+        assert_eq!(answer["buckets"][0]["keys"], json!(["uploader"]));
+        assert_eq!(answer["buckets"][0]["public"], json!(false));
+
+        done(
+            &world,
+            "set_bucket_limits",
+            of_files(json!({ "bucket": "media", "max_size": "2GB" })),
+        )
+        .await;
+        let bucket = media().await.expect("the bucket");
+        assert_eq!(bucket.max_size, 2 * 1024 * 1024 * 1024);
+        assert_eq!(
+            bucket.cors_origins.len(),
+            1,
+            "which pages reach it is as it was"
+        );
+
+        let shorter = of_files(json!({ "bucket": "media", "expire_days": 30 }));
+        let asked = world.call("set_bucket_limits", shorter.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("30 days"));
+        let declined = world
+            .agent
+            .answer_tool("set_bucket_limits", shorter.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert_eq!(media().await.expect("the bucket").expire_days, None);
+        agreed(&world, "set_bucket_limits", shorter).await;
+        assert_eq!(media().await.expect("the bucket").expire_days, Some(30));
+        done(
+            &world,
+            "set_bucket_limits",
+            of_files(json!({ "bucket": "media", "expire_days": 60 })),
+        )
+        .await;
+        let bucket = media().await.expect("the bucket");
+        assert_eq!(bucket.expire_days, Some(60));
+        assert_eq!(
+            bucket.max_size,
+            2 * 1024 * 1024 * 1024,
+            "what was left out stays"
+        );
+        done(
+            &world,
+            "set_bucket_limits",
+            of_files(json!({ "bucket": "media", "expire_days": 0 })),
+        )
+        .await;
+        assert_eq!(media().await.expect("the bucket").expire_days, None);
+        assert_eq!(media().await.expect("the bucket").cors_origins.len(), 1);
+
+        let gone = of_files(json!({ "bucket": "media" }));
+        let asked = world.call("delete_bucket", gone.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(asked.questions()[0].1.contains("its 1 key"));
+        let declined = world
+            .agent
+            .answer_tool("delete_bucket", gone.clone(), &asked, "decline")
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(media().await.is_some());
+
+        let unknown = world
+            .call("delete_bucket", of_files(json!({ "bucket": "nothing" })))
+            .await;
+        assert!(
+            unknown.is_error && !unknown.input_required,
+            "{}",
+            unknown.text()
+        );
+        assert!(
+            unknown.text().contains("list_buckets"),
+            "{}",
+            unknown.text()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_store_is_made_only_where_the_node_runs_them_and_a_plain_service_is_no_store() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        crate::infra::node::settings::set_buckets_enabled(database, false)
+            .await
+            .expect("off");
+
+        let off = world
+            .call(
+                "create_store",
+                json!({ "project": "shop", "name": "files", "disk": "1GB", "hostname": "files.shop.example" }),
+            )
+            .await;
+        assert!(off.is_error, "{}", off.text());
+        assert_eq!(services::all(database, None).await.expect("read").len(), 1);
+
+        for (tool, arguments) in [
+            (
+                "create_bucket",
+                json!({ "project": "shop", "store": "api", "name": "media", "max_size": "1GB" }),
+            ),
+            (
+                "delete_bucket",
+                json!({ "project": "shop", "store": "api", "bucket": "media" }),
+            ),
+            ("list_buckets", of_api(json!({}))),
+        ] {
+            let refused = world.call(tool, arguments).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{tool}: {}",
+                refused.text()
+            );
+            assert!(
+                refused.text().contains("not a store"),
+                "{tool}: {}",
+                refused.text()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_holding_queries_reads_how_a_service_held_up_a_day_at_a_time() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Queries)).await;
+        world.granted("queries").await;
+
+        let week = world.call("describe_stability", of_api(json!({}))).await;
+        assert!(!week.is_error, "{}", week.text());
+        let days = week.json()["days"].as_array().expect("days").clone();
+        assert_eq!(days.len(), 7);
+        assert!(days[6]["judged"]
+            .as_array()
+            .expect("what it is judged on")
+            .iter()
+            .any(|judged| judged["what"] == "availability"));
+        let three = world
+            .call("describe_stability", of_api(json!({ "days": 3 })))
+            .await
+            .json();
+        assert_eq!(three["days"].as_array().expect("days").len(), 3);
     }
 
     async fn this_node(world: &World) -> String {
