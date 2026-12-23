@@ -157,6 +157,7 @@ pub fn disks_card<'a>(
     placements: &'a [crate::domain::entities::replica::Replica],
     nodes: &'a [crate::infra::network::Node],
     at: &'a Running<'a>,
+    stays: bool,
 ) -> impl Renderable + 'a {
     let live: Vec<&crate::domain::entities::replica::Replica> =
         placements.iter().filter(|r| !r.evicted()).collect();
@@ -197,7 +198,11 @@ pub fn disks_card<'a>(
                         }
                     </tbody>
                 </table>
-                <p class="field-hint">(t("One disk per copy. It survives deployments and goes when the copy does."))</p>
+                @if stays {
+                    <p class="field-hint">(t("One disk per copy. It survives deployments, and stays on the node when the copy is taken away."))</p>
+                } @else {
+                    <p class="field-hint">(t("One disk per copy. It survives deployments and goes when the copy does."))</p>
+                }
             </div>
         </section>
     }

@@ -99,6 +99,7 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("On a published port, connections already open stay open.", "En un puerto publicado, las conexiones ya abiertas siguen abiertas."),
     ("One directory per copy, on the node that runs it. What the image has at that path is hidden by it.", "Un directorio por copia, en el nodo que la corre. Oculta lo que la imagen tenga en esa ruta."),
     ("One disk per copy. It survives deployments and goes when the copy does.", "Un disco por copia. Sobrevive a los despliegues y se va con la copia."),
+    ("One disk per copy. It survives deployments, and stays on the node when the copy is taken away.", "Un disco por copia. Sobrevive a los despliegues y se queda en el nodo cuando se quita la copia."),
     ("Only inside the project.", "Solo dentro del proyecto."),
     ("Only nodes with a public address that agreed to serve names.", "Solo nodos con dirección pública que aceptaron servir nombres."),
     ("Open its capabilities", "Abrir sus capacidades"),

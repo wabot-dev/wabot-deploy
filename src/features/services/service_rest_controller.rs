@@ -6575,6 +6575,58 @@ mod tests {
         );
     }
 
+    /// The card said a disk goes when its copy does, for every kind of
+    /// service, and a plain one's stays: on the VM on 2026-12-23 a second
+    /// copy taken away left its directory, and a second copy made again
+    /// had the first one's files.
+    #[tokio::test]
+    async fn a_plain_services_disk_is_said_to_stay_when_its_copy_is_taken_away() {
+        let console = Console::new().await;
+        let cookie = console.signed_in().await;
+        let plain = placed_service(&console, &cookie).await;
+        crate::infra::repositories::volumes::create(&console.database, &plain.id, "data", "/data")
+            .await
+            .expect("volume");
+        crate::features::databases::create_database_command::CreateDatabase {
+            project_id: &plain.project_id,
+            name: "orders",
+            engine: crate::domain::entities::database::Engine::Postgres,
+            version: "17",
+            memory_limit: 256 * 1024 * 1024,
+            image: None,
+            on: None,
+            mode: crate::domain::entities::database::Mode::Store,
+        }
+        .run(&console.database)
+        .await
+        .expect("database");
+
+        let read = |slug: &'static str| {
+            let console = &console;
+            let cookie = &cookie;
+            async move {
+                console
+                    .harness
+                    .get(&format!("/projects/shared/services/{slug}"))
+                    .header("cookie", cookie)
+                    .send()
+                    .await
+                    .body
+            }
+        };
+        let stays = "stays on the node when the copy is taken away";
+        let goes = "goes when the copy does";
+
+        let body = read("web").await;
+        assert!(body.contains("Persistent disks"), "{body}");
+        assert!(body.contains(stays), "{body}");
+        assert!(!body.contains(goes), "{body}");
+
+        let body = read("orders").await;
+        assert!(body.contains(goes), "{body}");
+        assert!(!body.contains(stays), "{body}");
+    }
+
     /// A hostname that names another node tells that node.
     ///
     /// **Found on the real network.** `ports::create` writes the edge row

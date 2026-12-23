@@ -196,7 +196,8 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
             // dashes explaining an absence nobody asked about.
             @if !page.volumes.is_empty() {
                 (service_running_component::disks_card(
-                    page.volumes, page.placements, page.nodes, &page.running))
+                    page.volumes, page.placements, page.nodes, &page.running,
+                    !service.kind.is_managed()))
             }
         } @else {
             (service_placement_component::from_elsewhere_card(
