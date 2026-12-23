@@ -355,7 +355,7 @@ impl DatabaseRestController {
     #[middleware(SessionMiddleware)]
     async fn restore(&self, request: Request) -> RestResult<Response> {
         let path = request.uri().path().to_string();
-        let Some((project, service, back)) =
+        let Some((project, service, _)) =
             crate::features::services::service_rest_controller::locate_for(
                 &self.state,
                 &self.auth,
@@ -365,6 +365,10 @@ impl DatabaseRestController {
         else {
             return Ok(see_other("/projects?error=no+such+service"));
         };
+        let here = format!(
+            "/projects/{}/services/{}/restore",
+            project.slug, service.slug
+        );
         let form = match read_form(request).await {
             Ok(form) => form,
             Err(response) => return Ok(response),
@@ -400,7 +404,7 @@ impl DatabaseRestController {
         };
         let made = match restored {
             Ok(made) => made,
-            Err(reason) => return Ok(back_with_error(&format!("{back}/restore"), &reason)),
+            Err(reason) => return Ok(back_with_error(&here, &reason)),
         };
 
         let command = crate::infra::deploy::jobs::DeployService::new(&made.service_id, None);
@@ -1358,6 +1362,11 @@ mod tests {
     /// asked for already holds whatever is being undone. The refusal says
     /// which directory it looked in — in the middle of a recovery, "you
     /// have nothing" had better name where it looked.
+    ///
+    /// From 0.49.0 the refusal went to `/projects/<project>/restore`,
+    /// which is no page, and this only asked that it carried one: found
+    /// on the VM on 2026-12-23, when a restore refused for room answered
+    /// 404.
     #[tokio::test]
     async fn a_moment_no_backup_can_reach_is_refused() {
         let console = Console::new().await;
@@ -1389,7 +1398,10 @@ mod tests {
             .send()
             .await;
         let location = refused.header("location").unwrap_or_default().to_string();
-        assert!(location.contains("error="), "{location}");
+        assert!(
+            location.starts_with("/projects/my-api/services/orders/restore?error="),
+            "on the page it was typed into: {location}"
+        );
         assert!(
             location.contains("backups"),
             "and where it looked: {location}"
