@@ -1266,3 +1266,25 @@ pidiera una segunda copia habría arrancado sobre los datos de otro.
 `container_id_for`, hecha preguntándole a ella. La copia de otro nodo
 sigue como estaba: ese nodo no sabe distinguir un borrado de un cambio
 de sitio, y su directorio se queda.
+
+Los dos arreglos se recorrieron en la VM el 2026-12-23, con 66 MB por
+prometer. Un PostgreSQL de 128 MB y un MySQL de 256 MB se rechazaron con
+la frase del nodo y no se creó nada; un Valkey de 64 MB se creó; lo
+pedido en el otro nodo se rechazó con el nombre de ese nodo. Un store y
+las dos restauraciones se rechazaron con el nodo lleno y se crearon al
+hacerles sitio. Borrar un servicio que había tenido dos copias se llevó
+los dos directorios, lo borrara una persona o un agente.
+
+El recorrido encontró dos cosas más, y las dos eran una frase que la
+máquina no respaldaba. La tarjeta de los discos de un servicio decía «se
+va con la copia» de cualquier servicio, y eso es de un standby: el
+directorio de la segunda copia se quedó, y una segunda copia creada
+después arrancó con el fichero de la anterior. La tarjeta dice ahora
+cuál de las dos cosas pasa. Y una restauración rechazada en la consola
+respondía 404 desde la 0.49.0: la puerta mandaba el rechazo a
+`/projects/<proyecto>/restore`, que no es una página, y la prueba que
+decía «con el motivo en la página donde se escribió» solo comprobaba
+que la dirección llevara un error. Lo encontró el rechazo por sitio, que
+es nuevo; los que ya había —un momento que ningún respaldo alcanza, un
+nombre ocupado— llevaban ahí desde entonces. Vuelve al formulario, con
+el motivo escrito.

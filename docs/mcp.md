@@ -813,14 +813,47 @@ public name. Each page was read as text.
 The VM was left with the door on, every project closed and no agent
 connected.
 
+**What that walk found was walked again on 2026-12-23**, once fixed
+(`docs/architecture.md` §10.24), by a person at the console and then by
+an agent, on a node with 66 MB left to promise:
+
+- PostgreSQL at 128 MB and MySQL at 256 MB were refused in the node's
+  sentence and nothing was made; Valkey at 64 MB was made and started.
+  Asked for on the other node, which had 18 MB left, a database and a
+  plain service were refused in that node's name.
+- A store, a copy restored beside a database and one restored beside a
+  store were refused on the full node. With a database stopped to give
+  its room back, the restored copy came up from a backup taken a minute
+  before and a store started Garage; the next of each was refused.
+- `create_database`, here and on the other node, and `create_store`
+  were answered the same sentences.
+- A service with a volume ran as two copies and then as one. The second
+  copy's directory stayed with the file written in it, `doctor` and
+  Status named it, and a second copy made again had that file. Deleting
+  the service took both directories and left `doctor` nothing of it to
+  name.
+- `set_copies` asked with the sentence about what a copy kept, changed
+  nothing when declined, and left the directory when accepted;
+  `delete_service` then took both, as the console had.
+
+Two more things it found, both a sentence the machine did not agree
+with, fixed and seen on the node rebuilt the same day. The card of a
+service's disks said one "goes when the copy does", which is a
+standby's and never a plain service's: it says which now. And a restore
+refused in the console answered 404, as it had since 0.49.0, because
+the refusal was sent to a page under the project that is not one: it
+goes back to the form, with the reason on it.
+
+
 Known and left:
 
 - A copy taken away by running fewer keeps what it stored on the node
   it ran on, which the question says, and `doctor` lists that directory
-  as an orphan until the service is deleted. Deleting the service or its
-  project takes it now, on the service's own node; a copy on another
-  node leaves its directory there, as it did (`CLAUDE.md`, "Things that
-  are still open").
+  as an orphan until the service is deleted. A copy made again in its
+  slot starts on what was left. Deleting the service or its project
+  takes it now, on the service's own node; a copy on another node leaves
+  its directory there, as it did (`CLAUDE.md`, "Things that are still
+  open").
 - `wabot-deploy restore`, at the node's terminal, does not ask the
   node's room or a quota: the copy it makes is started by the deployment
   whoever is at the terminal runs next.
