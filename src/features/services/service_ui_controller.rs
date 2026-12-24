@@ -382,7 +382,7 @@ impl ServiceUiController {
                     || crate::infra::backup::kept_here(
                         &self.state.config.node.data_dir,
                         &format!("{}.{}", project.slug, service.slug),
-                        engine.backup_file(),
+                        &engine.backup_files(),
                     )
             });
         // What this service keeps, which is a row per volume and a

@@ -172,7 +172,11 @@ fn prepare_valkey(plan: &Plan<'_>) -> std::io::Result<Preparation> {
             std::fs::remove_file(&pending)?;
         } else if let Some(restoring) = &plan.restoring {
             if !valkey_seeded(&volume) {
-                seed_valkey(&volume, &restoring.base.join(valkey::DUMP_FILE))?;
+                let resting = restoring.base.join(postgres::VOLUME).join(valkey::AOF_DIR);
+                match resting.is_dir() {
+                    true => seed_valkey_at_rest(&volume, &resting)?,
+                    false => seed_valkey(&volume, &restoring.base.join(valkey::DUMP_FILE))?,
+                }
             }
         }
     }
@@ -201,19 +205,40 @@ fn prepare_valkey(plan: &Plan<'_>) -> std::io::Result<Preparation> {
 /// by the caller only afterwards: a deployment that stops part way finds the
 /// source still there and does it again.
 fn seed_valkey(volume: &Path, rdb: &Path) -> std::io::Result<()> {
+    replace_aof(volume, |fresh| {
+        std::fs::copy(rdb, fresh.join(valkey::AOF_BASE))?;
+        std::fs::write(fresh.join(valkey::AOF_MANIFEST), valkey::manifest())
+    })
+}
+
+/// The AOF of a copy that was not running, whole: its base and what was
+/// appended after it, under the manifest that names them.
+fn seed_valkey_at_rest(volume: &Path, aof: &Path) -> std::io::Result<()> {
+    replace_aof(volume, |fresh| {
+        for entry in std::fs::read_dir(aof)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                std::fs::copy(entry.path(), fresh.join(entry.file_name()))?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn replace_aof(
+    volume: &Path,
+    fill: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let fresh = volume.join(format!("{}.new", valkey::AOF_DIR));
     remove_dir_if_there(&fresh)?;
     std::fs::create_dir_all(&fresh)?;
     private(&fresh, 0o700)?;
-    std::fs::copy(rdb, fresh.join(valkey::AOF_BASE))?;
-    private(&fresh.join(valkey::AOF_BASE), 0o600)?;
-    std::fs::write(fresh.join(valkey::AOF_MANIFEST), valkey::manifest())?;
-    private(&fresh.join(valkey::AOF_MANIFEST), 0o600)?;
-    remove_dir_if_there(&volume.join(valkey::AOF_DIR))?;
-    match std::fs::remove_file(volume.join(valkey::DUMP_FILE)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    fill(&fresh)?;
+    for entry in std::fs::read_dir(&fresh)? {
+        private(&entry?.path(), 0o600)?;
     }
+    remove_dir_if_there(&volume.join(valkey::AOF_DIR))?;
+    remove_file_if_there(&volume.join(valkey::DUMP_FILE))?;
     std::fs::rename(&fresh, volume.join(valkey::AOF_DIR))
 }
 
@@ -302,17 +327,26 @@ fn prepare_mysql(plan: &Plan<'_>) -> std::io::Result<Preparation> {
             if mysql_initialised(plan.data_dir, plan.container_id) {
                 discard_mysql_data(plan.data_dir, plan.container_id)?;
             }
-            std::fs::write(&script, mysql::restore_script())?;
-            mounts.push(BindMount {
-                source: restoring.base.clone(),
-                destination: mysql::BASE_MOUNT.to_string(),
-                read_only: true,
-            });
+            let resting = restoring.base.join(postgres::VOLUME);
+            match resting.join(mysql::INITIALISED).is_dir() {
+                true => {
+                    seed_mysql_at_rest(
+                        &mysql_data(plan.data_dir, plan.container_id),
+                        &resting.join(mysql::DATA_DIR),
+                    )?;
+                    remove_file_if_there(&script)?;
+                }
+                false => {
+                    std::fs::write(&script, mysql::restore_script())?;
+                    mounts.push(BindMount {
+                        source: restoring.base.clone(),
+                        destination: mysql::BASE_MOUNT.to_string(),
+                        read_only: true,
+                    });
+                }
+            }
         }
-        None => match std::fs::remove_file(&script) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        },
+        None => remove_file_if_there(&script)?,
     }
 
     Ok(Preparation {
@@ -346,9 +380,29 @@ pub fn mysql_restored(data_dir: &Path, container_id: &str) -> bool {
         .exists()
 }
 
-/// The same question the image's entrypoint asks before it initialises.
 fn mysql_initialised(data_dir: &Path, container_id: &str) -> bool {
-    mysql_data(data_dir, container_id).join("mysql").is_dir()
+    crate::infra::repositories::volumes::directory(data_dir, container_id, postgres::VOLUME)
+        .join(mysql::INITIALISED)
+        .is_dir()
+}
+
+/// The data directory of a copy that was not running, as it lay. Built
+/// beside the place it goes and marked before it is moved there, so a
+/// deployment that stops part way leaves nothing a server would start on.
+fn seed_mysql_at_rest(data: &Path, resting: &Path) -> std::io::Result<()> {
+    let fresh = data.with_extension("new");
+    remove_dir_if_there(&fresh)?;
+    crate::infra::backup::copy_tree(resting, &fresh)?;
+    std::fs::write(fresh.join(mysql::RESTORED_MARK), "")?;
+    remove_dir_if_there(data)?;
+    std::fs::rename(&fresh, data)
+}
+
+fn remove_file_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn discard_mysql_data(data_dir: &Path, container_id: &str) -> std::io::Result<()> {
@@ -360,7 +414,7 @@ fn discard_mysql_data(data_dir: &Path, container_id: &str) -> std::io::Result<()
 
 fn mysql_data(data_dir: &Path, container_id: &str) -> PathBuf {
     crate::infra::repositories::volumes::directory(data_dir, container_id, postgres::VOLUME)
-        .join("data")
+        .join(mysql::DATA_DIR)
 }
 
 fn prepare_postgres(plan: &Plan<'_>) -> std::io::Result<Preparation> {
@@ -664,9 +718,36 @@ pub fn tls_owner_is_wrong(_data_dir: &Path, _container_id: &str) -> bool {
 /// that has a `lost+found` in it.
 pub fn seeded(data_dir: &Path, container_id: &str) -> bool {
     crate::infra::repositories::volumes::directory(data_dir, container_id, postgres::VOLUME)
-        .join("pgdata")
+        .join(postgres::PGDATA_DIR)
         .join(postgres::VERSION_FILE)
         .exists()
+}
+
+/// Whether this copy's volume holds a database, by the file its engine's
+/// own start reads to know.
+pub fn holds_data(engine: Engine, data_dir: &Path, container_id: &str) -> bool {
+    crate::infra::repositories::volumes::root(data_dir)
+        .join(container_id)
+        .join(engine.resting_file())
+        .exists()
+}
+
+/// Copy the files of a database nothing is running on, as they lie, and
+/// say how much they hold; `None` when it holds no database yet.
+///
+/// The caller has asked the runtime that nothing runs on them: with
+/// nothing writing, a file copy is what the engine left, which it opens.
+pub fn copy_at_rest(
+    engine: Engine,
+    data_dir: &Path,
+    container_id: &str,
+    into: &Path,
+) -> std::io::Result<Option<u64>> {
+    if !holds_data(engine, data_dir, container_id) {
+        return Ok(None);
+    }
+    let from = crate::infra::repositories::volumes::root(data_dir).join(container_id);
+    crate::infra::backup::copy_tree(&from, into).map(Some)
 }
 
 /// What a standby's data directory was last able to run at.
@@ -1426,6 +1507,182 @@ mod tests {
             std::fs::read(aof.join(valkey::AOF_BASE)).expect("base"),
             b"REDIS0011first"
         );
+    }
+
+    /// A backup taken while a database was not running holds its files and
+    /// no dump, so a restore that knew only the dump would have refused a
+    /// backup that holds it.
+    #[test]
+    fn a_valkey_restored_from_files_at_rest_starts_on_its_whole_aof() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backup = dir.path().join("backups/1/volumes/shop.cache");
+        let resting = backup.join(postgres::VOLUME).join(valkey::AOF_DIR);
+        std::fs::create_dir_all(&resting).expect("its aof");
+        std::fs::write(resting.join(valkey::AOF_BASE), b"REDIS0011base").expect("base");
+        std::fs::write(resting.join("appendonly.aof.1.incr.aof"), b"appended").expect("incr");
+        std::fs::write(resting.join(valkey::AOF_MANIFEST), "the original's").expect("manifest");
+        let row = Database {
+            restored_from: Some(backup.display().to_string()),
+            ..valkey(crate::domain::entities::database::Mode::Store)
+        };
+        let mut plan = plan(dir.path(), "demo.db", &row, postgres::Role::Restoring);
+        plan.restoring = Some(Restoring {
+            base: backup.clone(),
+            archive: dir.path().join("wal"),
+            target: None,
+        });
+        prepare(&plan).expect("prepared");
+
+        let aof = valkey_volume(dir.path(), "demo.db").join(valkey::AOF_DIR);
+        assert_eq!(
+            std::fs::read(aof.join(valkey::AOF_BASE)).expect("base"),
+            b"REDIS0011base"
+        );
+        assert_eq!(
+            std::fs::read(aof.join("appendonly.aof.1.incr.aof")).expect("incr"),
+            b"appended",
+            "what was written after the base is the newest of what it held"
+        );
+        assert_eq!(
+            std::fs::read_to_string(aof.join(valkey::AOF_MANIFEST)).expect("manifest"),
+            "the original's",
+            "the manifest that names both files, not one naming the base alone"
+        );
+        assert!(valkey_restored(dir.path(), "demo.db"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                |path: &Path| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
+            assert_eq!(mode(&aof), 0o700);
+            assert_eq!(mode(&aof.join("appendonly.aof.1.incr.aof")), 0o600);
+        }
+
+        std::fs::write(aof.join("appendonly.aof.2.incr.aof"), b"written since").expect("writes");
+        prepare(&plan).expect("prepared again");
+        assert!(
+            aof.join("appendonly.aof.2.incr.aof").exists(),
+            "what was written after the restore is kept"
+        );
+    }
+
+    /// The same, for the engine whose restore is a dump its entrypoint
+    /// loads: a data directory is put in place before the server starts,
+    /// and nothing is left telling the entrypoint to load a dump that the
+    /// backup does not hold.
+    #[test]
+    fn a_mysql_restored_from_files_at_rest_is_in_place_before_it_starts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backup = dir.path().join("backups/1/volumes/shop.orders");
+        let resting = backup.join(postgres::VOLUME).join(mysql::DATA_DIR);
+        std::fs::create_dir_all(resting.join("mysql")).expect("its system schema");
+        std::fs::create_dir_all(resting.join("orders")).expect("its own");
+        std::fs::write(resting.join("orders").join("lines.ibd"), b"rows").expect("a table");
+        std::fs::write(resting.join("ibdata1"), b"system").expect("the system tablespace");
+        let row = Database {
+            engine: Engine::Mysql,
+            version: "8.4".into(),
+            restored_from: Some(backup.display().to_string()),
+            ..database()
+        };
+        let init = init_dir(dir.path(), "demo.db");
+        std::fs::create_dir_all(&init).expect("init");
+        std::fs::write(init.join("020-wabot-restore.sh"), "an earlier try").expect("script");
+        let data = mysql_data(dir.path(), "demo.db");
+        std::fs::create_dir_all(data.join("mysql")).expect("half of an earlier try");
+        std::fs::write(data.join("stale"), b"stale").expect("stale");
+
+        let mut plan = plan(dir.path(), "demo.db", &row, postgres::Role::Restoring);
+        plan.restoring = Some(Restoring {
+            base: backup.clone(),
+            archive: dir.path().join("wal"),
+            target: None,
+        });
+        let prepared = prepare(&plan).expect("prepared");
+
+        assert_eq!(
+            std::fs::read(data.join("orders").join("lines.ibd")).expect("the table"),
+            b"rows"
+        );
+        assert_eq!(
+            std::fs::read(data.join("ibdata1")).expect("system"),
+            b"system"
+        );
+        assert!(!data.join("stale").exists(), "nothing of the earlier try");
+        assert!(mysql_restored(dir.path(), "demo.db"));
+        assert!(!init.join("020-wabot-restore.sh").exists());
+        assert!(prepared
+            .mounts
+            .iter()
+            .all(|mount| mount.destination != mysql::BASE_MOUNT));
+        assert!(
+            !data.with_extension("new").exists(),
+            "nothing is left beside it"
+        );
+    }
+
+    /// One spelling for two readers: what a backup looks for to know it
+    /// holds a database at rest, and what each engine's own start reads.
+    /// Apart, a copy would be taken that no restore finds.
+    #[test]
+    fn what_marks_files_at_rest_is_what_each_engine_reads_to_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = crate::infra::repositories::volumes::root(dir.path());
+        for (engine, container) in [
+            (Engine::Postgres, "shop.pg"),
+            (Engine::Mysql, "shop.my"),
+            (Engine::Valkey, "shop.vk"),
+        ] {
+            assert!(!holds_data(engine, dir.path(), container));
+            let mark = root.join(container).join(engine.resting_file());
+            match engine {
+                Engine::Mysql => std::fs::create_dir_all(&mark).expect("a schema"),
+                _ => {
+                    std::fs::create_dir_all(mark.parent().expect("a parent")).expect("dirs");
+                    std::fs::write(&mark, "").expect("a file");
+                }
+            }
+            assert!(holds_data(engine, dir.path(), container));
+        }
+        assert!(seeded(dir.path(), "shop.pg"));
+        assert!(mysql_initialised(dir.path(), "shop.my"));
+        assert!(valkey_restored(dir.path(), "shop.vk"));
+    }
+
+    #[test]
+    fn files_at_rest_are_copied_as_they_lie_and_nothing_is_copied_of_what_holds_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let into = dir.path().join("backup/volumes/shop.pg");
+        assert_eq!(
+            copy_at_rest(Engine::Postgres, dir.path(), "shop.pg", &into).expect("asked"),
+            None
+        );
+        assert!(
+            !into.exists(),
+            "a backup claims no copy of what held nothing"
+        );
+
+        let volume = crate::infra::repositories::volumes::root(dir.path()).join("shop.pg");
+        let pgdata = volume.join(postgres::VOLUME).join(postgres::PGDATA_DIR);
+        std::fs::create_dir_all(pgdata.join("base/5")).expect("a database");
+        std::fs::create_dir_all(pgdata.join("pg_notify")).expect("an empty directory");
+        std::fs::write(pgdata.join(postgres::VERSION_FILE), "17").expect("version");
+        std::fs::write(pgdata.join("base/5/1259"), b"pages").expect("a relation");
+
+        let bytes = copy_at_rest(Engine::Postgres, dir.path(), "shop.pg", &into)
+            .expect("copied")
+            .expect("it holds one");
+        assert_eq!(bytes, 7);
+        let copy = into.join(postgres::VOLUME).join(postgres::PGDATA_DIR);
+        assert_eq!(
+            std::fs::read(copy.join("base/5/1259")).expect("there"),
+            b"pages"
+        );
+        assert!(
+            copy.join("pg_notify").is_dir(),
+            "Postgres does not start without its empty directories"
+        );
+        assert!(into.join(Engine::Postgres.resting_file()).exists());
     }
 
     #[test]

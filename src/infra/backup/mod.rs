@@ -33,6 +33,10 @@
 //! the same container pattern that seeds a standby, and which produces a
 //! directory Postgres will open.
 //!
+//! One that is not running has nobody to ask and nothing writing: its
+//! files are copied as they lie, which is what the engine left and what
+//! it opens. See `Deployer::back_up_engine`.
+//!
 //! A plain volume gets a file copy, and the manifest says so in those
 //! words. Whether that is good enough is the operator's to decide and
 //! not this node's to decide silently: a process that was mid-write is
@@ -165,7 +169,9 @@ pub struct Copied {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum How {
-    /// Taken by the engine that owns it, with its own tool. Restores.
+    /// Nothing was writing it as it was copied: the engine that owns it
+    /// took it with its own tool, or it was not running and its files
+    /// were copied as they lay. Restores.
     Consistent,
     /// A file copy, taken while whatever writes it was running. It may
     /// restore, and it may restore into a process that will not start.
@@ -506,11 +512,12 @@ pub fn window_of(data_dir: &Path, container: &str, service_id: &str, keeping: bo
     window(data_dir, service_id, anchor, keeping)
 }
 
-/// Whether any backup on this machine holds this of that container.
-pub fn kept_here(data_dir: &Path, container: &str, file: &str) -> bool {
-    taken(data_dir)
-        .iter()
-        .any(|(path, _)| path.join("volumes").join(container).join(file).exists())
+/// Whether any backup on this machine holds one of these of that container.
+pub fn kept_here<F: AsRef<str>>(data_dir: &Path, container: &str, files: &[F]) -> bool {
+    taken(data_dir).iter().any(|(path, _)| {
+        let copy = path.join("volumes").join(container);
+        files.iter().any(|file| copy.join(file.as_ref()).exists())
+    })
 }
 
 /// Work out the window for one database's archive.
@@ -931,8 +938,9 @@ pub async fn restore_one(
         container: &container,
         service: &source.id,
     };
-    let (unpacks, taken_at) =
-        find_copy(config, database, wanted, row.engine.backup_file(), at, from).await?;
+    let files = row.engine.backup_files();
+    let markers: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (unpacks, taken_at) = find_copy(config, database, wanted, &markers, at, from).await?;
 
     // Only Postgres replays to a moment. A MySQL copy is the backup as it
     // was taken, and a row saying otherwise would be a promise.
@@ -966,14 +974,15 @@ pub async fn restore_one(
 /// when it was taken: one somebody names, else this node's own, else the
 /// destination its schedule sends them to.
 ///
-/// `marker` is what has to be inside the copy for it to count — a
-/// database's dump, a store's data directory — because for a local backup
-/// the manifest is a claim and the file is the fact.
+/// `markers` are what has to be inside the copy for it to count, any one
+/// of them — a database's dump or its files at rest, a store's data
+/// directory — because for a local backup the manifest is a claim and the
+/// file is the fact.
 pub async fn find_copy(
     config: &Config,
     database: &wabot::sqlite::SqliteDatabase,
     wanted: Wanted<'_>,
-    marker: &str,
+    markers: &[&str],
     at: i64,
     from: Option<&Path>,
 ) -> Result<(Destination, i64), NotRestored> {
@@ -1000,6 +1009,10 @@ pub async fn find_copy(
     }
 
     let container = wanted.container;
+    let marked = |backup: &Path| {
+        let copy = backup.join("volumes").join(container);
+        markers.iter().any(|marker| copy.join(marker).exists())
+    };
 
     // A backup somebody named is the whole answer: they are holding it,
     // and its two failures are about *it* rather than about what this
@@ -1009,9 +1022,7 @@ pub async fn find_copy(
             if manifest.taken_at > at {
                 return Err(NotRestored::NamedIsNewer(path));
             }
-            if !holds(&manifest, wanted)
-                || !path.join("volumes").join(container).join(marker).exists()
-            {
+            if !holds(&manifest, wanted) || !marked(&path) {
                 return Err(NotRestored::HoldsNoCopy(path));
             }
             (
@@ -1025,7 +1036,7 @@ pub async fn find_copy(
             // fact.
             let here: Vec<(PathBuf, Manifest)> = taken(&config.node.data_dir)
                 .into_iter()
-                .filter(|(path, _)| path.join("volumes").join(container).join(marker).exists())
+                .filter(|(path, _)| marked(path))
                 .collect();
             let local = base_for(&here, at, Some(wanted)).map(|(path, manifest)| {
                 (
@@ -1450,11 +1461,12 @@ async fn back_up_engines(
             }
         }
 
+        use crate::infra::deploy::BackedUp;
         match deployer
             .back_up_engine(project, service, &destination)
             .await
         {
-            Ok(Some(bytes)) => {
+            Ok(BackedUp::ByItsTool(bytes)) => {
                 println!("  database    {container}  {}", human(bytes));
                 copied.push(Copied {
                     container,
@@ -1465,11 +1477,28 @@ async fn back_up_engines(
                     how: How::Consistent,
                 });
             }
+            Ok(BackedUp::AtRest(bytes)) => {
+                println!(
+                    "  database    {container}  {} — not running: its files, as they lie",
+                    human(bytes)
+                );
+                copied.push(Copied {
+                    container,
+                    service: Some(service.id.clone()),
+                    bytes,
+                    how: How::Consistent,
+                });
+            }
+            Ok(BackedUp::NothingYet) => {
+                println!("  database    {container} — has never started here, and holds nothing")
+            }
             // Somebody else's to copy. Said rather than skipped
             // silently: a database on the page and absent from the
             // backup is exactly the thing an operator would otherwise
             // find out about during a restore.
-            Ok(None) => println!("  database    {container} — runs elsewhere, and is that node's"),
+            Ok(BackedUp::Elsewhere) => {
+                println!("  database    {container} — runs elsewhere, and is that node's")
+            }
             Err(reason) => {
                 println!("  database    {container} — NOT COPIED: {reason}");
                 // Left on disk rather than removed: a half-written
@@ -1510,8 +1539,9 @@ enum Take {
     /// A file copy, here and now. The manifest calls it
     /// crash-consistent, in those words.
     Copy,
-    /// The engine that owns it copies it — later, and per service,
-    /// because that needs the rows to know which copy to read from.
+    /// The engine that owns it copies it, or its files are copied once
+    /// nothing runs on them — later, and per service, because that needs
+    /// the rows to know which copy to read from.
     Engine,
     /// Left behind, and named. See the call site for why.
     Skip,
@@ -1754,7 +1784,7 @@ mod tests {
             "data",
         );
         let far = a_backup_holding(&away, last_night, "shop.files", "data");
-        let (from, taken_at) = find_copy(&config, &database, wanted, "data", now, None)
+        let (from, taken_at) = find_copy(&config, &database, wanted, &["data"], now, None)
             .await
             .expect("found");
         assert_eq!(taken_at, last_night);
@@ -1763,7 +1793,7 @@ mod tests {
             Destination::Local(far.join("volumes").join("shop.files"))
         );
 
-        let (_, taken_at) = find_copy(&config, &database, wanted, "data", last_night - 1, None)
+        let (_, taken_at) = find_copy(&config, &database, wanted, &["data"], last_night - 1, None)
             .await
             .expect("found");
         assert_eq!(
@@ -1778,7 +1808,7 @@ mod tests {
             "shop.files",
             "data",
         );
-        let (from, taken_at) = find_copy(&config, &database, wanted, "data", now, None)
+        let (from, taken_at) = find_copy(&config, &database, wanted, &["data"], now, None)
             .await
             .expect("found");
         assert_eq!(taken_at, today);

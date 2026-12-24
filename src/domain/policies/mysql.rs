@@ -26,6 +26,12 @@ pub const DATA_MOUNT: &str = "/var/lib/mysql";
 /// start.
 pub const DATADIR: &str = "/var/lib/mysql/data";
 
+pub const DATA_DIR: &str = "data";
+
+/// The same question the image's entrypoint asks before it initialises,
+/// from the volume.
+pub const INITIALISED: &str = "data/mysql";
+
 pub const TLS_DIR: &str = "/var/lib/mysql/tls";
 
 pub const SERVER_USER: &str = "mysql";

@@ -123,7 +123,7 @@ impl DatabaseUiController {
         .is_some();
         if held_elsewhere
             || elsewhere.is_none()
-                && !crate::infra::backup::kept_here(data_dir, &container, engine.backup_file())
+                && !crate::infra::backup::kept_here(data_dir, &container, &engine.backup_files())
         {
             return Ok(Redirect::found(said_at(back, query.error.as_deref())).into());
         }

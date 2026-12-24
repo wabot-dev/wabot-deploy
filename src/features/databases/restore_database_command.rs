@@ -150,4 +150,80 @@ mod tests {
             "no copy was made"
         );
     }
+
+    fn a_backup(
+        config: &Config,
+        service: &Service,
+        holding: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let backup = config
+            .node
+            .data_dir
+            .join("backups")
+            .join("nodes")
+            .join("nd-test")
+            .join("1000");
+        let copy = backup.join("volumes").join("shop.orders");
+        std::fs::create_dir_all(copy.join(holding).parent().expect("a parent")).expect("dirs");
+        std::fs::write(copy.join(holding), "17").expect("what it holds");
+        std::fs::write(
+            backup.join("manifest.json"),
+            serde_json::json!({
+                "format": 1,
+                "taken_by": "wabot-deploy 0.0.0-test",
+                "taken_at": 1000,
+                "node_id": "nd-test",
+                "node_name": "test",
+                "volumes": [{
+                    "container": "shop.orders",
+                    "service": service.id,
+                    "bytes": 2,
+                    "how": "Consistent",
+                }],
+                "images": [],
+            })
+            .to_string(),
+        )
+        .expect("the manifest");
+        copy
+    }
+
+    /// A backup taken while the database was stopped holds its files and
+    /// no `base.tar.gz`, and the restore looked for that file alone: it
+    /// would have answered that the backup holds no copy of it.
+    #[tokio::test]
+    async fn a_backup_taken_while_it_was_stopped_is_one_it_restores_from() {
+        let (database, _, service) = acme_with_orders().await;
+        let dir = tempfile::tempdir().expect("dir");
+        let mut config = Config::default();
+        config.node.data_dir = dir.path().to_path_buf();
+        let deployer = Deployer::new(database.clone(), &config);
+        let asked = RestoreDatabase {
+            service: &service,
+            at: "",
+            into: "",
+        };
+
+        let copy = a_backup(
+            &config,
+            &service,
+            std::path::Path::new("somebody-elses-file"),
+        );
+        asked
+            .run(&database, &config, &deployer)
+            .await
+            .expect_err("neither a dump nor its files");
+
+        a_backup(
+            &config,
+            &service,
+            std::path::Path::new(&Engine::Postgres.resting_file()),
+        );
+        let restored = asked
+            .run(&database, &config, &deployer)
+            .await
+            .expect("its files are a copy of it");
+        assert_eq!(restored.from, copy.display().to_string());
+        assert_eq!(restored.taken_at, 1000);
+    }
 }

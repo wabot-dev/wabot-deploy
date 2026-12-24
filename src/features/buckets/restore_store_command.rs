@@ -59,7 +59,7 @@ impl RestoreStore<'_> {
                 container: &container,
                 service: &self.service.id,
             },
-            garage::DATA_VOLUME,
+            &[garage::DATA_VOLUME],
             at,
             None,
         )

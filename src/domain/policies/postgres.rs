@@ -67,6 +67,8 @@ pub const DATA_MOUNT: &str = "/var/lib/postgresql/data";
 /// directory it initialises, and a mount point belongs to the node.
 pub const PGDATA: &str = "/var/lib/postgresql/data/pgdata";
 
+pub const PGDATA_DIR: &str = "pgdata";
+
 /// Where the node's own generated files are mounted, read-only.
 pub const CONFIG_MOUNT: &str = "/etc/wabot";
 
@@ -289,7 +291,19 @@ pub const BASE_FILE: &str = "base.tar.gz";
 /// 4. `chown`, because the node made the directory as root and the
 ///    server is not root. The same fault as the key and the archive,
 ///    caught here before it can be a third surprise.
+///
+/// **A backup taken while the database was not running holds its data
+/// directory as it lay**, and no tarball: nothing was answering to write
+/// one. It is copied beside the place it goes and moved there last, so a
+/// copy that stops part way leaves no `PG_VERSION` for the next start to
+/// take for a cluster. Three things in it belonged to the server it came
+/// from and not to the data: its pid file, the options it was started
+/// with, and its replication slots — which `pg_basebackup` leaves out for
+/// the same reason, and which here would hold log for standbys this copy
+/// never had until the disk filled.
 pub fn unpack_base() -> Vec<String> {
+    let resting = format!("{BASE_MOUNT}/{VOLUME}/{PGDATA_DIR}");
+    let beside = format!("{DATA_MOUNT}/{PGDATA_DIR}.new");
     vec![
         "sh".into(),
         "-c".into(),
@@ -297,12 +311,22 @@ pub fn unpack_base() -> Vec<String> {
             "set -e; \
              [ -z \"$(ls -A {PGDATA} 2>/dev/null)\" ] || {{ echo 'that data directory is not empty'; exit 1; }}; \
              mkdir -p {PGDATA}; \
-             tar -xzf {BASE_MOUNT}/{BASE_FILE} -C {PGDATA}; \
-             mkdir -p {PGDATA}/pg_wal; \
-             tar -xzf {BASE_MOUNT}/pg_wal.tar.gz -C {PGDATA}/pg_wal; \
-             touch {PGDATA}/{RECOVERY_SIGNAL}; \
-             chown -R postgres:postgres {PGDATA}; \
-             chmod 0700 {PGDATA}"
+             if [ -f {BASE_MOUNT}/{BASE_FILE} ]; then \
+               into={PGDATA}; \
+               tar -xzf {BASE_MOUNT}/{BASE_FILE} -C $into; \
+               mkdir -p $into/pg_wal; \
+               tar -xzf {BASE_MOUNT}/pg_wal.tar.gz -C $into/pg_wal; \
+             else \
+               into={beside}; \
+               rm -rf $into; \
+               cp -a {resting} $into; \
+               rm -rf $into/postmaster.pid $into/postmaster.opts $into/standby.signal $into/pg_replslot; \
+               mkdir $into/pg_replslot; \
+             fi; \
+             touch $into/{RECOVERY_SIGNAL}; \
+             chown -R postgres:postgres $into; \
+             chmod 0700 $into; \
+             [ $into = {PGDATA} ] || {{ rmdir {PGDATA}; mv $into {PGDATA}; }}"
         ),
     ]
 }
@@ -1102,6 +1126,78 @@ mod tests {
         // And the ownership, learned twice already today.
         assert!(script.contains("chown -R postgres:postgres"), "{script}");
         assert!(script.contains("chmod 0700"), "{script}");
+    }
+
+    /// Run, not read: the script is where a backup taken at rest becomes a
+    /// data directory, and a sentence about it proves nothing a shell
+    /// would not contradict. The mounts are a directory of the test's, and
+    /// the one line a test cannot run — giving the files to a user this
+    /// machine may not have — is the only one taken out.
+    #[cfg(unix)]
+    #[test]
+    fn files_at_rest_are_unpacked_without_what_was_their_servers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("base");
+        let mount = dir.path().join("mount");
+        let resting = base.join(VOLUME).join(PGDATA_DIR);
+        std::fs::create_dir_all(resting.join("base/5")).expect("a database");
+        std::fs::create_dir_all(resting.join("pg_replslot/standby_2")).expect("a slot");
+        std::fs::create_dir_all(resting.join("pg_wal")).expect("its log");
+        std::fs::write(resting.join(VERSION_FILE), "17").expect("version");
+        std::fs::write(resting.join("base/5/1259"), "pages").expect("a relation");
+        std::fs::write(resting.join("pg_wal/000000010000000000000003"), "log").expect("a segment");
+        std::fs::write(resting.join("pg_replslot/standby_2/state"), "held").expect("its state");
+        std::fs::write(resting.join("postmaster.pid"), "1").expect("a pid file");
+        std::fs::create_dir_all(mount.join(PGDATA_DIR)).expect("the empty volume");
+
+        let script = unpack_base()
+            .pop()
+            .expect("the script")
+            .replace(BASE_MOUNT, &base.display().to_string())
+            .replace(DATA_MOUNT, &mount.display().to_string())
+            .replace("chown -R postgres:postgres", "true");
+        let run = || {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&script)
+                .output()
+                .expect("sh runs")
+        };
+        let ran = run();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+
+        let pgdata = mount.join(PGDATA_DIR);
+        assert_eq!(
+            std::fs::read_to_string(pgdata.join("base/5/1259")).expect("the relation"),
+            "pages"
+        );
+        assert!(
+            pgdata.join("pg_wal/000000010000000000000003").exists(),
+            "the log it had not yet archived is the end of what it held"
+        );
+        assert!(pgdata.join(RECOVERY_SIGNAL).exists());
+        assert!(!pgdata.join("postmaster.pid").exists());
+        assert!(pgdata.join("pg_replslot").is_dir());
+        assert!(
+            !pgdata.join("pg_replslot/standby_2").exists(),
+            "a slot here would hold log for a standby this copy never had"
+        );
+        assert!(!mount.join(format!("{PGDATA_DIR}.new")).exists());
+        assert!(
+            resting.join("postmaster.pid").exists(),
+            "the backup is read and not changed"
+        );
+
+        let again = run();
+        assert!(!again.status.success());
+        assert!(
+            String::from_utf8_lossy(&again.stdout).contains("is not empty"),
+            "a second unpack over the first is refused"
+        );
     }
 
     /// A restore replays somebody else's log and must never write to

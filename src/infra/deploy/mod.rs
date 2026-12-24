@@ -370,6 +370,64 @@ pub fn measured_total() -> u64 {
 /// A process-wide singleton rather than a field, because two `Deployer`
 /// values in one process must share it — a lock each would be no lock at
 /// all, and `Deployer::new` is called in more than one place.
+/// What a backup took of one database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackedUp {
+    ByItsTool(u64),
+    /// Its primary's files as they lay, with nothing running on them.
+    AtRest(u64),
+    /// Here, and it has never held a database.
+    NothingYet,
+    Elsewhere,
+}
+
+enum Taking<'a> {
+    Asking(&'a Replica),
+    AtRest(&'a Replica),
+    Elsewhere,
+}
+
+/// A standby first, the primary second, of the copies here that answer:
+/// a base backup is a full read, and a standby is where that costs the
+/// writes nothing. With none answering, the primary's files when it is
+/// here — and never a standby's, which hold what it had replayed when it
+/// stopped. A primary on another node is that node's to back up.
+fn taking(placements: &[Replica], primary_slot: u32) -> Taking<'_> {
+    let here = || {
+        placements
+            .iter()
+            .filter(|replica| replica.is_here() && !replica.evicted())
+    };
+    let answering = here()
+        .filter(|replica| replica.address.is_some())
+        .min_by_key(|replica| (replica.slot == primary_slot, replica.slot));
+    match (
+        answering,
+        here().find(|replica| replica.slot == primary_slot),
+    ) {
+        (Some(replica), _) => Taking::Asking(replica),
+        (None, Some(primary)) => Taking::AtRest(primary),
+        (None, None) => Taking::Elsewhere,
+    }
+}
+
+enum Rest {
+    Resting,
+    Running,
+    Unknown(String),
+}
+
+/// A task containerd still holds that is not stopped — created, paused —
+/// is not at rest.
+async fn rest_of(client: &Containerd, container: &str) -> Rest {
+    match containers::status(client, container).await {
+        Ok(None) => Rest::Resting,
+        Ok(Some(task)) if task.status == "STOPPED" => Rest::Resting,
+        Ok(Some(_)) => Rest::Running,
+        Err(error) => Rest::Unknown(error.to_string()),
+    }
+}
+
 fn deploy_lock() -> &'static wabot::async_jobs::InProcessLocker {
     static LOCK: std::sync::OnceLock<wabot::async_jobs::InProcessLocker> =
         std::sync::OnceLock::new();
@@ -4508,19 +4566,25 @@ impl Deployer {
     /// Returns what it copied, or why it could not. `Ok` means the tool
     /// exited zero and the directory holds what it wrote — nothing here
     /// verifies the archive itself, and a restore is what does.
-    /// `Ok(None)` when no copy of it is here.
+    /// [`BackedUp::Elsewhere`] when no copy of it is this node's to take.
     ///
     /// Not an error: a database running on another node is **that
     /// node's to back up**, and a caller that read "could not copy it"
     /// would report every service placed elsewhere as a backup that
     /// failed. The distinction is what lets `backup` say "this holds no
     /// database" only when it is true.
+    ///
+    /// **One that is here and not running is copied as its files lie.**
+    /// It used to be answered as one that runs elsewhere: a database
+    /// somebody had stopped was left out of every backup taken until it
+    /// was started again, each of them reading as good, and retention
+    /// dropped the last one that held it. See [`taking`].
     pub async fn back_up_engine(
         &self,
         project: &Project,
         service: &Service,
         into: &std::path::Path,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<BackedUp, String> {
         let row = databases::of_service(&self.database, &service.id)
             .await
             .map_err(|error| error.to_string())?
@@ -4529,16 +4593,13 @@ impl Deployer {
             .await
             .map_err(|error| error.to_string())?;
 
-        // A standby first, the primary second. Both must be here and
-        // running: a copy elsewhere is that node's to back up, and one
-        // with no address is not answering.
-        let Some(from) = placements
-            .iter()
-            .filter(|replica| replica.is_here() && !replica.evicted())
-            .filter(|replica| replica.address.is_some())
-            .min_by_key(|replica| (replica.slot == row.primary_slot, replica.slot))
-        else {
-            return Ok(None);
+        let from = match taking(&placements, row.primary_slot) {
+            Taking::Elsewhere => return Ok(BackedUp::Elsewhere),
+            Taking::AtRest(primary) => {
+                let container = primary.container_id(&project.slug, &service.slug);
+                return self.copy_at_rest(row.engine, &container, into).await;
+            }
+            Taking::Asking(from) => from,
         };
         let address = from.address.clone().unwrap_or_default();
 
@@ -4574,7 +4635,7 @@ impl Deployer {
                         BACKUP_DEADLINE,
                     )
                     .await
-                    .map(|_| Some(crate::infra::node::disk::used(into).bytes));
+                    .map(|_| BackedUp::ByItsTool(crate::infra::node::disk::used(into).bytes));
             }
             Engine::Valkey => {
                 if !row.mode.keeps_data() {
@@ -4603,7 +4664,7 @@ impl Deployer {
                         BACKUP_DEADLINE,
                     )
                     .await
-                    .map(|_| Some(crate::infra::node::disk::used(into).bytes));
+                    .map(|_| BackedUp::ByItsTool(crate::infra::node::disk::used(into).bytes));
             }
             Engine::Unknown => return Err("an engine this node does not know".into()),
         }
@@ -4648,9 +4709,63 @@ impl Deployer {
         logs::discard(data_dir, &id);
 
         match outcome {
-            Ok(0) => Ok(Some(crate::infra::node::disk::used(into).bytes)),
+            Ok(0) => Ok(BackedUp::ByItsTool(
+                crate::infra::node::disk::used(into).bytes,
+            )),
             Ok(code) => Err(format!("pg_basebackup exited {code}: {said}")),
             Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Asked of the runtime before the copy and again after it, because a
+    /// file copy is only what the engine left while nothing writes: one
+    /// started in between is a copy taken mid-write, and that is removed
+    /// and said, where a backup's other half-written copies are left to be
+    /// looked at — `restore-node` puts back every directory it finds.
+    async fn copy_at_rest(
+        &self,
+        engine: Engine,
+        container: &str,
+        into: &std::path::Path,
+    ) -> Result<BackedUp, String> {
+        if engine == Engine::Unknown {
+            return Err("an engine this node does not know".into());
+        }
+        let data_dir = &self.config.node.data_dir;
+        if !database::holds_data(engine, data_dir, container) {
+            return Ok(BackedUp::NothingYet);
+        }
+        let client = Containerd::connect().await.map_err(|e| e.to_string())?;
+        match rest_of(&client, container).await {
+            Rest::Resting => {}
+            Rest::Running => {
+                return Err(
+                    "it answers at no address and its container is running, so it is neither \
+                     asked nor copied as files"
+                        .into(),
+                )
+            }
+            Rest::Unknown(error) => {
+                return Err(format!("containerd would not say whether it runs: {error}"))
+            }
+        }
+        let copied = database::copy_at_rest(engine, data_dir, container, into)
+            .map_err(|error| error.to_string());
+        let outcome = match rest_of(&client, container).await {
+            Rest::Resting => copied,
+            Rest::Running => Err("it was started while its files were being copied".to_string()),
+            Rest::Unknown(error) => Err(format!(
+                "containerd would not say whether it was started while its files were being \
+                 copied: {error}"
+            )),
+        };
+        match outcome {
+            Ok(Some(bytes)) => Ok(BackedUp::AtRest(bytes)),
+            Ok(None) => Ok(BackedUp::NothingYet),
+            Err(reason) => {
+                let _ = std::fs::remove_dir_all(into);
+                Err(reason)
+            }
         }
     }
 
@@ -6081,6 +6196,78 @@ mod tests {
             body.matches("images::ensure(").count(),
             1,
             "fetched once, before anything"
+        );
+    }
+
+    fn a_copy(slot: u32, node_id: Option<&str>, address: Option<&str>) -> Replica {
+        Replica {
+            id: format!("rp-{slot}"),
+            service_id: "svc-1".into(),
+            node_id: node_id.map(str::to_string),
+            slot,
+            address: address.map(str::to_string),
+            overlay_port: None,
+            overlay_ports: Default::default(),
+            last_error: None,
+            evicted_at: None,
+            reserved_host: None,
+            memory_bytes: None,
+            disk_bytes: None,
+            cpu_millicores: None,
+            following: None,
+            wal_held: None,
+            placed_by: None,
+            placed_note: None,
+        }
+    }
+
+    /// A database stopped on the VM node was answered as one that "runs
+    /// elsewhere, and is that node's": no copy here had an address, and
+    /// that was the only question asked. Every backup taken while it was
+    /// stopped left it out and read as good (2026-12-23).
+    #[test]
+    fn a_database_stopped_here_is_taken_from_its_primarys_files() {
+        let stopped = [a_copy(1, None, None), a_copy(2, None, None)];
+        assert!(matches!(
+            taking(&stopped, 1),
+            Taking::AtRest(primary) if primary.slot == 1
+        ));
+
+        let its_standby_only = [a_copy(1, Some("nd-other"), None), a_copy(2, None, None)];
+        assert!(
+            matches!(taking(&its_standby_only, 1), Taking::Elsewhere),
+            "a standby's files are what it had replayed, and its primary is another node's"
+        );
+
+        let thrown_off = [Replica {
+            evicted_at: Some(1),
+            ..a_copy(1, None, None)
+        }];
+        assert!(matches!(taking(&thrown_off, 1), Taking::Elsewhere));
+        assert!(matches!(taking(&[], 1), Taking::Elsewhere));
+    }
+
+    #[test]
+    fn a_copy_that_answers_is_asked_and_a_standby_before_the_primary() {
+        let both = [
+            a_copy(1, None, Some("10.42.2.251")),
+            a_copy(2, None, Some("10.42.2.252")),
+        ];
+        assert!(matches!(
+            taking(&both, 1),
+            Taking::Asking(standby) if standby.slot == 2
+        ));
+
+        let standby_down = [a_copy(1, None, Some("10.42.2.251")), a_copy(2, None, None)];
+        assert!(matches!(
+            taking(&standby_down, 1),
+            Taking::Asking(primary) if primary.slot == 1
+        ));
+
+        let primary_down = [a_copy(1, None, None), a_copy(2, None, Some("10.42.2.252"))];
+        assert!(
+            matches!(taking(&primary_down, 1), Taking::Asking(standby) if standby.slot == 2),
+            "one that answers is asked before any file is read"
         );
     }
 

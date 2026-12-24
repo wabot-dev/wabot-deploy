@@ -70,7 +70,7 @@ pub async fn run(
                 && !crate::infra::backup::kept_here(
                     data_dir,
                     &container,
-                    row.engine.backup_file(),
+                    &row.engine.backup_files(),
                 ) =>
         {
             "No backup of it is kept yet.".to_string()

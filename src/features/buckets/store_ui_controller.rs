@@ -191,6 +191,6 @@ pub async fn restorable(
             || crate::infra::backup::kept_here(
                 data_dir,
                 &format!("{}.{}", project.slug, service.slug),
-                crate::domain::policies::garage::DATA_VOLUME,
+                &[crate::domain::policies::garage::DATA_VOLUME],
             ))
 }

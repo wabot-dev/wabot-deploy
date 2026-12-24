@@ -191,6 +191,32 @@ impl Engine {
         }
     }
 
+    /// What a backup holds of one that was not running, under the
+    /// directory named for its container: its files as they lay, since
+    /// nothing was answering to write [`Engine::backup_file`]. The path is
+    /// the one each engine's own start reads to know it holds a database.
+    pub fn resting_file(self) -> String {
+        match self {
+            Engine::Mysql => format!("{}/{}", postgres::VOLUME, mysql::INITIALISED),
+            Engine::Valkey => format!(
+                "{}/{}/{}",
+                postgres::VOLUME,
+                valkey::AOF_DIR,
+                valkey::AOF_MANIFEST
+            ),
+            Engine::Postgres | Engine::Unknown => format!(
+                "{}/{}/{}",
+                postgres::VOLUME,
+                postgres::PGDATA_DIR,
+                postgres::VERSION_FILE
+            ),
+        }
+    }
+
+    pub fn backup_files(self) -> [String; 2] {
+        [self.backup_file().to_string(), self.resting_file()]
+    }
+
     /// Whether a second copy, read-only, is something this engine has.
     pub fn has_standbys(self) -> bool {
         matches!(self, Engine::Postgres)
