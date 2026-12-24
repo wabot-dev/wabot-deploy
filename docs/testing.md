@@ -491,6 +491,12 @@ leaving the old identity and an error.
 **12.9 From a remote backup.** `--from ssh://…` or `--from s3://…`
 → Brought here first, under the same shape, with only the blobs this
 backup names.
+**12.10 A database that is stopped.** Stop a database, then
+`wabot-deploy backup`. → `not running: its files, as they lie`, with its
+size, and `volumes/<project>.<service>/data/…` in the backup. "Restore
+into a copy" from its page starts a copy holding what it held. **↩** It
+was answered "runs elsewhere, and is that node's" and left out of every
+backup taken while it was stopped, each of them reading as good.
 
 ---
 

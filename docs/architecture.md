@@ -1288,3 +1288,40 @@ que la dirección llevara un error. Lo encontró el rechazo por sitio, que
 es nuevo; los que ya había —un momento que ningún respaldo alcanza, un
 nombre ocupado— llevaban ahí desde entonces. Vuelve al formulario, con
 el motivo escrito.
+
+### 10.25 Lo que está parado también es de este nodo
+
+El recorrido de 10.24 paró una base de datos para hacer sitio y pulsó
+«Back up now». La copia dijo de ella «runs elsewhere, and is that
+node's», no la guardó y quedó como buena. `back_up_engine` hacía una
+sola pregunta —¿hay aquí una copia con dirección?— y sin ninguna
+respondía «no es de este nodo», que es también lo que parece una parada:
+parar quita el contenedor y borra la dirección, y la fila se queda. Una
+base de datos que alguien paró faltaba en todas las copias hasta que
+volviera a arrancar, y la retención iba borrando la última que la tenía.
+
+La distinción que faltaba es la de 10.19 leída al revés: lo parado no
+promete memoria, pero sus datos siguen en el disco y siguen siendo de
+este nodo. `deploy::taking` pregunta ahora dos cosas. Si una copia de
+aquí responde, se le pide con su herramienta, como antes. Si ninguna
+responde y el primario está aquí, se copian sus ficheros tal como están:
+la herramienta del motor necesita un servidor al que preguntarle, y
+arrancar uno para copiarlo sería escribir en una base de datos que
+alguien paró. Sin nada corriendo, una copia de ficheros no es una copia
+a medio escribir. Se le pregunta a containerd antes y después, y una
+base de datos arrancada entretanto pierde su copia y lo dice.
+
+Lo que obligó a tocar la restauración: cada motor sabía leer solo lo
+que escribe su herramienta, y habría dicho de una copia que sí tiene la
+base de datos que no la tiene. `Engine::backup_files` nombra las dos
+formas y la restauración en una copia parte de la que encuentre.
+
+Recorrido en la VM el mismo día con los tres motores: fila escrita,
+parada, copia, restauración en una copia, fila leída. Y el recorrido
+enseñó otra cosa que no está arreglada: `restore-node`, en una máquina
+que ya no tiene el volumen, deja los dos tar de una base de datos que
+*estaba en marcha* junto a un directorio vacío, y el motor arranca con
+`initdb`. `restore_volumes` dice que el despliegue los desempaqueta y
+nadie lo hace. Las restauraciones de nodo que se habían verificado
+conservaban sus volúmenes. `docs/databases.md`, «A database that was
+stopped was in no backup».

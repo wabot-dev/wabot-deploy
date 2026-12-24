@@ -828,6 +828,121 @@ pg_wal.tar.gz}`: 4.6 MB, and `doctor` reads `last good … 1 volume(s)`
 where it had read `LAST FAILED`. A database that had never been in a
 backup on that node is in one.
 
+## A database that was stopped was in no backup
+
+Found on the VM node on 2026-12-23, by pressing "Back up now" with a
+database stopped to make room for something else. The narration said
+
+```
+  database    pushes.ledger — runs elsewhere, and is that node's
+```
+
+of a database whose only copy was on that machine, the manifest held no
+entry for it, and the backup read as good. `back_up_engine` asked one
+question — is there a copy here with an address — and answered "no copy
+of it is here" when there was none, which is also what a stopped one
+looks like: stopping removes the container and clears the address, and
+the row stays. So a database somebody stopped was left out of every
+backup taken until it was started again, and retention dropped the last
+one that held it on its own schedule.
+
+**It is copied as its files lie.** The engine's own tool needs a server
+to ask, and starting one to take a backup would write to a database
+somebody stopped. With nothing running, a file copy is not a copy taken
+mid-write: it is what the engine left, which is what it opens — after a
+clean stop, and after a crash by the recovery it is built to do. What
+decides, in `deploy::taking`:
+
+- **a copy here that answers is asked**, as before, a standby before the
+  primary;
+- with none answering, **the primary's directory when the primary is
+  here** — never a standby's, which holds what it had replayed when it
+  stopped;
+- a primary on another node is that node's, and the line that says so is
+  true again.
+
+The runtime is asked before the copy and after it (`Deployer::copy_at_rest`):
+a task that is not stopped, or a containerd that will not say, is a
+database NOT COPIED with the reason — and one started while its files
+were being read has its copy removed, because `restore-node` puts back
+every directory a backup holds. A database that has never started holds
+nothing and is said so, without counting as a miss.
+
+**The copy is `volumes/<project>.<service>/data/…`**, the volume as it
+was, where a running one leaves `base.tar.gz`, `dump.sql.gz` or
+`dump.rdb`. The manifest says `Consistent` of both, which is what the
+word was for: nothing was writing it. `restore-node` copies every
+directory back where it was, so this one comes back as the data
+directory it is.
+
+**And a restore into a copy reads either.** `Engine::backup_files` is the
+tool's file and the file each engine's own start looks for —
+`data/pgdata/PG_VERSION`, `data/data/mysql`,
+`data/appendonlydir/appendonly.aof.manifest` — and whichever the backup
+holds decides how the copy is made:
+
+| | from its tool's file | from its files at rest |
+|---|---|---|
+| Postgres | two tarballs unpacked into `pgdata` | `pgdata` copied beside the place it goes and moved there last, without `postmaster.pid`, `postmaster.opts` and what was under `pg_replslot` |
+| MySQL | the entrypoint loads the dump | `data` put in place and marked before the server starts; the entrypoint finds a database and initialises nothing |
+| Valkey | the dump becomes the AOF's base, under a manifest naming it alone | `appendonlydir` whole: its base, what was appended after it, and its own manifest |
+
+Postgres gets `recovery.signal` either way and replays the original's
+archive from where its files stop, so a moment after the backup is still
+reachable when the original went on running. A slot left in place would
+have held log for a standby the copy never had, until the disk filled —
+`pg_basebackup` leaves them out for the same reason.
+
+An archive is not pruned against a copy at rest: it has no
+`backup_manifest` to say where its log starts, and `sweep` deletes
+nothing for a copy without one.
+
+**What it costs.** The files are copied as they are, so the copy is the
+size of the directory and not of what a tool would have written from it:
+on the VM an almost empty Postgres was 94 MB at rest against 4.1 MB from
+`pg_basebackup`, most of it log segments, and an empty MySQL 193 MB
+against a 694-byte dump. Every backup taken while it is stopped holds one
+of those, and to a bucket it goes as one object per file.
+
+**Walked on the VM node the same day**, with the build before and the
+build after. Before: three databases stopped, three lines saying "runs
+elsewhere", a manifest with no volume in it and nothing said to be
+wrong. After, for each of the three engines — a row written, the database
+stopped, `wabot-deploy backup`, then "Restore into a copy" from its page:
+
+- Postgres: `database system was shut down at …`, `starting archive
+  recovery`, `selected new timeline ID: 2`, and the copy answered with
+  the row, out of recovery, holding no slot.
+- Valkey: the keys were in `appendonly.aof.1.incr.aof` and not in the
+  base, which is the case a copy seeded from the base alone would have
+  lost; the copy had them.
+- MySQL: the copy went from the entrypoint's first line to `ready for
+  connections` with no initialisation, marked, and held the row. It
+  needed the VM's memory reserve lowered to fit 256 MB, and put back.
+
+One backup held both shapes — the two that were running by their tools,
+the stopped one as a directory — and a restore from each of the tools'
+files still worked on that build. "Back up now" from the console took the
+same copies. A copy at rest placed where `restore-node` puts it, owned by
+root as it leaves it, started with its rows: the image's entrypoint gives
+the directory back to the server's user.
+
+**Not run**: `restore-node` itself; a copy at rest sent to and fetched
+from a bucket or over SSH; a database started while its files were being
+copied; a primary that is not slot 1.
+
+**And what the same walk showed about `restore-node`, which is not
+fixed**: a database that was *running* when its backup was taken comes
+back empty on a machine that no longer holds its volume. `restore_volumes`
+copies `base.tar.gz` and `pg_wal.tar.gz` into the directory named for the
+container and says the deploy path unpacks them; nothing does. The row
+says primary, the volume holds no `PG_VERSION`, and the entrypoint runs
+`initdb`. Seen by placing a backup's two tarballs where `restore-node`
+leaves them and starting the database: `PostgreSQL init process complete`,
+and the table was not there. The node restores that were verified kept
+their volumes on the disk, so nothing had to come back. MySQL's dump and
+Valkey's are left beside an empty data directory by the same copy.
+
 ## Going back, from the page that says you can
 
 The window card told an operator "any moment between these two" and there

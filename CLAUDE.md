@@ -671,6 +671,18 @@ happened:
   node older than 0.42.0 can still arrive with no memory ceiling.
 - A running container no row claims — what a restore from an older
   backup leaves — is on no page.
+- A database that is not running is in a backup as its files lie, and a
+  restore into a copy starts from either shape (`docs/databases.md`, "A
+  database that was stopped was in no backup"): until 2026-12-23 it was
+  said to run elsewhere and left out. Walked on the VM with the three
+  engines. Not run: `restore-node` itself, a copy at rest through a
+  bucket or SSH, and a start while the files are being copied.
+- **`restore-node` brings a database back empty** when it was running at
+  its backup and the machine no longer holds its volume: the tool's files
+  land beside an empty data directory, nothing unpacks them, and the
+  engine initialises. Seen on the VM by placing a backup's tarballs where
+  `restore_volumes` leaves them; not fixed. One copied at rest comes back
+  as it was.
 - A service's Stability tab (`docs/stability.md`) judges availability,
   memory, CPU, traffic, disk, backups and replicas from ten-minute rows
   every node writes for the copies it runs, and events written where they
