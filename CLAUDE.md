@@ -534,8 +534,8 @@ happened:
 ## Things that are still open
 
 - Agents over MCP (`docs/mcp.md`) shipped in the v0.51.1 beta; v0.51.0
-  could not connect one from a browser. **What was built since is in no
-  release yet** (2026-12-21 and 22): a project's DNS; **the node itself as
+  could not connect one from a browser. **What was built since shipped
+  in the v0.52.0 beta** (built 2026-12-21 and 22): a project's DNS; **the node itself as
   something an agent can be granted** (`docs/mcp.md`, "The node is a scope
   too", migration 0091), with thirty-three tools at the node's console and
   none at an organisation's; and the rest of a project, thirty-four more

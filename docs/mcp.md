@@ -684,8 +684,8 @@ send now (`data-wabot-reload`), as the forms that sign somebody in are.
 Neither walk above could have met it: `vm_console` runs no script, and
 Claude Code's redirect was pasted back by hand.
 
-**The seven DNS tools were built on 2026-12-21 and are in no release
-yet**: the version is still 0.51.1. Walked on the VM the same day, with
+**The seven DNS tools were built on 2026-12-21 and ship in the v0.52.0
+beta.** Walked on the VM the same day, with
 `scripts/vm_agents.py` as the client:
 
 - `list_zones` refused with nothing held, then answered; `create_zone`
@@ -716,8 +716,8 @@ answered yet", and an agent is told why and whose it is to change.
 No test runs `check_delegation` to its answer: it asks the internet. Its
 refusals are tested, and its answer is the VM's above.
 
-**The node as a scope was built on 2026-12-21 and is in no release
-yet**, with migration `0091_agents_node`: its ceiling on Node ›
+**The node as a scope was built on 2026-12-21 and ships in the v0.52.0
+beta**, with migration `0091_agents_node`: its ceiling on Node ›
 Capabilities › Agents, `request_node_access`, the four tools that read
 it, and the two routers. The eighteen tools that change its settings,
 its network and its organisations followed the same day, and then its
