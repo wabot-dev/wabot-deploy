@@ -7,8 +7,8 @@ use crate::domain::values::capability::Capability;
 use crate::infra::network::Node;
 
 /// By name or by id, among the nodes that agreed, this one included. The
-/// refusal lists them: an agent at an organisation's console has no other
-/// way to learn which nodes its project may use.
+/// refusal lists them, so that a name typed wrong is answered with the
+/// ones that would do; `describe_project` is where they are read.
 pub async fn run(
     database: &SqliteDatabase,
     capability: Capability,

@@ -65,7 +65,7 @@ impl QueryTools {
         .await
     }
 
-    #[tool("Describe what a project holds beside its services: its shared groups of variables with the names each sets (never a value) and the services taking them, its shared lists of who may connect, the name and list of its registry, and where its containers may connect. Needs queries on the project.")]
+    #[tool("Describe what a project holds beside its services: its shared groups of variables with the names each sets (never a value) and the services taking them, its shared lists of who may connect, the name and list of its registry, where its containers may connect, and the nodes that agreed to run services or keep data for this one, which is what \"on\" may name. Needs queries on the project.")]
     async fn describe_project(
         &self,
         args: ProjectNamedRequest,

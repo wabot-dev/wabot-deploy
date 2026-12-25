@@ -3,9 +3,10 @@ use wabot::sqlite::SqliteDatabase;
 use crate::domain::entities::agent::Agent;
 use crate::domain::values::agents_level::AgentLevel;
 use crate::domain::values::allowlist::Door;
+use crate::domain::values::capability::Capability;
 use crate::features::agents::agent_reaches_a_project;
 use crate::features::agents::project_described_response::{
-    Group, ProjectDescribedResponse, SharedList,
+    Group, Offered, ProjectDescribedResponse, SharedList,
 };
 use crate::features::agents::project_named_request::ProjectNamedRequest;
 use crate::infra::repositories::{
@@ -67,6 +68,30 @@ pub async fn run(
         });
     }
 
+    let running = crate::infra::network::candidates_for(database, Capability::Host)
+        .await
+        .map_err(|error| error.to_string())?;
+    let keeping = crate::infra::network::candidates_for(database, Capability::Store)
+        .await
+        .map_err(|error| error.to_string())?;
+    let offered = |node: &crate::infra::network::Node| Offered {
+        node: node.id.clone(),
+        name: node.name.clone(),
+        this_node: node.is_self,
+        runs_services: running.iter().any(|runner| runner.id == node.id),
+        keeps_data: keeping.iter().any(|keeper| keeper.id == node.id),
+        draining: node.draining_at.is_some(),
+    };
+    let nodes = running
+        .iter()
+        .chain(
+            keeping
+                .iter()
+                .filter(|keeper| !running.iter().any(|runner| runner.id == keeper.id)),
+        )
+        .map(offered)
+        .collect();
+
     Ok(ProjectDescribedResponse {
         registry: projects::registry_domain(database, &project.id)
             .await
@@ -94,6 +119,7 @@ pub async fn run(
             .into_iter()
             .map(|address| address.to_string())
             .collect(),
+        nodes,
         in_the_console: format!(
             "Who is in the project, its push tokens, who may reach its registry and its \
              services, where it may connect and which nodes it leaves through, and what agents \

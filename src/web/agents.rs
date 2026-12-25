@@ -3879,6 +3879,140 @@ mod tests {
         );
     }
 
+    /// `create_service` took no node until 2026-12-25: a database, a store
+    /// and a copy added could each be put on one, and a plain service was
+    /// made here and moved after, which needed room here that it would
+    /// never use.
+    #[tokio::test]
+    async fn a_service_an_agent_makes_runs_on_the_node_it_named_among_those_that_agreed() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let far = host(&world).await;
+        let mut keeper = far.clone();
+        keeper.id = "nd-keeper".into();
+        keeper.name = "keeper.example".into();
+        keeper.overlay_ip = Some("10.42.0.11".into());
+        keeper.allows = vec![crate::domain::values::capability::Capability::Store];
+        crate::infra::network::save(database, &keeper)
+            .await
+            .expect("a node that keeps data and runs nothing");
+        let placed = |slug: &'static str| async move {
+            let service = services::all(database, None)
+                .await
+                .expect("read")
+                .into_iter()
+                .find(|service| service.slug == slug)
+                .expect("made");
+            replicas::of_service(database, &service.id)
+                .await
+                .expect("copies")
+                .into_iter()
+                .map(|copy| copy.node_id)
+                .collect::<Vec<_>>()
+        };
+
+        let unagreed = world
+            .call(
+                "create_service",
+                json!({ "project": "shop", "name": "worker", "on": "keeper.example" }),
+            )
+            .await;
+        assert!(unagreed.is_error && !unagreed.input_required);
+        assert!(
+            unagreed.text().contains("far.example"),
+            "{}",
+            unagreed.text()
+        );
+        assert!(!services::all(database, None)
+            .await
+            .expect("read")
+            .iter()
+            .any(|service| service.slug == "worker"));
+
+        let said = done(
+            &world,
+            "create_service",
+            json!({ "project": "shop", "name": "worker", "on": "far.example" }),
+        )
+        .await;
+        assert!(said.contains("on far.example"), "{said}");
+        assert_eq!(placed("worker").await, vec![Some(far.id.clone())]);
+
+        let said = done(
+            &world,
+            "create_service",
+            json!({ "project": "shop", "name": "web" }),
+        )
+        .await;
+        assert!(said.contains("on this node"), "{said}");
+        assert_eq!(placed("web").await, vec![None]);
+    }
+
+    /// Until 2026-12-25 an agent holding a project could name a node and
+    /// had nothing to ask which: the only list was in the refusal of a
+    /// name that was wrong.
+    #[tokio::test]
+    async fn the_nodes_a_project_may_be_placed_on_are_read_with_it_by_what_each_agreed_to() {
+        use crate::domain::values::capability::Capability;
+        let world = world().await;
+        world.project(Some(AgentLevel::Queries)).await;
+        world.granted("queries").await;
+        let database = &world.console.database;
+        let far = host(&world).await;
+        let mut keeper = far.clone();
+        keeper.id = "nd-keeper".into();
+        keeper.name = "keeper.example".into();
+        keeper.overlay_ip = Some("10.42.0.11".into());
+        keeper.allows = vec![Capability::Store];
+        let mut idle = far.clone();
+        idle.id = "nd-idle".into();
+        idle.name = "idle.example".into();
+        idle.overlay_ip = Some("10.42.0.10".into());
+        idle.allows = vec![Capability::Edge];
+        for node in [&keeper, &idle] {
+            crate::infra::network::save(database, node)
+                .await
+                .expect("a node");
+        }
+        crate::infra::network::set_draining(database, &keeper.id, true)
+            .await
+            .expect("being taken out");
+
+        let answer = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await
+            .json();
+        let nodes = answer["nodes"].as_array().expect("the nodes");
+        let of = |name: &str| {
+            nodes
+                .iter()
+                .find(|node| node["name"] == json!(name))
+                .cloned()
+        };
+        assert_eq!(nodes.len(), 3, "{nodes:?}");
+        assert!(nodes
+            .iter()
+            .any(|node| node["this_node"] == json!(true) && node["runs_services"] == json!(true)));
+        assert_eq!(
+            of("far.example"),
+            Some(json!({
+                "node": "nd-far",
+                "name": "far.example",
+                "this_node": false,
+                "runs_services": true,
+                "keeps_data": false,
+                "draining": false,
+            }))
+        );
+        let keeper = of("keeper.example").expect("the keeper");
+        assert_eq!(keeper["runs_services"], json!(false));
+        assert_eq!(keeper["keeps_data"], json!(true));
+        assert_eq!(keeper["draining"], json!(true));
+        assert_eq!(of("idle.example"), None);
+    }
+
     #[tokio::test]
     async fn the_groups_a_service_takes_are_named_and_what_they_hold_is_never_read() {
         use crate::infra::repositories::env_groups;

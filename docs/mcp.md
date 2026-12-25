@@ -455,7 +455,7 @@ and thirty-three more at the node's own. The first nineteen:
 | `set_image` | control | change the image, then deploy |
 | `set_variables` | control | set or remove variables, then deploy; nothing reads one back |
 | `secret_form` | control | where the person types a value the agent must not see |
-| `create_service` | control | with the smallest ceilings, **closed to everybody** |
+| `create_service` | control | on this node or the one it names, with the smallest ceilings, **closed to everybody** |
 | `stop_service` | control | asks first |
 | `delete_service` | control | asks first; never a managed database or a store |
 | `list_zones` | queries | a project's DNS zones, and the name servers a new one would get |
@@ -505,7 +505,7 @@ A project's own:
 
 | Tool | Needs | |
 |---|---|---|
-| `describe_project` | queries | its shared groups with the names each sets, its shared lists, its registry's name and list, where it may connect; never a value |
+| `describe_project` | queries | its shared groups with the names each sets, its shared lists, its registry's name and list, where it may connect, and **the nodes that agreed to run services or keep data**, which is what `on` and `to` name; never a value |
 | `create_env_group` | control | a shared group of variables |
 | `set_group_variables` | control | values go in and never come out; every running service that takes the group is deployed again |
 | `delete_env_group` | control | asks first; refused while a service takes it |
@@ -844,6 +844,34 @@ refused in the console answered 404, as it had since 0.49.0, because
 the refusal was sent to a page under the project that is not one: it
 goes back to the form, with the reason on it.
 
+**Where a service is made, and which nodes there are** (2026-12-25,
+shipped in v0.52.1). An agent that Jorge had connected to a real node
+told him a plain service could not be put on a node when it was made,
+and that it had no list of the nodes to choose from. Both were true.
+`create_service` was written with the first tools and took a project, a
+name and an image; `create_database`, `create_store` and `set_copies`
+came two days later, each with `on`, and nobody went back. So a plain
+service was made here and moved after, which asked this node for room
+it would never use. And an agent holding a project could name a node in
+four tools and ask in none which nodes there were: `list_nodes` is the
+node's, and at an organisation's console the only list was in the
+refusal of a name that was wrong.
+
+`create_service` takes `on` now, by name or id, among the nodes that
+agreed to run containers; the use case under it always took one. And
+`describe_project` answers `nodes`: every node that agreed to run
+services or to keep data for this one, this one included, with which of
+the two and whether it is being drained. It is what the "Runs on" field
+of the console shows the same person, so it tells an agent nothing its
+person is not shown. A node that agreed to neither is not in it.
+
+Walked between the two VMs: `describe_project` listed both nodes; a
+name that is no node was answered with the two that are; a service
+asked for on the other node was refused in that node's name while it
+had 82 MB to promise, and made there once it had room — its container
+ran on that node and never on this one; and one asked for with no `on`
+was refused in this node's name. Not seen: a node that agreed to keep
+data and not to run containers, which is in a test and on neither VM.
 
 Known and left:
 

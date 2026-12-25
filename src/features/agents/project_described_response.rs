@@ -22,6 +22,10 @@ pub struct ProjectDescribedResponse {
     /// The nodes it leaves through, by overlay address. Empty is each
     /// copy through the node it runs on.
     pub leaves_through: Vec<String>,
+    /// The nodes that agreed to carry something of this one's, this one
+    /// included: what `on` and `to` may name. One that agreed to nothing
+    /// is not here.
+    pub nodes: Vec<Offered>,
     /// What is a person's to change, and where.
     pub in_the_console: String,
 }
@@ -31,6 +35,21 @@ pub struct Group {
     pub name: String,
     pub variables: Vec<String>,
     pub taken_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offered {
+    pub node: String,
+    pub name: String,
+    pub this_node: bool,
+    /// It runs a service's copies: `create_service`, `set_copies`,
+    /// `move_copy`.
+    pub runs_services: bool,
+    /// It keeps data: `create_database`, `create_store`, and the copies
+    /// of either.
+    pub keeps_data: bool,
+    /// Being taken out of service: what runs there is being moved off.
+    pub draining: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
