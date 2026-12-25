@@ -19,8 +19,8 @@ use crate::infra::deploy::Deployer;
 /// it: the quota, the room on the node, the name.
 ///
 /// Born as the form would make one that was told only where: the
-/// smallest ceilings, and **open to nobody**. Who may connect to it is
-/// somebody's decision, made in the console.
+/// smallest ceilings, and **open to nobody**. Opening it is
+/// `set_service_allowlist`, which asks.
 pub async fn run(
     database: &SqliteDatabase,
     deployer: &Deployer,
@@ -60,13 +60,10 @@ pub async fn run(
     Ok(DeploymentAskedResponse {
         say: format!(
             "Service \"{}\" is made in project \"{}\", on {there}, with the smallest ceilings \
-             and closed to everybody. add_port gives it ports and names; who may connect to them is set by a \
-             person, at {}/projects/{}/services/{}/settings/access. {}",
+             and closed to everybody. add_port gives it ports and names, and \
+             set_service_allowlist says who may connect to them. {}",
             made.service_slug,
             made.project_slug,
-            agent.connection.issuer,
-            made.project_slug,
-            made.service_slug,
             match image.is_empty() {
                 true => "It has no image yet, so nothing is deployed.",
                 false => "Its first deployment is queued.",

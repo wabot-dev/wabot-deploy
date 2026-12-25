@@ -29,9 +29,14 @@ pub struct ServiceDescribedResponse {
     pub ports: Vec<Opened>,
     pub redirects: Vec<Redirected>,
     pub volumes: Vec<Kept>,
-    /// The addresses and ranges its list lets in. Empty is nobody, and
-    /// changing it is a person's, in the console.
+    /// Every address and range that may connect: its own list and the
+    /// shared lists it takes, together. Empty is nobody.
     pub lets_in: Vec<String>,
+    /// Its own list, each entry as written with its note: what
+    /// `set_service_allowlist` replaces.
+    pub own_list: Vec<String>,
+    /// The shared lists it takes beside its own, by name.
+    pub shared_lists: Vec<String>,
     /// The shared groups it takes variables from, by name.
     pub groups: Vec<String>,
     pub variables: Vec<Variable>,

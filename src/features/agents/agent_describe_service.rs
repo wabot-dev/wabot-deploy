@@ -10,8 +10,8 @@ use crate::features::agents::service_described_response::{
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::infra::clock::now_ms;
 use crate::infra::repositories::{
-    allowlists, config_history, edges, env_groups, ports, redirects, releases, replicas,
-    service_events, volumes,
+    allowlist_sets, allowlists, config_history, edges, env_groups, ports, redirects, releases,
+    replicas, service_events, volumes,
 };
 
 const RELEASES: usize = 5;
@@ -132,6 +132,16 @@ pub async fn run(
             .entries()
             .iter()
             .map(|entry| entry.address())
+            .collect(),
+        own_list: allowlists::of(database, &Door::Service(service.id.clone()))
+            .await
+            .map_err(said)?
+            .written(),
+        shared_lists: allowlist_sets::of_service(database, &service.id)
+            .await
+            .map_err(said)?
+            .into_iter()
+            .map(|set| set.name)
             .collect(),
         groups,
         variables,

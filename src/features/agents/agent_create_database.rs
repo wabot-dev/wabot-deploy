@@ -71,9 +71,10 @@ pub async fn run(
     Ok(DeploymentAskedResponse {
         say: format!(
             "The {} database \"{}\" is made in project \"{}\", closed to everybody and not \
-             published; its first deployment is queued. Its address, user and password are in \
-             no answer here: a person reads them at {}/projects/{}/services/{}, and \
-             secret_form is how they give them to a service.",
+             published; its first deployment is queued. set_service_allowlist says who may \
+             connect to it. Its address, user and password are in no answer here: a person \
+             reads them at {}/projects/{}/services/{}, and secret_form is how they give them \
+             to a service.",
             engine.label(),
             service.slug,
             project.slug,

@@ -152,6 +152,31 @@ impl Allowlist {
             .join("\n")
     }
 
+    /// The entries somebody typed one by one, as [`parse`](Self::parse)
+    /// reads lines. A refusal counts them from one, as it counts lines.
+    pub fn of_entries(entries: &[String]) -> Result<Self, String> {
+        Self::parse(&entries.join("\n")).map_err(|reason| reason.replacen("line", "entry", 1))
+    }
+
+    /// Each entry as it is written, its note after it.
+    pub fn written(&self) -> Vec<String> {
+        self.text().lines().map(str::to_string).collect()
+    }
+
+    /// Whom it lets in, for a sentence.
+    pub fn in_words(&self) -> String {
+        match (self.is_empty(), self.is_everyone()) {
+            (true, _) => "nobody".to_string(),
+            (false, true) => "everybody".to_string(),
+            (false, false) => self
+                .0
+                .iter()
+                .map(Entry::address)
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.0
     }

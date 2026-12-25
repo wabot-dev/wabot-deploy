@@ -54,10 +54,9 @@ pub async fn to_change(
 
 /// Whom a service's list lets in, in words; `None` is nobody.
 ///
-/// **Who may connect is never an agent's to say**, so what an agent adds
-/// to a service is reached by whoever a person already let in and by
-/// nobody else. This is what a question says before a name or a port is
-/// added to a service that is open.
+/// What an agent adds to a service is reached by whoever its list
+/// already lets in, so this is what a question says before a name or a
+/// port is added to one that is open.
 pub async fn let_in(
     database: &SqliteDatabase,
     service: &Service,

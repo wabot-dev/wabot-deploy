@@ -71,9 +71,9 @@ pub async fn run(
             service.slug
         ),
         (true, Some(port), None) => format!(
-            "\"{}\" is published on the node's port {port}. Its list lets nobody in: who may \
-             connect is set by a person, at {}/projects/{}/services/{}/settings/access.",
-            service.slug, agent.connection.issuer, project.slug, service.slug
+            "\"{}\" is published on the node's port {port}. Its list lets nobody in: \
+             set_service_allowlist says who may connect.",
+            service.slug
         ),
         (true, None, _) => format!("\"{}\" is published.", service.slug),
         (false, ..) => format!("\"{}\" is no longer published.", service.slug),

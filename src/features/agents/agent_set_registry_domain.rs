@@ -12,7 +12,7 @@ use crate::infra::repositories::projects;
 
 /// An owner's. **Taking away a name it has asks first**: whatever pushes
 /// to the old name, and every node pulling from it, stops finding it.
-/// Who may reach the registry is its list, which is a person's.
+/// Who may reach the registry is its list, which is `set_registry_allowlist`'s.
 pub async fn run(
     database: &SqliteDatabase,
     deployer: &Deployer,
@@ -71,9 +71,9 @@ pub async fn run(
     }?;
     Ok(AgentActedResponse::Done(match wanted {
         Some(name) => format!(
-            "The registry of project \"{}\" answers at {name}. Who may reach it is its list, \
-             set by a person at {}/projects/{}/settings.",
-            project.slug, agent.connection.issuer, project.slug
+            "The registry of project \"{}\" answers at {name}. Who may reach it is its list: \
+             describe_project reads it and set_registry_allowlist writes it.",
+            project.slug
         ),
         None => format!(
             "Project \"{}\" is pushed to under the node's own name again.",

@@ -3,8 +3,9 @@
 //!
 //! **The last two are its owner's**, so they are done by an agent
 //! holding control whose person is an owner there, each after asking.
-//! Who is in the project, its push tokens, who may reach its registry,
-//! where it may connect and what agents may hold on it are in no tool.
+//! Who is in the project, its push tokens, where it may connect and what
+//! agents may hold on it are in no tool. Who may reach its registry is
+//! in `lists_tools`.
 
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ impl ProjectTools {
         .await
     }
 
-    #[tool("Set the hostname a project's registry answers at, or give it back the node's own name. Only for an agent of an owner of the project. Taking away a name it has asks the person first. Who may reach it is set by a person in the console. Needs control on the project.")]
+    #[tool("Set the hostname a project's registry answers at, or give it back the node's own name. Only for an agent of an owner of the project. Taking away a name it has asks the person first. Who may reach it is set_registry_allowlist. Needs control on the project.")]
     async fn set_registry_domain(&self, args: SetRegistryNameRequest) -> Result<String, String> {
         let state = &self.state;
         let said = after_asking(

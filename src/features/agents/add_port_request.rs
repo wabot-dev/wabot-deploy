@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use wabot::prelude::*;
 
-/// A port to open on a service, without what is a person's to say: who may
-/// connect to it is the service's list, and a certificate read from files
-/// is the machine's.
+/// A port to open on a service. Who may connect to it is the service's
+/// list, which is another tool's, and a certificate read from files is
+/// the machine's.
 #[derive(Debug, Clone, Deserialize, Serialize, Validate)]
 pub struct AddPortRequest {
     #[description("The project's slug, as whoami lists it.")]

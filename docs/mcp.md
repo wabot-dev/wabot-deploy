@@ -65,14 +65,21 @@ And for the rest of a project, the third part of the same request. The
 first of these was put to him before it was built and he said to go on;
 the other three were decided while building, and are his to overrule:
 
-- **Who may connect, and where a project may connect, stay a person's.**
-  A service's list, a shared list, a registry's list, a bucket made
-  public, the pages that may reach a bucket from a browser, a project's
-  destinations and the nodes it leaves through are set in the console
-  and by no tool. So what an agent adds is reached by whoever a person
-  already let in: a name or a port on a service that lets nobody in
-  reaches nobody, and one on a service that is open **asks that person
-  first**, saying whom it would be open to.
+- **Where a project may connect stays a person's**, and so do a bucket
+  made public and the pages that may reach one from a browser: a
+  project's destinations and the nodes it leaves through are set in the
+  console and by no tool.
+- **Who may connect was a person's too, and he overruled it on
+  2026-12-25.** It had been put with what makes a way in. His words: "no
+  es lo mismo que tokens o claves. Es necesario que un agente pueda
+  controlar las listas de servicios, dbs, registry y proyectos, para que
+  me ayude a administrarlas." So a service's list — a database's and a
+  store's are one — the lists a project's services share and the list of
+  its registry are written by an agent holding control, the registry's
+  by an owner's. What it kept from before is the question: **whatever
+  changes whom something lets in asks that person first**, saying whom
+  it lets in now and whom it would, and a name or a port added to a
+  service that is already open asks the same way.
 - **What is an owner's is done by an owner's agent**, where it is neither
   a way in nor a ceiling: deleting the project, and naming its registry.
   There is no third level. It takes control held and a person who is an
@@ -172,7 +179,8 @@ projects.
 
 **Control** adds what a `Deployer` does. What deletes, stops something
 running or takes a name away asks again before it acts, and so does
-what would open something to people a list already lets in.
+what changes whom a list lets in, or opens something to people one
+already does.
 
 **Nothing, at any level:**
 
@@ -180,9 +188,8 @@ what would open something to people a list already lets in.
   token;
 - whatever makes a way in: passkeys, devices, links, invitations,
   minting a push token or a bucket key;
-- **who may connect**: a service's list and a project's shared lists, a
-  registry's list, making a bucket public, the pages that may reach one
-  from a browser;
+- making a bucket public, and the pages that may reach one from a
+  browser;
 - **where a project may connect** and the nodes it leaves through;
 - deleting a managed database or a store, or anything in a bucket;
 - a project's members;
@@ -441,7 +448,7 @@ knowing before adding a fourth:
 
 ## What an agent can call
 
-Fifty-three tools at every console, every one listed to every caller,
+Fifty-nine tools at every console, every one listed to every caller,
 and thirty-three more at the node's own. The first nineteen:
 
 | Tool | Needs | |
@@ -505,12 +512,29 @@ A project's own:
 
 | Tool | Needs | |
 |---|---|---|
-| `describe_project` | queries | its shared groups with the names each sets, its shared lists, its registry's name and list, where it may connect, and **the nodes that agreed to run services or keep data**, which is what `on` and `to` name; never a value |
+| `describe_project` | queries | its shared groups with the names each sets, its shared lists and its registry's list with every entry as written, its registry's name, where it may connect, and **the nodes that agreed to run services or keep data**, which is what `on` and `to` name; never a value |
 | `create_env_group` | control | a shared group of variables |
 | `set_group_variables` | control | values go in and never come out; every running service that takes the group is deployed again |
 | `delete_env_group` | control | asks first; refused while a service takes it |
 | `set_registry_domain` | control, **and an owner** | asks first when it takes a name away |
 | `delete_project` | control, **and an owner** | asks first, saying what goes; **never a project that keeps a managed database or a store** |
+
+Who may connect (2026-12-25):
+
+| Tool | Needs | | Asks first |
+|---|---|---|---|
+| `set_service_allowlist` | control | the own list of a service, a database or a store, whole; in force at once, with no deployment | when it changes whom that is |
+| `set_service_shared_lists` | control | the shared lists a service takes beside its own, by name | when it changes which |
+| `create_shared_list` | control | a list for several services to take; it lets nobody in until one does | no |
+| `set_shared_list` | control | a shared list, whole; in force at once for every service taking it | when a service takes it and whom it lets in changes |
+| `delete_shared_list` | control | refused while a service takes it | yes |
+| `set_registry_allowlist` | control, **and an owner** | who may reach the registry on the name it was given; nodes of the network are let in whatever it says | when it changes whom that is |
+
+A list is sent whole, each entry an address or a range and then a note
+if it has one, and `describe_service` (`own_list`, `shared_lists`) and
+`describe_project` (`entries`, `registry_entries`) answer it the same
+way, so one read and sent back keeps its notes. A note changed on the
+same addresses is written with nothing asked: it lets in nobody new.
 
 What a project keeps:
 
@@ -540,10 +564,9 @@ means by one, so "none" is never spelled empty: a disk ceiling is lifted
 with `none`, a log budget goes back with `default`, any tag is `*`, and
 a command half is the image's own when it is left out.
 
-In the console and in no tool, of a project's: who may connect (a
-service's list, the shared lists, the registry's list, a bucket made
-public, the pages that may reach a bucket from a browser); where it may
-connect and the nodes it leaves through; who is in it and its push
+In the console and in no tool, of a project's: a bucket made public
+and the pages that may reach one from a browser; where it may connect
+and the nodes it leaves through; who is in it and its push
 tokens; a bucket's keys; a database's user and password, which a person
 reads there; a certificate read from files; a database or a store with
 an image of somebody's own; deleting a managed database, a store or a
@@ -872,6 +895,36 @@ had 82 MB to promise, and made there once it had room — its container
 ran on that node and never on this one; and one asked for with no `on`
 was refused in this node's name. Not seen: a node that agreed to keep
 data and not to run containers, which is in a test and on neither VM.
+
+**Who may connect, written by an agent** (2026-12-25, in no release
+yet). Six tools over the use cases the console's own forms call, in
+`features::agents::lists_tools`, after Jorge overruled what had kept
+lists out of every tool (his words are with the other decisions, at the
+top). Walked on the VM with a
+client that was a container of another project, so an address the edge
+did not know:
+
+- A service's own list: the question named whom it let in and whom it
+  would, with the shared list it takes beside it; declined, the client
+  was still answered 403; accepted, the edge let it through at once,
+  with no deployment; a note changed on the same addresses asked
+  nothing; and put back, 403 again.
+- A shared list was made with nothing asked, given to the service after
+  the question said whom the service would let in with it, and the
+  client was let through; emptied, which asked naming the service, 403.
+  Deleting it while taken was refused, and asked once nothing took it.
+- The registry's list of a project with no registry name of its own was
+  written, and the question and the answer both said it guards nothing
+  until the project has one.
+- A database's list was written the same way as a service's.
+
+Let through was a 502 and not a page: the service's one copy runs on
+the other VM, whose tunnel had not come back after it was started. The
+edge answers 403 before it looks for a copy, so the difference is the
+list's. Not seen: the list of a published TCP port taking effect in the
+kernel's chain from this tool, which is the same command the console's
+form calls; a list written from an organisation's console; and the
+dialog a real client draws for the question.
 
 Known and left:
 

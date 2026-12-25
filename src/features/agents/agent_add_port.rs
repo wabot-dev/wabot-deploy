@@ -12,9 +12,9 @@ use crate::infra::edge::policy::{self, RenewWith};
 
 /// **Asked first when somebody would reach it.** A name or a published
 /// port on a service whose list already lets people in is open to them
-/// the moment it deploys, and who may connect is a person's to say: so
-/// the person says it here. On a service closed to everybody nothing is
-/// asked, because nothing is reached until somebody opens its list.
+/// the moment it deploys, so its person is told whom that is before it
+/// does. On a service closed to everybody nothing is asked, because
+/// nothing is reached until its list is opened, which asks.
 pub async fn run(
     database: &SqliteDatabase,
     deployer: &Deployer,
@@ -88,9 +88,8 @@ pub async fn run(
     said.push('.');
     if reached.is_none() && port.reached_from_elsewhere() {
         said.push_str(&format!(
-            " Its list lets nobody in: who may connect is set by a person, at \
-             {}/projects/{}/services/{}/settings/access.",
-            agent.connection.issuer, project.slug, service.slug
+            " The list of \"{}\" lets nobody in: set_service_allowlist says who may connect.",
+            service.slug
         ));
     }
     Ok(AgentActedResponse::Done(

@@ -14,6 +14,9 @@ pub struct ProjectDescribedResponse {
     pub registry: Option<String>,
     /// Who may reach its registry. Empty is nobody.
     pub registry_lets_in: Vec<String>,
+    /// The same list, each entry as written with its note: what
+    /// `set_registry_allowlist` replaces.
+    pub registry_entries: Vec<String>,
     pub groups: Vec<Group>,
     pub lists: Vec<SharedList>,
     /// Where its containers may connect past its own network, one
@@ -56,5 +59,8 @@ pub struct Offered {
 pub struct SharedList {
     pub name: String,
     pub lets_in: Vec<String>,
+    /// Each entry as written with its note: what `set_shared_list`
+    /// replaces.
+    pub entries: Vec<String>,
     pub used_by: Vec<String>,
 }

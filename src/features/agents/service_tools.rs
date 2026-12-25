@@ -2,10 +2,11 @@
 //! names, what it keeps, what it is promised, what it runs, how many
 //! copies and where. Each needs control on the project.
 //!
-//! **Who may connect to a service is in none of these.** A name or a port
-//! an agent adds is reached by whoever a person already let in, so one
-//! added to a service that is open asks that person first; and what
-//! takes something away asks, as everywhere.
+//! **Who may connect to a service is in none of these**: it is in
+//! `lists_tools`. A name or a port an agent adds is reached by whoever
+//! the service's list already lets in, so one added to a service that is
+//! open asks its person first; and what takes something away asks, as
+//! everywhere.
 
 use std::future::Future;
 use std::sync::Arc;

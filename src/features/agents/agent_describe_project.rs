@@ -64,6 +64,7 @@ pub async fn run(
                 .iter()
                 .map(|entry| entry.address())
                 .collect(),
+            entries: set.list.written(),
             name: set.name,
         });
     }
@@ -92,17 +93,20 @@ pub async fn run(
         .map(offered)
         .collect();
 
+    let registry_list = allowlists::of(database, &Door::ProjectRegistry(project.id.clone()))
+        .await
+        .map_err(said)?;
+
     Ok(ProjectDescribedResponse {
         registry: projects::registry_domain(database, &project.id)
             .await
             .map_err(said)?,
-        registry_lets_in: allowlists::of(database, &Door::ProjectRegistry(project.id.clone()))
-            .await
-            .map_err(said)?
+        registry_lets_in: registry_list
             .entries()
             .iter()
             .map(|entry| entry.address())
             .collect(),
+        registry_entries: registry_list.written(),
         groups,
         lists,
         may_connect_to: egress::of_project(database, &project.id)
@@ -121,9 +125,9 @@ pub async fn run(
             .collect(),
         nodes,
         in_the_console: format!(
-            "Who is in the project, its push tokens, who may reach its registry and its \
-             services, where it may connect and which nodes it leaves through, and what agents \
-             may hold on it are set by a person, at {}/projects/{}/settings.",
+            "Who is in the project, its push tokens, where it may connect and which nodes it \
+             leaves through, and what agents may hold on it are set by a person, at \
+             {}/projects/{}/settings.",
             agent.connection.issuer, project.slug
         ),
         project: project.slug,

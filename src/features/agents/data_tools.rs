@@ -66,7 +66,7 @@ impl DataTools {
 
 #[tools]
 impl DataTools {
-    #[tool("Make a managed database in a project: PostgreSQL, MySQL or Valkey, closed to everybody and not published, then deploy it. Its address, user and password are in no answer: a person reads them in the console. Needs control on the project.")]
+    #[tool("Make a managed database in a project: PostgreSQL, MySQL or Valkey, closed to everybody and not published, then deploy it. set_service_allowlist says who may connect to it. Its address, user and password are in no answer: a person reads them in the console. Needs control on the project.")]
     async fn create_database(&self, args: MakeDatabaseRequest) -> Result<String, String> {
         let made = agent_create_database::run(
             &self.state.database,
@@ -116,7 +116,7 @@ impl DataTools {
         Ok(said)
     }
 
-    #[tool("Publish a managed database's primary on a TCP port of the node, or take it back, then deploy it if it is running. Who may connect is its list, which a person sets in the console: publishing one whose list already lets somebody in asks the person first, and so does taking one back. Needs control on the project.")]
+    #[tool("Publish a managed database's primary on a TCP port of the node, or take it back, then deploy it if it is running. Who may connect is its list, which set_service_allowlist writes: publishing one whose list already lets somebody in asks the person first, and so does taking one back. Needs control on the project.")]
     async fn publish_database(&self, args: PublishDatabaseRequest) -> Result<String, String> {
         let state = &self.state;
         let asked = after_asking(
@@ -189,7 +189,7 @@ impl DataTools {
         Ok(deployed(&self.state, restored).await)
     }
 
-    #[tool("Make a store of buckets in a project, closed to everybody, then deploy it. Refused on a node that does not run stores. Its keys and who may connect are a person's, in the console. Needs control on the project.")]
+    #[tool("Make a store of buckets in a project, closed to everybody, then deploy it. Refused on a node that does not run stores. set_service_allowlist says who may connect to it; its keys are a person's, in the console. Needs control on the project.")]
     async fn create_store(&self, args: MakeStoreRequest) -> Result<String, String> {
         let made = agent_create_store::run(
             &self.state.database,

@@ -28,6 +28,7 @@ use crate::domain::entities::agent::Agent;
 use crate::features::agents::access_tools::AccessTools;
 use crate::features::agents::control_tools::ControlTools;
 use crate::features::agents::data_tools::DataTools;
+use crate::features::agents::lists_tools::ListsTools;
 use crate::features::agents::node_control_tools::NodeControlTools;
 use crate::features::agents::node_tools::NodeTools;
 use crate::features::agents::project_tools::ProjectTools;
@@ -59,6 +60,7 @@ pub fn register(container: &Container) {
         ControlTools,
         ServiceTools,
         ProjectTools,
+        ListsTools,
         DataTools,
         NodeTools,
         NodeControlTools
@@ -92,6 +94,7 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tools(ControlTools::register_tools(container))
         .tools(ServiceTools::register_tools(container))
         .tools(ProjectTools::register_tools(container))
+        .tools(ListsTools::register_tools(container))
         .tools(DataTools::register_tools(container));
     if the_nodes_own {
         server = server
@@ -144,6 +147,20 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
         .tool_options("delete_env_group", ToolOptions::new().destructive(true))
         .tool_options("set_registry_domain", ToolOptions::new().destructive(true))
         .tool_options("delete_project", ToolOptions::new().destructive(true))
+        .tool_options(
+            "set_service_allowlist",
+            ToolOptions::new().destructive(true),
+        )
+        .tool_options(
+            "set_service_shared_lists",
+            ToolOptions::new().destructive(true),
+        )
+        .tool_options("set_shared_list", ToolOptions::new().destructive(true))
+        .tool_options("delete_shared_list", ToolOptions::new().destructive(true))
+        .tool_options(
+            "set_registry_allowlist",
+            ToolOptions::new().destructive(true),
+        )
         .authorization(Arc::new(Bearer {
             state: state.clone(),
         }));
@@ -2169,7 +2186,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 86, "{tools:#?}");
+        assert_eq!(tools.len(), 92, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2207,6 +2224,11 @@ mod tests {
             "delete_env_group",
             "set_registry_domain",
             "delete_project",
+            "set_service_allowlist",
+            "set_service_shared_lists",
+            "set_shared_list",
+            "delete_shared_list",
+            "set_registry_allowlist",
             "delete_bucket",
             "drain_node",
             "forget_node",
@@ -2249,7 +2271,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 53, "{there:?}");
+        assert_eq!(there.len(), 59, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -3558,10 +3580,11 @@ mod tests {
         assert_eq!(api(&world).await.desired_state, DesiredState::Stopped);
     }
 
-    /// **Who may connect is a person's to say.** A port on a service
-    /// nobody may reach is declared with nothing asked and reaches
-    /// nobody; the same port on a service whose list lets people in is
-    /// put to the person first, with whom it would be open to.
+    /// **Nothing is opened to anybody without its person knowing to
+    /// whom.** A port on a service nobody may reach is declared with
+    /// nothing asked and reaches nobody; the same port on a service whose
+    /// list lets people in is put to the person first, with whom it would
+    /// be open to.
     #[tokio::test]
     async fn what_an_agent_opens_on_a_service_that_lets_people_in_asks_its_person_first() {
         use crate::domain::values::allowlist::{Allowlist, Door};
@@ -3584,7 +3607,7 @@ mod tests {
         )
         .await;
         assert!(said.contains("lets nobody in"), "{said}");
-        assert!(said.contains("/settings/access"), "{said}");
+        assert!(said.contains("set_service_allowlist"), "{said}");
         let first = opened().await;
         assert_eq!(first.len(), 1);
         assert!(first[0].host_port.is_some());
@@ -4013,6 +4036,260 @@ mod tests {
         assert_eq!(of("idle.example"), None);
     }
 
+    /// Who may connect was in no tool until 2026-12-25: it had been put
+    /// with what makes a way in, and Jorge said a list is something he
+    /// administers and wants help with. What it kept from that is the
+    /// question: opening or closing something is put to its person, with
+    /// whom it lets in now and whom it would.
+    #[tokio::test]
+    async fn an_agent_writes_who_may_connect_to_a_service_once_its_person_saw_to_whom() {
+        use crate::domain::values::allowlist::Door;
+        use crate::infra::repositories::allowlists;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let held = || async {
+            allowlists::of(database, &Door::Service(service.id.clone()))
+                .await
+                .expect("its list")
+                .written()
+        };
+        assert!(held().await.is_empty());
+
+        let unread = world
+            .call(
+                "set_service_allowlist",
+                of_api(json!({ "lets_in": ["203.0.113.0/24 the office", "everybody"] })),
+            )
+            .await;
+        assert!(unread.is_error && !unread.input_required);
+        assert!(unread.text().contains("entry 2"), "{}", unread.text());
+
+        let arguments = of_api(json!({ "lets_in": ["203.0.113.0/24 the office"] }));
+        let asked = world.call("set_service_allowlist", arguments.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        let question = asked.questions()[0].1.clone();
+        assert!(
+            question.contains("lets in nobody now") && question.contains("203.0.113.0/24"),
+            "{question}"
+        );
+        assert!(held().await.is_empty(), "nothing was done by asking");
+        let declined = world
+            .agent
+            .answer_tool(
+                "set_service_allowlist",
+                arguments.clone(),
+                &asked,
+                "decline",
+            )
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(held().await.is_empty());
+
+        agreed(&world, "set_service_allowlist", arguments).await;
+        assert_eq!(held().await, vec!["203.0.113.0/24 the office"]);
+
+        done(
+            &world,
+            "set_service_allowlist",
+            of_api(json!({ "lets_in": ["203.0.113.0/24 head office"] })),
+        )
+        .await;
+        assert_eq!(
+            held().await,
+            vec!["203.0.113.0/24 head office"],
+            "a note lets in nobody new, and asks nothing"
+        );
+
+        let described = world
+            .call(
+                "describe_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await
+            .json();
+        assert_eq!(described["own_list"], json!(["203.0.113.0/24 head office"]));
+        assert_eq!(described["lets_in"], json!(["203.0.113.0/24"]));
+
+        let closing = world
+            .call("set_service_allowlist", of_api(json!({ "lets_in": [] })))
+            .await;
+        assert!(closing.input_required, "closing asks too");
+        assert!(
+            closing.questions()[0].1.contains("would let in nobody"),
+            "{:?}",
+            closing.questions()
+        );
+    }
+
+    /// A shared list lets nobody in until a service takes it, so making
+    /// one and changing one nobody takes ask nothing; giving it to a
+    /// service, and changing it once one has it, do.
+    #[tokio::test]
+    async fn a_shared_list_asks_its_person_once_a_service_is_behind_it() {
+        use crate::infra::repositories::allowlist_sets;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let service = api(&world).await;
+        let database = &world.console.database;
+        let office = || async {
+            allowlist_sets::find(database, &project.id, "office")
+                .await
+                .expect("read")
+                .map(|set| set.list.written())
+        };
+        let taken = || async {
+            allowlist_sets::of_service(database, &service.id)
+                .await
+                .expect("read")
+                .into_iter()
+                .map(|set| set.name)
+                .collect::<Vec<_>>()
+        };
+
+        let said = done(
+            &world,
+            "create_shared_list",
+            json!({ "project": "shop", "name": "Office", "lets_in": ["203.0.113.0/24"] }),
+        )
+        .await;
+        assert!(said.contains("set_service_shared_lists"), "{said}");
+        assert_eq!(office().await, Some(vec!["203.0.113.0/24".to_string()]));
+        done(
+            &world,
+            "set_shared_list",
+            json!({ "project": "shop", "list": "office", "lets_in": ["198.51.100.7 vpn"] }),
+        )
+        .await;
+        assert_eq!(office().await, Some(vec!["198.51.100.7 vpn".to_string()]));
+
+        let unknown = world
+            .call(
+                "set_service_shared_lists",
+                of_api(json!({ "lists": ["home"] })),
+            )
+            .await;
+        assert!(unknown.is_error && !unknown.input_required);
+        assert!(unknown.text().contains("office"), "{}", unknown.text());
+
+        let arguments = of_api(json!({ "lists": ["office"] }));
+        let asked = world
+            .call("set_service_shared_lists", arguments.clone())
+            .await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(
+            asked.questions()[0].1.contains("would let in 198.51.100.7"),
+            "{:?}",
+            asked.questions()
+        );
+        assert!(taken().await.is_empty(), "nothing was done by asking");
+        agreed(&world, "set_service_shared_lists", arguments).await;
+        assert_eq!(taken().await, vec!["office"]);
+        let described = world
+            .call(
+                "describe_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await
+            .json();
+        assert_eq!(described["shared_lists"], json!(["office"]));
+        assert_eq!(described["lets_in"], json!(["198.51.100.7"]));
+        assert_eq!(described["own_list"], json!([]));
+
+        let wider =
+            json!({ "project": "shop", "list": "office", "lets_in": ["0.0.0.0/0", "::/0"] });
+        let asked = world.call("set_shared_list", wider.clone()).await;
+        assert!(asked.input_required, "{}", asked.text());
+        let question = asked.questions()[0].1.clone();
+        assert!(
+            question.contains("everybody") && question.contains("taken by api"),
+            "{question}"
+        );
+        assert_eq!(office().await, Some(vec!["198.51.100.7 vpn".to_string()]));
+
+        let used = world
+            .call(
+                "delete_shared_list",
+                json!({ "project": "shop", "list": "office" }),
+            )
+            .await;
+        assert!(used.is_error && !used.input_required, "{}", used.text());
+        assert!(used.text().contains("take it off"), "{}", used.text());
+
+        agreed(
+            &world,
+            "set_service_shared_lists",
+            of_api(json!({ "lists": [] })),
+        )
+        .await;
+        agreed(
+            &world,
+            "delete_shared_list",
+            json!({ "project": "shop", "list": "office" }),
+        )
+        .await;
+        assert_eq!(office().await, None);
+        let described = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await
+            .json();
+        assert_eq!(described["lists"], json!([]));
+    }
+
+    /// The registry's list is an owner's in the console, so it is an
+    /// owner's agent's here, and somebody who deploys is told so before
+    /// anybody is asked.
+    #[tokio::test]
+    async fn who_may_reach_a_projects_registry_is_written_by_an_owners_agent_after_asking() {
+        use crate::domain::values::allowlist::Door;
+        use crate::infra::repositories::allowlists;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let held = || async {
+            allowlists::of(database, &Door::ProjectRegistry(project.id.clone()))
+                .await
+                .expect("its list")
+                .written()
+        };
+        let arguments = json!({ "project": "shop", "lets_in": ["203.0.113.5 ci"] });
+
+        let asked = world
+            .call("set_registry_allowlist", arguments.clone())
+            .await;
+        assert!(asked.input_required, "{}", asked.text());
+        assert!(held().await.is_empty(), "nothing was done by asking");
+        let said = agreed(&world, "set_registry_allowlist", arguments).await;
+        assert_eq!(held().await, vec!["203.0.113.5 ci"]);
+        assert!(said.contains("no name of its own"), "{said}");
+        let described = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await
+            .json();
+        assert_eq!(described["registry_entries"], json!(["203.0.113.5 ci"]));
+        assert_eq!(described["registry_lets_in"], json!(["203.0.113.5"]));
+
+        demoted_to_deployer(&world, &project).await;
+        let refused = world
+            .call(
+                "set_registry_allowlist",
+                json!({ "project": "shop", "lets_in": [] }),
+            )
+            .await;
+        assert!(
+            refused.is_error && !refused.input_required,
+            "{}",
+            refused.text()
+        );
+        assert!(refused.text().contains("owner"), "{}", refused.text());
+        assert_eq!(held().await, vec!["203.0.113.5 ci"]);
+    }
+
     #[tokio::test]
     async fn the_groups_a_service_takes_are_named_and_what_they_hold_is_never_read() {
         use crate::infra::repositories::env_groups;
@@ -4311,6 +4588,30 @@ mod tests {
             ),
             ("set_registry_domain", json!({ "project": "shop" })),
             ("delete_project", json!({ "project": "shop" })),
+            (
+                "set_service_allowlist",
+                json!({ "project": "shop", "service": "api", "lets_in": ["0.0.0.0/0", "::/0"] }),
+            ),
+            (
+                "set_service_shared_lists",
+                json!({ "project": "shop", "service": "api", "lists": [] }),
+            ),
+            (
+                "create_shared_list",
+                json!({ "project": "shop", "name": "office", "lets_in": ["203.0.113.0/24"] }),
+            ),
+            (
+                "set_shared_list",
+                json!({ "project": "shop", "list": "office", "lets_in": [] }),
+            ),
+            (
+                "delete_shared_list",
+                json!({ "project": "shop", "list": "office" }),
+            ),
+            (
+                "set_registry_allowlist",
+                json!({ "project": "shop", "lets_in": ["0.0.0.0/0", "::/0"] }),
+            ),
         ]
     }
 
@@ -5065,8 +5366,9 @@ mod tests {
         );
     }
 
-    /// **Who may connect is a person's to say**, for a database as for
-    /// any service: published while its list lets nobody in, it reaches
+    /// **Nothing is opened without its person knowing to whom**, for a
+    /// database as for any service: published while its list lets nobody
+    /// in, it reaches
     /// nobody; published once somebody is let in, the person is asked;
     /// and what cuts a client off is asked too.
     #[tokio::test]

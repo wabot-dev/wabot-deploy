@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use wabot::prelude::*;
 
-/// A managed database to make, without what is a person's to say: who may
-/// connect to it, and an image of their own.
+/// A managed database to make, born closed: who may connect to it is
+/// `set_service_allowlist`'s, and an image of somebody's own is a
+/// person's to say.
 #[derive(Debug, Clone, Deserialize, Serialize, Validate)]
 pub struct MakeDatabaseRequest {
     #[description("The project's slug, as whoami lists it.")]

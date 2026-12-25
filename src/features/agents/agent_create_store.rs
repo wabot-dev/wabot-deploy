@@ -13,8 +13,9 @@ use crate::features::buckets::create_store_request::CreateStoreRequest;
 use crate::features::buckets::{node_user_create_store, tenant_user_create_store};
 use crate::infra::deploy::Deployer;
 
-/// Made by its person, through it, and born **closed to everybody**. A
-/// key to it is a way in, so there is none until a person makes one.
+/// Made by its person, through it, and born **closed to everybody**:
+/// opening it is `set_service_allowlist`. A key to it is a way in, so
+/// there is none until a person makes one.
 pub async fn run(
     database: &SqliteDatabase,
     deployer: &Deployer,
@@ -60,8 +61,9 @@ pub async fn run(
     Ok(DeploymentAskedResponse {
         say: format!(
             "The store \"{}\" is made in project \"{}\", closed to everybody; its first \
-             deployment is queued. create_bucket makes its buckets. Who may connect to it, and \
-             the keys clients use, are made by a person at {}/projects/{}/services/{}/buckets.",
+             deployment is queued. create_bucket makes its buckets, and set_service_allowlist \
+             says who may connect to it. The keys clients use are made by a person, at \
+             {}/projects/{}/services/{}/buckets.",
             service.slug, project.slug, agent.connection.issuer, project.slug, service.slug
         ),
         service_id: service.id,
