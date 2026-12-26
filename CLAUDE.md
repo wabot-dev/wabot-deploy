@@ -636,6 +636,20 @@ happened:
   overlay half between the two VMs on 2026-11-20: a container reaches no
   node's overlay address, and an edge reaches a copy on another node. A
   remote standby streaming has not been seen — `docs/vm-walk.md` §2.0.
+- A container is let through a machine that refuses by default
+  (`infra::passage`, `docs/architecture.md` §10.26, 2026-12-25): two
+  chains at the end of `FORWARD` and of `INPUT`, each asking the ones
+  that keep projects apart first, and `ip_forward` turned on again every
+  ten seconds. Until then the node only dropped there, and beside Docker
+  or ufw a container reached its gateway and nothing past it. Walked on
+  the two VMs with the policy at `DROP`, with Docker, with ufw and after
+  a restart. Not run: firewalld, which `doctor` names and nothing here
+  opens; a machine with rules in both of iptables' backends; a standby
+  following its primary on another node. Not confirmed on the node that
+  reported it. Under ufw, what the internet reaches — the web ports, the
+  tunnel's, a published database whose primary runs elsewhere — is still
+  the operator's to open, and ufw's log names as blocked what the node
+  lets in after it.
 - A name whose copies all run on other nodes resolves to a stand-in in
   `10.42.255.0/24`, and the node carries the connection to the door of a
   node running one (`infra::reach`, `docs/network.md` "A project's names

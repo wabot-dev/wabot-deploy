@@ -20,6 +20,7 @@ pub mod ledger;
 pub mod metrics;
 pub mod network;
 pub mod node;
+pub mod passage;
 pub mod reach;
 pub mod registry;
 pub mod repositories;

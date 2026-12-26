@@ -51,11 +51,17 @@
 //! is redirected to the node's resolver, whatever server it asked, so a
 //! name is resolved, and its addresses opened, only if the list holds it.
 //!
-//! ## It only drops
+//! ## These chains only drop
 //!
 //! What crosses goes back to `FORWARD` and `INPUT` and to whatever else
 //! the machine keeps there. The node decides what passes between the
 //! networks it made, and nothing about anybody else's.
+//!
+//! That was the whole of it until 2026-12-25, and it left a container
+//! with no way out on a machine whose `FORWARD` refuses by default.
+//! What lets a container's traffic through is `passage`'s two chains, at
+//! the other end of `FORWARD` and of `INPUT`: written in this
+//! transaction, and asking these rules before they accept anything.
 //!
 //! ## Written whole, and only where armed
 //!
@@ -101,6 +107,8 @@ pub struct Egress {
 /// What the rules are written from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
+    /// The port other nodes reach this node's API on, over the overlay.
+    pub api_port: u16,
     pub bridges: Vec<u8>,
     pub followed: Vec<Followed>,
     pub egress: Vec<Egress>,
@@ -119,6 +127,8 @@ pub fn render(plan: &Plan) -> String {
         "*filter".to_string(),
         format!(":{BETWEEN} - [0:0]"),
         format!(":{INTO_THE_NODE} - [0:0]"),
+        format!(":{} - [0:0]", crate::infra::passage::THROUGH),
+        format!(":{} - [0:0]", crate::infra::passage::INTO),
         format!("-A {BETWEEN} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"),
     ];
     for network in &networks {
@@ -174,6 +184,11 @@ pub fn render(plan: &Plan) -> String {
     rules.push(format!(
         "-A {INTO_THE_NODE} -i {every_bridge} -d {SPACE} \
          -m comment --comment \"wabot-deploy another network on this node\" -j DROP"
+    ));
+    rules.extend(crate::infra::passage::rules(
+        BETWEEN,
+        INTO_THE_NODE,
+        plan.api_port,
     ));
     rules.push("COMMIT".to_string());
 
@@ -356,16 +371,16 @@ async fn pass(database: &SqliteDatabase, plan: &Plan, checking: bool) {
 
 fn write(rules: &str, unchanged: bool) -> Result<(), String> {
     let present = jumps(Operation::Check).map(|args| run(&args).is_ok());
-    if unchanged && present.iter().all(|present| *present) {
-        return Ok(());
-    }
-    crate::infra::firewall::restore_v4(rules)?;
-    for (args, present) in jumps(Operation::InsertAtTop).iter().zip(present) {
-        if !present {
-            run(args)?;
+    if !unchanged || !present.iter().all(|present| *present) {
+        crate::infra::firewall::restore_v4(rules)?;
+        for (args, present) in jumps(Operation::InsertAtTop).iter().zip(present) {
+            if !present {
+                run(args)?;
+            }
         }
     }
-    Ok(())
+    crate::infra::passage::keep_on()?;
+    crate::infra::passage::settle()
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -415,6 +430,7 @@ mod tests {
 
     fn plan(bridges: &[u8], followed: &[(u8, &str, u16)]) -> Plan {
         Plan {
+            api_port: 443,
             bridges: bridges.to_vec(),
             followed: followed
                 .iter()
@@ -430,6 +446,7 @@ mod tests {
 
     fn leaving(lists: &[(u8, &str)]) -> Plan {
         Plan {
+            api_port: 443,
             bridges: lists.iter().map(|(index, _)| *index).collect(),
             followed: Vec::new(),
             egress: lists
@@ -567,14 +584,23 @@ mod tests {
         assert_eq!(rules.matches("-j DROP").count(), 5, "{rules}");
     }
 
+    /// The chains that keep projects apart accept nothing: what lets a
+    /// container's traffic through is `passage`'s two chains, and they
+    /// are the only place an `ACCEPT` is written.
     #[test]
-    fn the_rules_only_ever_drop_or_return() {
+    fn the_rules_that_keep_projects_apart_only_ever_drop_or_return() {
+        use crate::infra::passage::{INTO, THROUGH};
+        let passing = |line: &&str| {
+            [THROUGH, INTO]
+                .iter()
+                .any(|chain| line.starts_with(&format!("-A {chain} ")))
+        };
         let rules = render(&plan(&[1, 2, 254], &[(2, "10.42.0.9", 30010)]));
         let (filter, _) = rules.split_once("*nat").expect("both tables");
         let closed = render(&leaving(&[(1, "203.0.113.0/24:443")]));
         let lines = filter
             .lines()
-            .filter(|line| line.starts_with("-A "))
+            .filter(|line| line.starts_with("-A ") && !passing(line))
             .chain(mangle(&closed));
         for line in lines {
             assert!(
@@ -582,6 +608,21 @@ mod tests {
                 "{line}"
             );
         }
+        assert_eq!(
+            rules.matches("-j ACCEPT").count(),
+            rules.lines().filter(passing).count() - 2,
+            "every accept is in one of the two, each of which asks these first:\n{rules}"
+        );
+    }
+
+    #[test]
+    fn what_lets_containers_through_is_written_with_the_rules_that_keep_them_apart() {
+        let rules = render(&plan(&[1], &[]));
+        let (filter, _) = rules.split_once("COMMIT").expect("the filter table");
+        position(filter, ":WABOT-FORWARD - [0:0]");
+        let asked = position(filter, "-A WABOT-FORWARD -j WABOT-PROJECTS");
+        let let_out = position(filter, "-A WABOT-FORWARD -i wd-+ -j ACCEPT");
+        assert!(asked < let_out, "{filter}");
     }
 
     /// The only rewrite: a stand-in, which nothing holds, handed to the
@@ -809,7 +850,7 @@ mod tests {
     #[test]
     fn a_project_leaving_through_its_own_node_is_never_carried() {
         let rules = render(&leaving(&[(1, "203.0.113.0/24"), (2, "0.0.0.0/0")]));
-        assert!(!rules.contains("31102"), "{rules}");
+        assert!(!rules.contains("--to-ports 31102"), "{rules}");
         assert!(!rules.contains("! -p tcp"), "{rules}");
     }
 }

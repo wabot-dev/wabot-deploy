@@ -409,6 +409,26 @@ pub async fn run(config: Config, config_path: &Path) -> anyhow::Result<i32> {
             problems += 1;
         }
     }
+    let in_the_way = match networks {
+        0 => Vec::new(),
+        _ => crate::infra::passage::in_the_way(),
+    };
+    match in_the_way.is_empty() {
+        true if networks > 0 => println!(
+            "  passing   containers are let out and answered: {} from the end of FORWARD, {} \
+             from the end of INPUT",
+            crate::infra::passage::THROUGH,
+            crate::infra::passage::INTO
+        ),
+        true => {}
+        false => {
+            println!("  passing   IN THE WAY — what a container sends or is sent may not arrive:");
+            for reason in &in_the_way {
+                println!("    {reason}");
+            }
+            problems += in_the_way.len();
+        }
+    }
     let enforced = crate::infra::repositories::egress::by_network(&database)
         .await
         .unwrap_or_default();

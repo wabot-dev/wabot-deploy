@@ -452,6 +452,14 @@ replication stream for 45–55 seconds. The journal says
 **11.6 The node page live.** → Memory and CPU move. The meter's width
 moves with the numbers beside it. **↩** It froze for as long as it had
 existed, because the value assigned was not the shape the CSSOM takes.
+**11.7 A machine that refuses by default.** `iptables -P FORWARD DROP`,
+or install Docker or ufw. From inside a container
+(`nsenter -t <pid> -n nc -z -w 3 1.1.1.1 443`), and to a copy here from
+the edge of another node. → Both answer, `iptables -S FORWARD` ends in
+`-j WABOT-FORWARD`, and `doctor` reads `passing   containers are let out
+and answered`. **↩** The node turned forwarding on and wrote nothing
+that lets it pass: beside Docker or ufw a container reached its gateway
+and the node and nothing past them, and no other node reached it.
 
 ---
 

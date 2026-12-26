@@ -1091,7 +1091,8 @@ Tres excepciones, cada una con su motivo:
   es de una copia de un proyecto y no lleva a ningún otro.
 
 Las cadenas solo tiran: lo que pasa vuelve a `FORWARD` y a lo que la
-máquina tenga allí. Se escriben antes del primer contenedor, antes de
+máquina tenga allí. Eso dejó a los contenedores sin salida en una
+máquina cuyo `FORWARD` rechaza por defecto, y es 10.26. Se escriben antes del primer contenedor, antes de
 cada uno —para que un proyecto nuevo nunca tenga su primer contenedor en
 un bridge que las reglas no conocen— y cada diez segundos, como la
 allowlist. Solo con `serve` armado, porque la suite corre como root en
@@ -1325,3 +1326,73 @@ que ya no tiene el volumen, deja los dos tar de una base de datos que
 nadie lo hace. Las restauraciones de nodo que se habían verificado
 conservaban sus volúmenes. `docs/databases.md`, «A database that was
 stopped was in no backup».
+
+### 10.26 Encender el reenvío no es dejarlo pasar
+
+El 2026-12-25 un nodo real, instalado en una máquina de otra persona,
+arrancó sus contenedores y ninguno llegaba a nada: respondían su puerta
+de enlace y la dirección del nodo, y todo lo de más allá —el router, un
+DNS, internet— se quedaba esperando. Al revés igual: el edge de otro
+nodo respondía 502 a un servicio que había arrancado bien.
+
+El nodo enciende `ip_forward` al instalarse y no escribía ninguna regla
+que deje pasar nada por `FORWARD`. 10.20 lo dice como una virtud, «las
+cadenas solo tiran», y lo es para lo que esas cadenas hacen; pero dejaba
+el paso a la política de la cadena, y la política era `ACCEPT` en todas
+las máquinas donde esto se había probado. Docker la pone en `DROP`
+cuando es él quien enciende el reenvío, y ufw siempre. 3.2 admite un
+containerd que instaló Docker, así que era un caso admitido que nadie
+había corrido. Reproducido en las dos VM con
+`iptables -P FORWARD DROP`: los mismos síntomas, en las dos direcciones.
+
+`infra::passage` escribe dos cadenas, en la misma transacción que las de
+10.20. `WABOT-FORWARD` deja pasar lo que sale de un bridge, las
+respuestas que vuelven a uno y lo que un puerto publicado mandó a un
+contenedor, que es la única manera de que algo nuevo llegue a uno: el
+DNAT de `portmap`, desde internet o desde otro nodo por el overlay.
+`WABOT-INPUT` salió del recorrido y no del reporte: con ufw, que rechaza
+también en `INPUT`, una base de datos de otro nodo dejó de responder por
+su nombre, porque el nombre se redirige al propio nodo y el otro nodo
+entra por la puerta del overlay. Deja entrar los puertos del nodo —los
+tres a los que él mismo redirige a un contenedor, y la puerta y su API
+desde el overlay— y ninguno más: SSH desde el overlay sigue siendo lo
+que diga la máquina.
+
+Tres decisiones, cada una con su razón:
+
+- **Al final de la cadena, no al principio.** Las reglas de quien opera
+  la máquina se leen antes, y esto solo suple la política. Docker y el
+  plugin `firewall` de CNI se ponen arriba y ofrecen una cadena aparte
+  para el operador; aquí el operador no tiene que saber que existe.
+- **Cada cadena pregunta primero a las de 10.20.** Así no deja pasar
+  nada que aquellas tiren, sea cual sea el orden en que queden los
+  saltos.
+- **Justo antes de la primera regla que lo rechaza todo.** Hay máquinas
+  que cierran con una regla final en vez de una política, y después de
+  esa regla no se lee nada. El salto se coloca delante y se recoloca
+  cada diez segundos: una regla que alguien añade después vuelve a
+  leerse antes.
+
+Lo que una cadena «cierra» se decide leyendo `iptables -S`, y el
+recorrido corrigió el criterio dos veces. La cadena `ufw-not-local`
+termina en un `DROP` de todo y no cierra nada, porque antes devuelve lo
+que va a esta máquina; leída como cierre, el salto quedó delante de
+todas las reglas de ufw. Y `doctor` llamó cortados a contenedores que
+salían a internet, porque ufw pone también en `DROP` la tabla de IPv6,
+que a un contenedor no le concierne.
+
+Lo que no puede arreglar lo dice `doctor`: un paquete pasa por todas las
+tablas enganchadas, y un `ACCEPT` en una no contesta a un `DROP` en
+otra. firewalld tiene la suya, y una máquina puede llevar reglas en los
+dos backends de iptables. Y `ip_forward` se vuelve a encender cada diez
+segundos si algo lo apaga, que antes solo se miraba al instalar.
+
+Recorrido en las dos VM, con la política en `DROP`, con Docker, con ufw
+y tras reiniciar: salida a internet, DNS, el edge de un nodo a una copia
+en el otro, un puerto publicado, una base de datos y un servicio de otro
+nodo por su nombre, dos proyectos que siguen sin verse y la lista de
+destinos de un proyecto, que sigue mandando. Un nodo en 0.49.0 con el
+fallo quedó bien solo con cambiarle el binario. No corrido: firewalld,
+una máquina con los dos backends, y un standby siguiendo a su primario
+en otro nodo.
+

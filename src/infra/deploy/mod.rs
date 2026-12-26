@@ -648,6 +648,7 @@ impl Deployer {
             });
         }
         Ok(crate::infra::isolation::Plan {
+            api_port: self.config.edge.https_port,
             bridges,
             followed,
             egress,

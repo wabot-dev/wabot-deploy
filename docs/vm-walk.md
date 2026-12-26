@@ -186,6 +186,13 @@ was masqueraded to the target bridge's gateway, which sits inside the
 `hostssl … 10.42.<n>.0/24` range in `pg_hba.conf`. `wabot0` is on the
 same machine, so a container also reached the overlay.
 
+`FORWARD` at `ACCEPT` is also why nobody saw, until 2026-12-25, that the
+node wrote nothing letting a container's traffic through: beside Docker
+or ufw, where the policy is `DROP`, a container reached nothing past the
+node. `WABOT-FORWARD` and `WABOT-INPUT`, jumped to from the end of the
+same two chains, are what lets it through now —
+`docs/architecture.md` §10.26.
+
 **What the node writes now.** Two chains in `filter`, jumped to from the
 top of `FORWARD` and of `INPUT`:
 
