@@ -637,7 +637,8 @@ happened:
   node's overlay address, and an edge reaches a copy on another node. A
   remote standby streaming has not been seen — `docs/vm-walk.md` §2.0.
 - A container is let through a machine that refuses by default
-  (`infra::passage`, `docs/architecture.md` §10.26, 2026-12-25): two
+  (`infra::passage`, `docs/architecture.md` §10.26, 2026-12-25, shipped
+  in the v0.52.2 beta): two
   chains at the end of `FORWARD` and of `INPUT`, each asking the ones
   that keep projects apart first, and `ip_forward` turned on again every
   ten seconds. Until then the node only dropped there, and beside Docker

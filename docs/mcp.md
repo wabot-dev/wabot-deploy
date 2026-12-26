@@ -896,8 +896,8 @@ ran on that node and never on this one; and one asked for with no `on`
 was refused in this node's name. Not seen: a node that agreed to keep
 data and not to run containers, which is in a test and on neither VM.
 
-**Who may connect, written by an agent** (2026-12-25, in no release
-yet). Six tools over the use cases the console's own forms call, in
+**Who may connect, written by an agent** (2026-12-25, shipped in
+v0.52.2). Six tools over the use cases the console's own forms call, in
 `features::agents::lists_tools`, after Jorge overruled what had kept
 lists out of every tool (his words are with the other decisions, at the
 top). Walked on the VM with a

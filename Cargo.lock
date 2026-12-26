@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-deploy"
-version = "0.52.1"
+version = "0.52.2"
 dependencies = [
  "anyhow",
  "arc-swap",
