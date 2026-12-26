@@ -543,10 +543,12 @@ happened:
   and buckets, and what is an owner's. **Who may connect is an agent's
   since 2026-12-25** (decided by Jorge, six tools, each asking first when
   it changes whom something lets in): a service's list, a database's, a
-  project's shared lists and its registry's. Fifty-nine tools at an
-  organisation's console and ninety-two at the node's. Where a project
-  may connect is in no tool, and neither is anything that makes a way
-  in. Each part was walked on the two VMs; `deploy_release`
+  project's shared lists and its registry's. And the nodes a project
+  leaves through are an owner's agent's, asking first
+  (`set_project_exits`, asked for by Jorge the same day). Sixty tools at
+  an organisation's console and ninety-three at the node's. The
+  destinations a project may connect to are in no tool, and neither is
+  anything that makes a way in. Each part was walked on the two VMs; `deploy_release`
   and a name answered by two nodes were not.
   Walked between the two VMs with `scripts/vm_agents.py` (2026-12-18)
   and with Claude Code 2.1.347 as the client (2026-12-19): connecting,

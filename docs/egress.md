@@ -132,6 +132,10 @@ restarts on every update.
 
 A project names the nodes it leaves through. **None means each copy
 leaves through its own node**, which is what every project does today.
+An owner chooses them on the project's Internet settings, or an agent of
+an owner does with `set_project_exits`, which puts the change to that
+person first with every running service and the nodes it leaves through
+today ([`mcp.md`](mcp.md)).
 
 - **A node must grant `exit`** before anybody's traffic leaves under its
   address. The abuse complaints land on it, which makes this a decision

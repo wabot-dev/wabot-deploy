@@ -23,11 +23,11 @@ pub struct ProjectDescribedResponse {
     /// destination each. Empty is nowhere; `0.0.0.0/0` is anywhere.
     pub may_connect_to: Vec<String>,
     /// The nodes it leaves through, by overlay address. Empty is each
-    /// copy through the node it runs on.
+    /// copy through the node it runs on. `nodes` says which they are.
     pub leaves_through: Vec<String>,
     /// The nodes that agreed to carry something of this one's, this one
-    /// included: what `on` and `to` may name. One that agreed to nothing
-    /// is not here.
+    /// included: what `on`, `to` and `exits` may name. One that agreed to
+    /// nothing is not here.
     pub nodes: Vec<Offered>,
     /// What is a person's to change, and where.
     pub in_the_console: String,
@@ -51,6 +51,11 @@ pub struct Offered {
     /// It keeps data: `create_database`, `create_store`, and the copies
     /// of either.
     pub keeps_data: bool,
+    /// It carries this node's projects to the internet: what
+    /// `set_project_exits` may name.
+    pub may_be_an_exit: bool,
+    /// This project leaves through it now.
+    pub is_an_exit: bool,
     /// Being taken out of service: what runs there is being moved off.
     pub draining: bool,
 }

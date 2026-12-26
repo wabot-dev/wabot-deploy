@@ -1,11 +1,12 @@
 //! What a project holds beside its services: the variables its services
 //! share, where its images are pushed, and the project itself.
 //!
-//! **The last two are its owner's**, so they are done by an agent
-//! holding control whose person is an owner there, each after asking.
-//! Who is in the project, its push tokens, where it may connect and what
-//! agents may hold on it are in no tool. Who may reach its registry is
-//! in `lists_tools`.
+//! **The last three are its owner's**, so they are done by an agent
+//! holding control whose person is an owner there, each after asking:
+//! where its images are pushed, the nodes it leaves for the internet
+//! through, and the project itself. Who is in the project, its push
+//! tokens, the destinations it may connect to and what agents may hold on
+//! it are in no tool. Who may reach its registry is in `lists_tools`.
 
 use std::sync::Arc;
 
@@ -19,10 +20,11 @@ use crate::features::agents::group_named_request::GroupNamedRequest;
 use crate::features::agents::make_env_group_request::MakeEnvGroupRequest;
 use crate::features::agents::project_named_request::ProjectNamedRequest;
 use crate::features::agents::set_group_variables_request::SetGroupVariablesRequest;
+use crate::features::agents::set_project_exits_request::SetProjectExitsRequest;
 use crate::features::agents::set_registry_name_request::SetRegistryNameRequest;
 use crate::features::agents::{
     agent_create_env_group, agent_delete_env_group, agent_delete_project,
-    agent_set_group_variables, agent_set_registry_domain,
+    agent_set_group_variables, agent_set_project_exits, agent_set_registry_domain,
 };
 use crate::shell::auth::parse_env;
 use crate::shell::state::ConsoleState;
@@ -181,6 +183,31 @@ impl ProjectTools {
         .await?;
         self.said(format!("set where {} is pushed to", args.project), said)
             .await
+    }
+
+    #[tool("Choose the nodes a project leaves for the internet through, as the whole list, among those that agreed to be an exit; empty is each copy through the node it runs on. It changes the address every connection of its services arrives from, at once. Only for an agent of an owner of the project. Asks the person to confirm first, saying which services it changes and where each leaves from today. Needs control on the project.")]
+    async fn set_project_exits(&self, args: SetProjectExitsRequest) -> Result<String, String> {
+        let state = &self.state;
+        let said = after_asking(
+            &self.request,
+            &self.agent,
+            "Nothing was changed",
+            |confirmed| {
+                agent_set_project_exits::run(
+                    &state.database,
+                    &state.deployer,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            },
+        )
+        .await?;
+        self.said(
+            format!("chose the nodes {} leaves through", args.project),
+            said,
+        )
+        .await
     }
 
     #[tool("Delete a project for good, with its services, their volumes and data, its DNS zones, its shared variables and its tokens. Only for an agent of an owner of the project, and never a project that keeps a managed database or a store. Asks the person to confirm first. Needs control on the project.")]

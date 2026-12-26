@@ -155,6 +155,7 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
             "set_service_shared_lists",
             ToolOptions::new().destructive(true),
         )
+        .tool_options("set_project_exits", ToolOptions::new().destructive(true))
         .tool_options("set_shared_list", ToolOptions::new().destructive(true))
         .tool_options("delete_shared_list", ToolOptions::new().destructive(true))
         .tool_options(
@@ -2186,7 +2187,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 92, "{tools:#?}");
+        assert_eq!(tools.len(), 93, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2223,6 +2224,7 @@ mod tests {
             "move_copy",
             "delete_env_group",
             "set_registry_domain",
+            "set_project_exits",
             "delete_project",
             "set_service_allowlist",
             "set_service_shared_lists",
@@ -2271,7 +2273,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 59, "{there:?}");
+        assert_eq!(there.len(), 60, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -4026,6 +4028,8 @@ mod tests {
                 "this_node": false,
                 "runs_services": true,
                 "keeps_data": false,
+                "may_be_an_exit": false,
+                "is_an_exit": false,
                 "draining": false,
             }))
         );
@@ -4288,6 +4292,126 @@ mod tests {
         );
         assert!(refused.text().contains("owner"), "{}", refused.text());
         assert_eq!(held().await, vec!["203.0.113.5 ci"]);
+    }
+
+    /// The nodes a project leaves through were set in the console and by
+    /// no tool until 2026-12-25, when Jorge asked for one: an owner's, as
+    /// the card is, and put to its person with every service it moves.
+    #[tokio::test]
+    async fn an_owners_agent_chooses_where_a_project_leaves_from_once_its_person_saw_what_it_moves()
+    {
+        use crate::domain::values::capability::Capability;
+        use crate::infra::repositories::egress;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let mut far = peer(&world).await;
+        far.allows = vec![Capability::Exit];
+        far.version = Some("0.52.2".into());
+        far.public_key = Some("k".into());
+        let mut idle = far.clone();
+        idle.id = "nd-idle".into();
+        idle.name = "idle.example".into();
+        idle.overlay_ip = Some("10.42.0.10".into());
+        idle.allows = vec![Capability::Host];
+        for node in [&far, &idle] {
+            crate::infra::network::save(database, node)
+                .await
+                .expect("a node");
+        }
+        let through = || async {
+            egress::exits_of(database, &project.id)
+                .await
+                .expect("read")
+                .into_iter()
+                .map(|address| address.to_string())
+                .collect::<Vec<_>>()
+        };
+        let exits = |nodes: &[&str]| json!({ "project": "shop", "exits": nodes });
+
+        let unagreed = world
+            .call("set_project_exits", exits(&["idle.example"]))
+            .await;
+        assert!(unagreed.is_error && !unagreed.input_required);
+        assert!(
+            unagreed.text().contains("far.example") && !unagreed.text().contains("idle.example,"),
+            "only the nodes that agreed to be an exit are offered: {}",
+            unagreed.text()
+        );
+
+        let asked = world
+            .call("set_project_exits", exits(&["far.example"]))
+            .await;
+        assert!(asked.input_required, "{}", asked.text());
+        let question = asked.questions()[0].1.clone();
+        assert!(
+            question.contains("through far.example instead of the node each copy runs on"),
+            "{question}"
+        );
+        assert!(
+            question.contains("api, which leaves through") && question.contains("today"),
+            "{question}"
+        );
+        assert!(through().await.is_empty(), "nothing was done by asking");
+        let declined = world
+            .agent
+            .answer_tool(
+                "set_project_exits",
+                exits(&["far.example"]),
+                &asked,
+                "decline",
+            )
+            .await
+            .expect("served");
+        assert!(declined.is_error);
+        assert!(through().await.is_empty());
+
+        agreed(&world, "set_project_exits", exits(&["far.example"])).await;
+        assert_eq!(through().await, vec!["10.42.0.9"]);
+        let said = done(&world, "set_project_exits", exits(&["nd-far"])).await;
+        assert!(said.contains("already"), "{said}");
+
+        let described = world
+            .call("describe_project", json!({ "project": "shop" }))
+            .await
+            .json();
+        let exit = described["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .find(|node| node["name"] == json!("far.example"))
+            .cloned()
+            .expect("the exit is among the nodes");
+        assert_eq!(exit["may_be_an_exit"], json!(true));
+        assert_eq!(exit["is_an_exit"], json!(true));
+        assert!(
+            !described["in_the_console"]
+                .as_str()
+                .expect("a sentence")
+                .contains("leaves through"),
+            "{described}"
+        );
+
+        let back = world.call("set_project_exits", exits(&[])).await;
+        assert!(back.input_required, "{}", back.text());
+        assert!(
+            back.questions()[0]
+                .1
+                .contains("api, which leaves through far.example today"),
+            "{:?}",
+            back.questions()
+        );
+
+        demoted_to_deployer(&world, &project).await;
+        let refused = world.call("set_project_exits", exits(&[])).await;
+        assert!(
+            refused.is_error && !refused.input_required,
+            "{}",
+            refused.text()
+        );
+        assert!(refused.text().contains("owner"), "{}", refused.text());
+        assert_eq!(through().await, vec!["10.42.0.9"]);
     }
 
     #[tokio::test]
@@ -4587,6 +4711,10 @@ mod tests {
                 json!({ "project": "shop", "group": "shared" }),
             ),
             ("set_registry_domain", json!({ "project": "shop" })),
+            (
+                "set_project_exits",
+                json!({ "project": "shop", "exits": [] }),
+            ),
             ("delete_project", json!({ "project": "shop" })),
             (
                 "set_service_allowlist",

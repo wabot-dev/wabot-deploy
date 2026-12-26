@@ -65,12 +65,18 @@ impl QueryTools {
         .await
     }
 
-    #[tool("Describe what a project holds beside its services: its shared groups of variables with the names each sets (never a value) and the services taking them, its shared lists of who may connect, the name and list of its registry, where its containers may connect, and the nodes that agreed to run services or keep data for this one, which is what \"on\" may name. Needs queries on the project.")]
+    #[tool("Describe what a project holds beside its services: its shared groups of variables with the names each sets (never a value) and the services taking them, its shared lists of who may connect, the name and list of its registry, where its containers may connect and the nodes it leaves through, and the nodes that agreed to run services, keep data or be an exit for this one, which is what \"on\" and \"exits\" may name. Needs queries on the project.")]
     async fn describe_project(
         &self,
         args: ProjectNamedRequest,
     ) -> Result<ProjectDescribedResponse, String> {
-        agent_describe_project::run(&self.state.database, &self.agent, &args).await
+        agent_describe_project::run(
+            &self.state.database,
+            &self.state.deployer,
+            &self.agent,
+            &args,
+        )
+        .await
     }
 
     #[tool("List the DNS zones of a project: the domains these name servers answer for, how many records each has, and the name servers a domain's registrar has to list. Needs queries on the project.")]

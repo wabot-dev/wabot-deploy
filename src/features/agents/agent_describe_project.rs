@@ -9,12 +9,14 @@ use crate::features::agents::project_described_response::{
     Group, Offered, ProjectDescribedResponse, SharedList,
 };
 use crate::features::agents::project_named_request::ProjectNamedRequest;
+use crate::infra::deploy::Deployer;
 use crate::infra::repositories::{
     allowlist_sets, allowlists, egress, env_groups, projects, services,
 };
 
 pub async fn run(
     database: &SqliteDatabase,
+    deployer: &Deployer,
     agent: &Agent,
     asked: &ProjectNamedRequest,
 ) -> Result<ProjectDescribedResponse, String> {
@@ -75,22 +77,31 @@ pub async fn run(
     let keeping = crate::infra::network::candidates_for(database, Capability::Store)
         .await
         .map_err(|error| error.to_string())?;
-    let offered = |node: &crate::infra::network::Node| Offered {
-        node: node.id.clone(),
-        name: node.name.clone(),
-        this_node: node.is_self,
-        runs_services: running.iter().any(|runner| runner.id == node.id),
-        keeps_data: keeping.iter().any(|keeper| keeper.id == node.id),
-        draining: node.draining_at.is_some(),
-    };
-    let nodes = running
+    let exits = deployer
+        .exit_candidates()
+        .await
+        .map_err(|error| error.to_string())?;
+    let chosen = egress::exits_of(database, &project.id)
+        .await
+        .map_err(said)?;
+    let every = crate::infra::network::all(database)
+        .await
+        .map_err(|error| error.to_string())?;
+    let nodes = every
         .iter()
-        .chain(
-            keeping
+        .map(|node| Offered {
+            node: node.id.clone(),
+            name: node.name.clone(),
+            this_node: node.is_self,
+            runs_services: running.iter().any(|runner| runner.id == node.id),
+            keeps_data: keeping.iter().any(|keeper| keeper.id == node.id),
+            may_be_an_exit: exits.iter().any(|exit| exit.node_id == node.id),
+            is_an_exit: exits
                 .iter()
-                .filter(|keeper| !running.iter().any(|runner| runner.id == keeper.id)),
-        )
-        .map(offered)
+                .any(|exit| exit.node_id == node.id && chosen.contains(&exit.address)),
+            draining: node.draining_at.is_some(),
+        })
+        .filter(|offered| offered.runs_services || offered.keeps_data || offered.may_be_an_exit)
         .collect();
 
     let registry_list = allowlists::of(database, &Door::ProjectRegistry(project.id.clone()))
@@ -117,17 +128,11 @@ pub async fn run(
             .filter_map(|line| line.split_whitespace().next())
             .map(str::to_string)
             .collect(),
-        leaves_through: egress::exits_of(database, &project.id)
-            .await
-            .map_err(said)?
-            .into_iter()
-            .map(|address| address.to_string())
-            .collect(),
+        leaves_through: chosen.iter().map(|address| address.to_string()).collect(),
         nodes,
         in_the_console: format!(
-            "Who is in the project, its push tokens, where it may connect and which nodes it \
-             leaves through, and what agents may hold on it are set by a person, at \
-             {}/projects/{}/settings.",
+            "Who is in the project, its push tokens, the destinations it may connect to, and \
+             what agents may hold on it are set by a person, at {}/projects/{}/settings.",
             agent.connection.issuer, project.slug
         ),
         project: project.slug,

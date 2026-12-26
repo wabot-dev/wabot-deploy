@@ -67,8 +67,11 @@ the other three were decided while building, and are his to overrule:
 
 - **Where a project may connect stays a person's**, and so do a bucket
   made public and the pages that may reach one from a browser: a
-  project's destinations and the nodes it leaves through are set in the
-  console and by no tool.
+  project's destinations are set in the console and by no tool. The
+  nodes it leaves through were too, until he asked for a tool on
+  2026-12-25: `set_project_exits`, an owner's as the card in the console
+  is, and asked of its person with every running service it moves and
+  the node each leaves through today.
 - **Who may connect was a person's too, and he overruled it on
   2026-12-25.** It had been put with what makes a way in. His words: "no
   es lo mismo que tokens o claves. Es necesario que un agente pueda
@@ -190,7 +193,7 @@ already does.
   minting a push token or a bucket key;
 - making a bucket public, and the pages that may reach one from a
   browser;
-- **where a project may connect** and the nodes it leaves through;
+- **the destinations a project may connect to**;
 - deleting a managed database or a store, or anything in a bucket;
 - a project's members;
 - the machine, for anybody who was not granted the node itself: updates,
@@ -448,7 +451,7 @@ knowing before adding a fourth:
 
 ## What an agent can call
 
-Fifty-nine tools at every console, every one listed to every caller,
+Sixty tools at every console, every one listed to every caller,
 and thirty-three more at the node's own. The first nineteen:
 
 | Tool | Needs | |
@@ -512,11 +515,12 @@ A project's own:
 
 | Tool | Needs | |
 |---|---|---|
-| `describe_project` | queries | its shared groups with the names each sets, its shared lists and its registry's list with every entry as written, its registry's name, where it may connect, and **the nodes that agreed to run services or keep data**, which is what `on` and `to` name; never a value |
+| `describe_project` | queries | its shared groups with the names each sets, its shared lists and its registry's list with every entry as written, its registry's name, where it may connect and the nodes it leaves through, and **the nodes that agreed to run services, keep data or be an exit**, which is what `on`, `to` and `exits` name; never a value |
 | `create_env_group` | control | a shared group of variables |
 | `set_group_variables` | control | values go in and never come out; every running service that takes the group is deployed again |
 | `delete_env_group` | control | asks first; refused while a service takes it |
 | `set_registry_domain` | control, **and an owner** | asks first when it takes a name away |
+| `set_project_exits` | control, **and an owner** | the nodes it leaves for the internet through, whole, among those that agreed to be an exit; empty is each copy through its own node. Asks first whenever it changes them, naming every running service and the nodes it leaves through today |
 | `delete_project` | control, **and an owner** | asks first, saying what goes; **never a project that keeps a managed database or a store** |
 
 Who may connect (2026-12-25):
@@ -565,8 +569,8 @@ with `none`, a log budget goes back with `default`, any tag is `*`, and
 a command half is the image's own when it is left out.
 
 In the console and in no tool, of a project's: a bucket made public
-and the pages that may reach one from a browser; where it may connect
-and the nodes it leaves through; who is in it and its push
+and the pages that may reach one from a browser; the destinations it
+may connect to; who is in it and its push
 tokens; a bucket's keys; a database's user and password, which a person
 reads there; a certificate read from files; a database or a store with
 an image of somebody's own; deleting a managed database, a store or a
@@ -925,6 +929,25 @@ list's. Not seen: the list of a published TCP port taking effect in the
 kernel's chain from this tool, which is the same command the console's
 form calls; a list written from an organisation's console; and the
 dialog a real client draws for the question.
+
+**The nodes a project leaves through** (2026-12-25, in no release yet).
+`set_project_exits`, over the use case the "Leaves through" card calls,
+and an owner's as that card is: an agent holding control whose person
+only deploys is told so before anybody is asked. It offers the nodes
+that card offers, this one and every node that agreed to be an exit,
+and a name that is neither is answered with the ones that are.
+`describe_project` marks them in `nodes` (`may_be_an_exit`,
+`is_an_exit`).
+
+Walked between the two VMs, the second having turned `exit` on and
+granted it for the walk. The question named the three running services
+and the node each left through — one on this node, two on the other —
+and, declined, changed nothing. Accepted, this node began redirecting
+the project's TCP to its exit listener, a container of the project
+still reached the internet, and the other node held the connection. Put
+back, the question said each service left through the other node, and
+the redirect went. Not seen: a project with two exits, which needs a
+third node, and an exit that stops answering.
 
 Known and left:
 
