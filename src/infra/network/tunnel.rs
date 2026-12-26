@@ -437,7 +437,13 @@ enum Change {
 // and still runs the tests for it — and on that machine `apply` is not
 // there to call it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn needed(host: Option<&Host>, private: &str, port: u16, wanted: &[Peer]) -> Change {
+fn needed(
+    host: Option<&Host>,
+    private: &str,
+    port: u16,
+    wanted: &[Peer],
+    heard: &BTreeSet<String>,
+) -> Change {
     let Some(host) = host else {
         return Change::Everything("the interface could not be read");
     };
@@ -504,13 +510,15 @@ fn needed(host: Option<&Host>, private: &str, port: u16, wanted: &[Peer]) -> Cha
                 tracing::info!(peer = %peer.public_key, "this peer is not on the interface");
                 true
             }
-            Some(held) => match difference(held, peer) {
-                None => false,
-                Some(field) => {
-                    tracing::info!(peer = %peer.public_key, field, "this peer differs");
-                    true
+            Some(held) => {
+                match difference(held, peer, heard.contains(&peer.public_key.to_string())) {
+                    None => false,
+                    Some(field) => {
+                        tracing::info!(peer = %peer.public_key, field, "this peer differs");
+                        true
+                    }
                 }
-            },
+            }
         })
         .cloned()
         .collect();
@@ -543,7 +551,7 @@ fn needed(host: Option<&Host>, private: &str, port: u16, wanted: &[Peer]) -> Cha
 // and still runs the tests for it — and on that machine `apply` is not
 // there to call it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn difference(existing: &Peer, wanted: &Peer) -> Option<&'static str> {
+fn difference(existing: &Peer, wanted: &Peer, heard: bool) -> Option<&'static str> {
     let allowed = |peer: &Peer| {
         let mut ips: Vec<String> = peer.allowed_ips.iter().map(ToString::to_string).collect();
         ips.sort();
@@ -570,12 +578,103 @@ fn difference(existing: &Peer, wanted: &Peer) -> Option<&'static str> {
     if keepalive_moved {
         return Some("keepalive");
     }
+    // **Where a peer was just heard from is where it is.** WireGuard moves
+    // a peer's endpoint to the source of every packet it authenticates, so
+    // an endpoint the kernel holds for a peer that has sent something
+    // lately is a fact, and the one this node would write is a guess from a
+    // name. Writing the guess over the fact was done every thirty seconds
+    // on node-0 for a node whose name resolved to `192.168.1.102`: each
+    // pass aimed its packets at somebody else's network until that node
+    // next sent one, and the edge answered 502 for a copy that was up
+    // (2026-12-25). A peer that has gone quiet is dialled where its name
+    // says, which is how one that moved is followed.
     if let Some(endpoint) = wanted.endpoint {
-        if existing.endpoint != Some(endpoint) {
+        let roamed = heard && existing.endpoint.is_some();
+        if existing.endpoint != Some(endpoint) && !roamed {
             return Some("endpoint");
         }
     }
     None
+}
+
+/// How long ago a peer may last have been heard from for the endpoint the
+/// kernel holds to be taken as its own. Just under the repair loop's
+/// thirty seconds, so one whole pass with nothing received is what sends
+/// this node back to the name, and over the twenty-five of a keepalive,
+/// so a tunnel that only idles is never one.
+const HEARD_WITHIN: u64 = 28;
+
+/// What each peer had sent when it was last seen to have sent more.
+///
+/// The kernel says how many bytes a peer has sent and not when, so the
+/// when is kept here: the time of the pass that first saw the count grow.
+/// In memory, because it is this process's own observation of a counter
+/// that is the kernel's, and a restart costs it one pass.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Default)]
+struct Hearing {
+    seen: BTreeMap<String, (u64, u64)>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl Hearing {
+    /// The peers heard from lately, by public key. `now` is in seconds.
+    ///
+    /// A peer met for the first time is taken at its handshake's word for
+    /// one pass: a node that has just restarted would otherwise write its
+    /// guess over every endpoint the kernel kept for it.
+    fn lately(&mut self, host: &Host, now: u64) -> BTreeSet<String> {
+        let mut heard = BTreeSet::new();
+        let mut seen = BTreeMap::new();
+        for (key, peer) in &host.peers {
+            let key = key.to_string();
+            let at = match self.seen.get(&key) {
+                Some((received, at)) if *received == peer.rx_bytes => *at,
+                Some((received, _)) if *received < peer.rx_bytes => now,
+                Some(_) => 0,
+                None => {
+                    let shaken = peer
+                        .last_handshake
+                        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|since| since.as_secs())
+                        .filter(|at| *at > 0);
+                    match shaken {
+                        Some(at) if now.saturating_sub(at) <= STALE_AFTER => now,
+                        _ => 0,
+                    }
+                }
+            };
+            if now.saturating_sub(at) <= HEARD_WITHIN {
+                heard.insert(key.clone());
+            }
+            seen.insert(key, (peer.rx_bytes, at));
+        }
+        self.seen = seen;
+        heard
+    }
+}
+
+#[cfg(target_os = "linux")]
+static HEARING: std::sync::Mutex<Hearing> = std::sync::Mutex::new(Hearing {
+    seen: BTreeMap::new(),
+});
+
+/// The address a name gave when every one it gave is private and none is
+/// on a network this machine is also on: a peer dialled there is dialled
+/// nowhere, and is reached only where it calls from. For `doctor`.
+pub fn dialled_nowhere(
+    resolved: &[std::net::IpAddr],
+    mine: &[super::lan::Held],
+) -> Option<std::net::IpAddr> {
+    let first = *resolved.first()?;
+    let nowhere = resolved.iter().all(|address| {
+        super::is_private_address(&address.to_string())
+            && match address {
+                std::net::IpAddr::V4(address) => super::lan::candidate(&[*address], mine).is_none(),
+                std::net::IpAddr::V6(_) => true,
+            }
+    });
+    nowhere.then_some(first)
 }
 
 /// The part that talks to the kernel.
@@ -617,7 +716,16 @@ fn apply(address: &str, private: &str, port: u16, peers: Vec<Peer>) -> Result<Ou
     // is not configured, and `needed` reads that as "everything".
     let host = api.read_interface_data().ok();
 
-    let outcome = match needed(host.as_ref(), private, port, &peers) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default();
+    let heard = match (&host, HEARING.lock()) {
+        (Some(host), Ok(mut hearing)) => hearing.lately(host, now),
+        _ => BTreeSet::new(),
+    };
+
+    let outcome = match needed(host.as_ref(), private, port, &peers, &heard) {
         Change::Everything(reason) => {
             // At `info`, once per start: whether a deployment costs the
             // overlay a minute of silence now depends on this line.
@@ -986,6 +1094,164 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The comparison for a peer nothing has been heard from, which is
+    /// every one a test builds unless it says otherwise.
+    fn needed(host: Option<&Host>, private: &str, port: u16, wanted: &[Peer]) -> Change {
+        super::needed(host, private, port, wanted, &BTreeSet::new())
+    }
+
+    fn difference(existing: &Peer, wanted: &Peer) -> Option<&'static str> {
+        super::difference(existing, wanted, false)
+    }
+
+    fn at(address: &str) -> SocketAddr {
+        address.parse().expect("an address")
+    }
+
+    /// node-0 dialled a node whose name resolved to `192.168.1.102`, the
+    /// kernel learned where that node really called from, and every
+    /// thirty seconds the repair pass wrote the first over the second:
+    /// 1022 times in a day, and a 502 from the edge whenever that node
+    /// took more than a few seconds to send its next packet (2026-12-25).
+    #[test]
+    fn where_a_peer_was_just_heard_from_is_not_written_over_with_where_its_name_points() {
+        let private = key(1);
+        let mut wanted = peer(2, "10.42.0.3/32");
+        wanted.endpoint = Some(at("192.168.1.102:51820"));
+        wanted.persistent_keepalive_interval = Some(KEEPALIVE);
+        let mut roamed = wanted.clone();
+        roamed.endpoint = Some(at("203.0.113.39:6170"));
+        let host = kernel(&private, DEFAULT_PORT, vec![roamed]);
+        let wanted = vec![wanted];
+        let heard: BTreeSet<String> = [key(2).to_string()].into_iter().collect();
+
+        assert_eq!(
+            super::needed(
+                Some(&host),
+                &private.to_string(),
+                DEFAULT_PORT,
+                &wanted,
+                &heard
+            ),
+            Change::Nothing
+        );
+        assert!(
+            matches!(
+                needed(Some(&host), &private.to_string(), DEFAULT_PORT, &wanted),
+                Change::Peers { ref set, .. } if set.len() == 1
+            ),
+            "one that has gone quiet is dialled where its name says"
+        );
+    }
+
+    #[test]
+    fn a_peer_never_dialled_anywhere_is_dialled_however_lately_it_spoke() {
+        let mut wanted = peer(2, "10.42.0.3/32");
+        wanted.endpoint = Some(at("203.0.113.7:51820"));
+        let unaimed = peer(2, "10.42.0.3/32");
+        assert_eq!(super::difference(&unaimed, &wanted, true), Some("endpoint"));
+    }
+
+    fn hearing_of(received: u64, shaken: Option<u64>) -> Host {
+        let mut held = peer(2, "10.42.0.3/32");
+        held.rx_bytes = received;
+        held.last_handshake =
+            shaken.map(|at| std::time::UNIX_EPOCH + std::time::Duration::from_secs(at));
+        kernel(&key(1), DEFAULT_PORT, vec![held])
+    }
+
+    #[test]
+    fn a_peer_is_heard_while_it_sends_and_for_no_longer_than_a_pass_after() {
+        let mut hearing = Hearing::default();
+        let me = key(2).to_string();
+        let start = 1_000_000;
+
+        assert!(
+            hearing
+                .lately(&hearing_of(100, Some(start - 10)), start)
+                .contains(&me),
+            "met with a fresh handshake, it is taken at its word once"
+        );
+        assert!(hearing
+            .lately(&hearing_of(100, Some(start - 10)), start + 15)
+            .contains(&me));
+        assert!(
+            !hearing
+                .lately(&hearing_of(100, Some(start - 10)), start + 30)
+                .contains(&me),
+            "a whole pass with nothing received"
+        );
+        assert!(hearing
+            .lately(&hearing_of(164, Some(start - 10)), start + 60)
+            .contains(&me));
+        assert!(
+            hearing
+                .lately(&hearing_of(164, Some(start - 10)), start + 60 + 25)
+                .contains(&me),
+            "a keepalive apart is not quiet"
+        );
+    }
+
+    #[test]
+    fn a_peer_that_never_shook_hands_or_whose_count_went_back_is_not_heard() {
+        let me = key(2).to_string();
+        let start = 1_000_000;
+        assert!(!Hearing::default()
+            .lately(&hearing_of(0, None), start)
+            .contains(&me));
+        assert!(
+            !Hearing::default()
+                .lately(&hearing_of(4096, Some(start - 600)), start)
+                .contains(&me),
+            "a handshake that is long dead"
+        );
+        let mut hearing = Hearing::default();
+        hearing.lately(&hearing_of(4096, Some(start - 10)), start);
+        assert!(
+            !hearing
+                .lately(&hearing_of(0, None), start + 5)
+                .contains(&me),
+            "the interface was made again, and has heard nothing yet"
+        );
+    }
+
+    #[test]
+    fn a_name_that_gives_only_a_private_address_off_this_machines_networks_is_nowhere() {
+        use crate::infra::network::lan::Held;
+        let on = |address: &str, mask: &str| Held {
+            address: address.parse().expect("an address"),
+            mask: mask.parse().expect("a mask"),
+        };
+        let resolved = |addresses: &[&str]| -> Vec<std::net::IpAddr> {
+            addresses
+                .iter()
+                .map(|address| address.parse().expect("an address"))
+                .collect()
+        };
+        let a_server = [on("209.50.48.176", "255.255.252.0")];
+        let a_sibling = [on("192.168.1.5", "255.255.255.0")];
+
+        assert_eq!(
+            dialled_nowhere(&resolved(&["192.168.1.102"]), &a_server),
+            Some("192.168.1.102".parse().expect("an address"))
+        );
+        assert_eq!(
+            dialled_nowhere(&resolved(&["192.168.1.102"]), &a_sibling),
+            None,
+            "on one network with it, that address is where it is"
+        );
+        assert_eq!(
+            dialled_nowhere(&resolved(&["203.0.113.7"]), &a_server),
+            None
+        );
+        assert_eq!(
+            dialled_nowhere(&resolved(&["192.168.1.102", "203.0.113.7"]), &a_server),
+            None,
+            "one address the world can dial is enough"
+        );
+        assert_eq!(dialled_nowhere(&[], &a_server), None);
+    }
 
     /// A `/32` would give the kernel an address and no route to use it
     /// with — the interface has to carry the subnet for anything to be

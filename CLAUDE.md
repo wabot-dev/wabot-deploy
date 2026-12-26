@@ -611,7 +611,12 @@ happened:
   redials a dead tunnel's next address, moves a node behind NAT to a new
   port after three minutes while its authority still answers over HTTPS,
   and the side that waits forgets a learned endpoint three minutes after
-  it went stale. The port travels with the report and the census
+  it went stale. **A pass leaves alone the endpoint of a peer it has
+  heard from within the last one** (2026-12-25): node-0 wrote a name's
+  address — a private one — over the address the kernel had learned,
+  every thirty seconds, and its edge answered 502 for copies that were
+  up. A peer that moves is followed thirty to sixty seconds after it goes
+  quiet. The port travels with the report and the census
   (`node.listen_port`), and a node moves only when every sibling on its
   LAN has said its own. Run between the two VMs; not yet met on node-l1.
   The forgetting, which is also the only cure for a dialler whose clock

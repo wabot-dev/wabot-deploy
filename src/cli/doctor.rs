@@ -722,6 +722,34 @@ pub async fn run(config: Config, config_path: &Path) -> anyhow::Result<i32> {
                 // for a reason will find it.
                 println!("              channel   {}", channel_to(node).await);
 
+                // Where this node dials it, when that is nowhere: the fact
+                // behind a tunnel that works only while the other side
+                // calls, and behind a node offered as an edge that the
+                // world cannot dial. Printed and not counted: it is that
+                // node's name to mend, and this one works around it.
+                if let Some(host) = node
+                    .endpoint
+                    .as_deref()
+                    .and_then(|endpoint| endpoint.rsplit_once(':'))
+                    .map(|(host, _)| host)
+                {
+                    let resolved: Vec<std::net::IpAddr> = tokio::net::lookup_host((host, 0))
+                        .await
+                        .map(|addresses| addresses.map(|address| address.ip()).collect())
+                        .unwrap_or_default();
+                    if let Some(address) = crate::infra::network::tunnel::dialled_nowhere(
+                        &resolved,
+                        &crate::infra::network::lan::held(),
+                    ) {
+                        println!(
+                            "              dialled   NOWHERE — {host} resolves to {address}, a private \
+                             address this machine is not on. It is reached where it calls from, \
+                             and only while it calls; and it offers to answer for names at an \
+                             address the world cannot dial."
+                        );
+                    }
+                }
+
                 // What it is running, and what it was asked to run. A
                 // node behind the rest of the network is not a fault —
                 // it may have been asked a minute ago — so this is

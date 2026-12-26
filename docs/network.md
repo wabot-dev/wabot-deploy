@@ -2219,6 +2219,65 @@ differs from the design above, and why:
   connections page; the never-answered concern gains the same last action;
   `doctor` prints `STALE` and a `repair` line under the path.
 
+### The pass that undid a roam — 2026-12-25
+
+node-0's edge answered 502 now and then for a copy on a node behind a
+home router, five seconds after asking, and the two cuts that were
+timed fell thirty seconds apart. node-0's own journal had them: `this
+peer differs … field="endpoint"`, `the repair pass changed the overlay`,
+at those two seconds — and at every pass, 1022 times in a day.
+
+That node's name resolves, in public DNS, to `192.168.1.102`. It is
+public, so node-0 gives its peer the endpoint the name gives, and the
+kernel then learns where the node really calls from, `203.0.113.39:6170`.
+`difference` read those two as a difference, and each pass wrote the
+first over the second: from then on node-0's packets went to somebody
+else's network until that node sent its next one. Most times that was
+inside a second. When it was not, the edge gave up.
+
+It is the fault this document already records once, "a private node,
+held by its authority as public", met again through a name instead of
+an address typed as one — and made thirty seconds long by this phase,
+which runs at every pass what used to run at every start. A public name
+behind a router that changes the source port would be undone the same
+way.
+
+**Where a peer was just heard from is where it is.** WireGuard moves an
+endpoint to the source of every packet it authenticates, so an endpoint
+the kernel holds for a peer that has sent something lately is a fact,
+and the one this node would write is a guess from a name. `Hearing`
+keeps, per peer, the pass at which the kernel's count of bytes received
+was last seen to grow, and a peer heard from within twenty-eight seconds
+— under the loop's thirty, over a keepalive's twenty-five — keeps the
+endpoint the kernel has. One whole pass with nothing received, and it is
+dialled where its name says.
+
+What that costs, and it is the row of this phase's table that changed:
+**an authority whose name moves is followed when the old address stops
+answering, not when the name changes.** Between thirty and sixty seconds
+after the last packet, where it was one pass. Jorge asked for it to be
+well under two minutes, which waiting for a handshake to go stale would
+have been. A node that restarts takes each peer at its handshake's word
+for one pass, so a start still tells the kernel nothing.
+
+`doctor` names the peer under `knows`: `dialled   NOWHERE`, with the
+name and the private address it gives, when no address the name gives is
+one the world or this machine's own networks can reach. Printed and not
+counted: it is that node's name to mend.
+
+On the VMs, with the authority's name pointed at an address nobody
+holds in the member's `/etc/hosts`, and the authority made to speak only
+every twenty seconds as a node behind a router does:
+
+| Build | One call a second, member to authority over the overlay |
+|---|---|
+| before | 3 of 150 unanswered, each just after a pass, two of them thirty seconds apart; `this peer differs` at every pass |
+| after | 0 of 180 across six passes, the kernel still at the address it learned |
+| after, the authority silenced | dialled where the name says 42 s later |
+
+Not done: nothing stops a node whose name resolves only to a private
+address from calling itself public and being offered as an edge.
+
 ## One instruction per node, the owner's included — 2026-12-09
 
 Phase 14 below was written about one kind of errand. Read against the
