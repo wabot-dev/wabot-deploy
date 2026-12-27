@@ -930,7 +930,7 @@ kernel's chain from this tool, which is the same command the console's
 form calls; a list written from an organisation's console; and the
 dialog a real client draws for the question.
 
-**The nodes a project leaves through** (2026-12-25, in no release yet).
+**The nodes a project leaves through** (2026-12-25, shipped in v0.52.3).
 `set_project_exits`, over the use case the "Leaves through" card calls,
 and an owner's as that card is: an agent holding control whose person
 only deploys is told so before anybody is asked. It offers the nodes

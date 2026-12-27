@@ -2219,7 +2219,7 @@ differs from the design above, and why:
   connections page; the never-answered concern gains the same last action;
   `doctor` prints `STALE` and a `repair` line under the path.
 
-### The pass that undid a roam — 2026-12-25
+### The pass that undid a roam — 2026-12-25, shipped in v0.52.3
 
 node-0's edge answered 502 now and then for a copy on a node behind a
 home router, five seconds after asking, and the two cuts that were
