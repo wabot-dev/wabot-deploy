@@ -912,6 +912,12 @@ service that uses one of these keys for anything, a copy on another
 node — `wabot-dev-2` was stopped, and the first service asked had its
 only copy there — and `ec-p384` beyond OpenSSL reading it.
 
+The field of variables no longer wraps a long line (Jorge, the same
+day): a key is hundreds of characters, and wrapped it read as several
+variables. It scrolls sideways, as a log does. Looked at in Chrome at a
+phone's width, with the page the VM drew; not at a desktop's, nor in
+Safari or Firefox.
+
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a
 public name. Each page was read as text.

@@ -550,7 +550,7 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                 <section class="stack" id="environment">
                     <p class="card-label">(t("Its own variables"))</p>
                     <form method="post" action=(format!("{base}/env")) class="card stack">
-                        <textarea name="env" autocomplete="off" rows="6" class="mono"
+                        <textarea name="env" autocomplete="off" rows="6" class="mono whole-lines"
                                   placeholder="KEY=value">(env_text)</textarea>
                         <p class="field-hint">(t("Saving redeploys the service."))</p>
                         <div class="actions">

@@ -51,7 +51,7 @@ pub fn render<'a>(page: &'a ProjectEnvGroups<'a>) -> impl Renderable + 'a {
                     }
                 </div>
                 <form method="post" action=(format!("{base}/{}", group.name)) class="stack">
-                    <textarea name="env" autocomplete="off" rows="5" class="mono"
+                    <textarea name="env" autocomplete="off" rows="5" class="mono whole-lines"
                               aria-label=(t("Variables"))
                               placeholder="KEY=value">(
                         group.env.iter()

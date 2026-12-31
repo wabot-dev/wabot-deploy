@@ -21,7 +21,7 @@ pub fn render<'a>(page: &'a NewEnvGroupPage<'a>) -> impl Renderable + 'a {
                    required autofocus placeholder="smtp">
 
             <label for="env">(t("Variables"))</label>
-            <textarea id="env" name="env" autocomplete="off" rows="8" class="mono"
+            <textarea id="env" name="env" autocomplete="off" rows="8" class="mono whole-lines"
                       placeholder="SMTP_HOST=mail.example.com"></textarea>
 
             <div class="actions">

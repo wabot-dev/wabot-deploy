@@ -84,7 +84,7 @@ pub fn render<'a>(page: &'a NewService<'a>) -> impl Renderable + 'a {
             <p class="field-hint">(t("Cores."))</p>
 
             <label for="env">(t("Environment"))</label>
-            <textarea id="env" name="env" autocomplete="off" rows="6" class="mono"
+            <textarea id="env" name="env" autocomplete="off" rows="6" class="mono whole-lines"
                       placeholder="KEY=value"></textarea>
             // **Asked for here, and born with it.** Decided by Jorge: an
             // empty list admits nobody, so a service is open only to whom

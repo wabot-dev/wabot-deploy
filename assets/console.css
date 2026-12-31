@@ -863,6 +863,17 @@ html:has(.log-panel.is-full) { overflow: hidden; }
   background-color: rgb(var(--c-bg-contrast));
 }
 
+/* A field of variables, one to a line. A long value wrapped into what
+   read as several variables, and the eye could not find where the next
+   name began; the field scrolls sideways instead, as a log does
+   (Jorge, 2026-12-31). `pre` and not `nowrap`, which would join the
+   lines. */
+.whole-lines {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
 /* A label belongs to the field under it. An even stack gap makes the
    two read as unrelated rows, so the field is pulled back up against
    its label and the space falls between pairs instead. */

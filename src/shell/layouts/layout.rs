@@ -732,4 +732,41 @@ mod tests {
             "set by two rules of the same class, so one undoes the other: {twice:#?}"
         );
     }
+
+    /// A long value wrapped into what read as several variables, and
+    /// nobody could tell where the next name began (Jorge, 2026-12-31).
+    /// Read off the features rather than off the four fields there are
+    /// today, so the fifth cannot be written without it.
+    #[test]
+    fn every_field_of_variables_keeps_a_long_line_whole() {
+        let opening = format!("<{}", "textarea");
+        let fields: Vec<String> = crate::tree::rust_files(&["src/features"])
+            .iter()
+            .flat_map(|path| {
+                std::fs::read_to_string(path)
+                    .expect("a source file")
+                    .lines()
+                    .filter(|line| line.contains(&opening) && line.contains("name=\"env\""))
+                    .map(|line| format!("{}: {}", path.display(), line.trim()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(fields.len() >= 4, "the fields were not found: {fields:#?}");
+        let wrapping: Vec<&String> = fields
+            .iter()
+            .filter(|field| !field.contains("whole-lines"))
+            .collect();
+        assert!(
+            wrapping.is_empty(),
+            "these wrap a long value: {wrapping:#?}"
+        );
+        let sheet = uncommented(&painted());
+        let rule = sheet
+            .split(".whole-lines {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("the rule");
+        assert!(rule.contains("white-space: pre;"), "{rule}");
+        assert!(rule.contains("overflow-x: auto;"), "{rule}");
+    }
 }
