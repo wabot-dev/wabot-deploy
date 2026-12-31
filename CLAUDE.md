@@ -545,7 +545,13 @@ happened:
   it changes whom something lets in): a service's list, a database's, a
   project's shared lists and its registry's. And the nodes a project
   leaves through are an owner's agent's, asking first
-  (`set_project_exits`, asked for by Jorge the same day). Sixty tools at
+  (`set_project_exits`, asked for by Jorge the same day). **A value
+  nobody has yet is made by the node** (asked for by Jorge on
+  2026-12-31): `generate` on the three tools that write variables, from
+  a list of methods — random values and Ed25519 and EC private keys, a
+  key as its PEM on one line, in base64 or with `\n` where each line
+  ends — and the value is in no answer.
+  No RSA: ring makes none. Sixty tools at
   an organisation's console and ninety-three at the node's. The
   destinations a project may connect to are in no tool, and neither is
   anything that makes a way in. Each part was walked on the two VMs; `deploy_release`

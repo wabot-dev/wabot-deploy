@@ -15,7 +15,7 @@ use wabot::prelude::*;
 use wabot_feature_mcp::McpRequestContext;
 
 use crate::domain::entities::agent::Agent;
-use crate::features::agents::control_tools::{after_asking, deployed, recorded};
+use crate::features::agents::control_tools::{after_asking, deployed, made_as, recipes, recorded};
 use crate::features::agents::group_named_request::GroupNamedRequest;
 use crate::features::agents::make_env_group_request::MakeEnvGroupRequest;
 use crate::features::agents::project_named_request::ProjectNamedRequest;
@@ -39,8 +39,10 @@ pub struct MakeGroupArgs {
     #[min_length(1)]
     #[max_length(60)]
     pub name: String,
-    #[description("Variables it starts with, each as one KEY=value string. A value you were not given is not yours to invent: a person types it in the console.")]
+    #[description("Variables it starts with, each as one KEY=value string. A value you were not given is not yours to invent: generate makes one nobody has yet, and one a person holds they type in the console.")]
     pub set: Option<Vec<String>>,
+    #[description("Variables whose value the node makes at random and you never see, each as one KEY=method string, such as SESSION_SECRET=hex. The methods are those of set_variables: hex, base64, base64url, password, uuid, and the private keys ed25519, ec-p256 and ec-p384.")]
+    pub generate: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
@@ -54,6 +56,8 @@ pub struct SetGroupVariablesArgs {
     pub group: String,
     #[description("Variables to set, each as one KEY=value string.")]
     pub set: Option<Vec<String>>,
+    #[description("Variables whose value the node makes at random and you never see, each as one KEY=method string, such as SESSION_SECRET=hex: how two services come to hold the same secret. The methods are those of set_variables: hex, base64, base64url, password, uuid, and the private keys ed25519, ec-p256 and ec-p384. A variable that is already set gets a new value in place of the one it had.")]
+    pub generate: Option<Vec<String>>,
     #[description("Names of variables to remove.")]
     pub unset: Option<Vec<String>>,
 }
@@ -79,34 +83,43 @@ impl ProjectTools {
 
 #[tools]
 impl ProjectTools {
-    #[tool("Make a shared group of variables in a project, for several services to take. Values go in and never come out. Needs control on the project.")]
+    #[tool("Make a shared group of variables in a project, for several services to take, with values you write or ones the node makes and you never see. Values go in and never come out. Needs control on the project.")]
     async fn create_env_group(&self, args: MakeGroupArgs) -> Result<String, String> {
         let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
         let asked = MakeEnvGroupRequest {
             project: args.project.clone(),
             name: args.name.clone(),
             set,
+            generate: recipes(args.generate)?,
         };
+        let made = made_as(&asked.generate);
         let said = agent_create_env_group::run(&self.state.database, &self.agent, &asked).await?;
         self.said(
             format!(
-                "made the shared group {} in {}",
+                "made the shared group {} in {}{}",
                 args.name.trim(),
-                args.project
+                args.project,
+                match made.is_empty() {
+                    true => String::new(),
+                    false => format!(", and had the node make {made}"),
+                }
             ),
             Some(said),
         )
         .await
     }
 
-    #[tool("Set or remove variables of a shared group, then deploy every running service that takes it. Values go in and never come out: nothing reads one back. Needs control on the project.")]
+    #[tool("Set or remove variables of a shared group, or have the node make a random value for one that you never see, then deploy every running service that takes it. Values go in and never come out: nothing reads one back. Needs control on the project.")]
     async fn set_group_variables(&self, args: SetGroupVariablesArgs) -> Result<String, String> {
         let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
         let names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+        let generate = recipes(args.generate)?;
+        let made = made_as(&generate);
         let asked = SetGroupVariablesRequest {
             project: args.project.clone(),
             group: args.group.clone(),
             set,
+            generate,
             unset: args.unset.unwrap_or_default(),
         };
         let changed =
@@ -114,6 +127,9 @@ impl ProjectTools {
         let mut parts = Vec::new();
         if !names.is_empty() {
             parts.push(format!("set {}", names.join(", ")));
+        }
+        if !made.is_empty() {
+            parts.push(format!("had the node make {made}"));
         }
         if !asked.unset.is_empty() {
             parts.push(format!("removed {}", asked.unset.join(", ")));

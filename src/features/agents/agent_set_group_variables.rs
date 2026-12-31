@@ -2,10 +2,10 @@ use wabot::sqlite::SqliteDatabase;
 
 use crate::domain::entities::agent::Agent;
 use crate::domain::values::agents_level::AgentLevel;
-use crate::features::agents::agent_reaches_a_project;
 use crate::features::agents::deployment_asked_response::DeploymentAskedResponse;
 use crate::features::agents::group_changed_response::GroupChangedResponse;
 use crate::features::agents::set_group_variables_request::SetGroupVariablesRequest;
+use crate::features::agents::{agent_draws_values, agent_reaches_a_project};
 use crate::features::projects::set_env_group_command::SetEnvGroup;
 use crate::infra::repositories::{env_groups, services};
 
@@ -20,8 +20,8 @@ pub async fn run(
     let reach =
         agent_reaches_a_project::run(database, agent, &asked.project, AgentLevel::Control).await?;
     let project = reach.project;
-    if asked.set.is_empty() && asked.unset.is_empty() {
-        return Err("Name at least one variable to set or to unset.".into());
+    if asked.set.is_empty() && asked.generate.is_empty() && asked.unset.is_empty() {
+        return Err("Name at least one variable to set, to generate or to unset.".into());
     }
     let Some(group) = env_groups::find(database, &project.id, asked.group.trim())
         .await
@@ -32,6 +32,7 @@ pub async fn run(
             project.slug, asked.group
         ));
     };
+    let made = agent_draws_values::run(&asked.set, &asked.generate, &group.env)?;
     let mut env = group.env.clone();
     let mut removed = Vec::new();
     for name in &asked.unset {
@@ -39,7 +40,7 @@ pub async fn run(
             removed.push(name.trim().to_string());
         }
     }
-    for (name, value) in &asked.set {
+    for (name, value) in asked.set.iter().chain(&made.values) {
         env.insert(name.clone(), value.clone());
     }
     let saved = SetEnvGroup {
@@ -73,9 +74,10 @@ pub async fn run(
     };
     Ok(GroupChangedResponse {
         say: format!(
-            "Set in the shared group \"{}\": {}. Removed: {}. {}",
+            "Set in the shared group \"{}\": {}.{} Removed: {}. {}{}{}",
             group.name,
             listed(set),
+            made.say,
             listed(removed.iter().map(String::as_str).collect()),
             match deployed.is_empty() {
                 true => "No running service takes it, so nothing was deployed.".to_string(),
@@ -83,7 +85,15 @@ pub async fn run(
                     "A deployment is queued for each running service that takes it: {}.",
                     deployed.join(", ")
                 ),
-            }
+            },
+            match made.values.is_empty() {
+                true => String::new(),
+                false => format!(
+                    " {} reads what was made at {}/projects/{}/settings/environment.",
+                    agent.account.username, agent.connection.issuer, project.slug
+                ),
+            },
+            made.public
         ),
         group: group.name,
         redeploy,

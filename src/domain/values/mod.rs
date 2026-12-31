@@ -24,6 +24,7 @@ pub mod passkey_provider;
 pub mod record_data;
 pub mod record_name;
 pub mod roles;
+pub mod secret_recipe;
 pub mod slug;
 pub mod theme;
 pub mod time_zone;

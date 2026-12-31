@@ -11,6 +11,7 @@ use wabot_feature_mcp::{Confirmation, McpRequestContext};
 
 use crate::domain::entities::agent::Agent;
 use crate::domain::values::account_event::AccountEvent;
+use crate::domain::values::secret_recipe::SecretRecipe;
 use crate::features::agents::act_on_record_request::ActOnRecordRequest;
 use crate::features::agents::act_on_service_request::ActOnServiceRequest;
 use crate::features::agents::act_on_zone_request::ActOnZoneRequest;
@@ -45,8 +46,10 @@ pub struct SetVariablesArgs {
     #[description("The service's slug, as list_services gives it.")]
     #[min_length(1)]
     pub service: String,
-    #[description("Variables to set, each as one KEY=value string. A value you were not given is not yours to invent: use secret_form for it.")]
+    #[description("Variables to set, each as one KEY=value string. A value you were not given is not yours to invent: generate makes one nobody has yet, and secret_form is for one a person holds.")]
     pub set: Option<Vec<String>>,
+    #[description("Variables whose value the node makes at random and you never see, each as one KEY=method string, such as JWT_SECRET=hex. The methods: hex (32 random bytes as 64 hex characters), base64 (32 random bytes, 44 characters), base64url (32 random bytes, 43 characters safe in a URL), password (32 letters and digits) and uuid; hex, base64 and base64url take a number of bytes and password a number of characters, 16 to 128, as in hex:64. And the private keys ed25519, ec-p256 and ec-p384, PKCS#8 as openssl genpkey writes them: a variable is one line, so a key is its PEM in base64, or its PEM with \\n where each line ends when asked as ed25519:escaped, and its public half comes back in the answer. A variable that is already set gets a new value in place of the one it had.")]
+    pub generate: Option<Vec<String>>,
     #[description("Names of variables to remove.")]
     pub unset: Option<Vec<String>>,
 }
@@ -125,6 +128,23 @@ where
 
 /// Queue what a use case allowed. Here because a deployment outlives the
 /// call, and the queue is the console's.
+/// The agent's `KEY=method` lines, read as a variable's lines are so
+/// that a name is refused for the same reasons in both.
+pub(crate) fn recipes(lines: Option<Vec<String>>) -> Result<Vec<(String, SecretRecipe)>, String> {
+    parse_env(&lines.unwrap_or_default().join("\n"))?
+        .into_iter()
+        .map(|(name, method)| Ok((name, SecretRecipe::parse(&method)?)))
+        .collect()
+}
+
+pub(crate) fn made_as(generate: &[(String, SecretRecipe)]) -> String {
+    generate
+        .iter()
+        .map(|(name, recipe)| format!("{name} ({})", recipe.as_written()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 pub(crate) async fn deployed(state: &ConsoleState, asked: DeploymentAskedResponse) -> String {
     if asked.service_id.is_empty() {
         return asked.say;
@@ -221,14 +241,17 @@ impl ControlTools {
         }
     }
 
-    #[tool("Set or remove environment variables of a service, then deploy it with them. Values go in and never come out: nothing reads one back. Needs control on the project.")]
+    #[tool("Set or remove environment variables of a service, or have the node make a random value for one that you never see, then deploy it with them. Values go in and never come out: nothing reads one back. Needs control on the project.")]
     async fn set_variables(&self, args: SetVariablesArgs) -> Result<String, String> {
         let set = parse_env(&args.set.unwrap_or_default().join("\n"))?;
         let names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+        let generate = recipes(args.generate)?;
+        let made = made_as(&generate);
         let asked = SetServiceVariablesRequest {
             project: args.project.clone(),
             service: args.service.clone(),
             set,
+            generate,
             unset: args.unset.unwrap_or_default(),
         };
         let applied =
@@ -236,6 +259,9 @@ impl ControlTools {
         let mut changed = Vec::new();
         if !names.is_empty() {
             changed.push(format!("set {}", names.join(", ")));
+        }
+        if !made.is_empty() {
+            changed.push(format!("had the node make {made}"));
         }
         if !asked.unset.is_empty() {
             changed.push(format!("removed {}", asked.unset.join(", ")));
@@ -275,7 +301,7 @@ impl ControlTools {
         Ok(self.deployed(made).await)
     }
 
-    #[tool("For a secret you must not see: answers with where the person types it in the console, so it never crosses the chat. Needs control on the project.")]
+    #[tool("For a secret a person holds and you must not see: answers with where they type it in the console, so it never crosses the chat. One nobody has yet is made by the node, with generate in set_variables. Needs control on the project.")]
     async fn secret_form(&self, args: ServiceNamedRequest) -> Result<String, String> {
         agent_ask_for_a_secret::run(&self.state.database, &self.agent, &args).await
     }

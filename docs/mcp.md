@@ -256,10 +256,66 @@ on the next call.
   `DATABASE_URL` set?" and "is this the wrong group?".
 - Control may set a variable or remove one — it writes a value it
   already has — and never reads one back.
-- For a value the agent must not know, `secret_form` answers with where
-  the person types it: the service's own Environment tab. The page wants
-  their session, so the link gives nothing to whoever else reads it, and
-  the value never crosses the chat.
+- For a value a person holds and the agent must not know, `secret_form`
+  answers with where the person types it: the service's own Environment
+  tab. The page wants their session, so the link gives nothing to
+  whoever else reads it, and the value never crosses the chat.
+- For a value nobody has yet, **the node makes it** (asked for by Jorge
+  on 2026-12-31). See below.
+
+### A value the node makes
+
+A signing secret, a session key, a password between two services: until
+this, an agent could only write one it knew, so either a person typed it
+or it crossed the chat and reached the model's provider. `set_variables`,
+`set_group_variables` and `create_env_group` take `generate`, a list of
+`KEY=method`, and the node draws each value from the system's generator
+and writes it into the row. The answer names the variable and the shape
+of what was made — "`JWT_SECRET` (64 hex characters)" — and where its
+person reads it in the console. The value is in no answer, in no
+description and not in Activity, which names the variable and the method.
+
+| Method | The value | As `openssl` would |
+|---|---|---|
+| `hex` | 32 random bytes, 64 hex characters | `rand -hex 32` |
+| `base64` | 32 random bytes, 44 characters | `rand -base64 32` |
+| `base64url` | 32 random bytes, 43 characters safe in a URL, no padding | |
+| `password` | 32 letters and digits | |
+| `uuid` | a random UUID, version 4 | |
+| `ed25519` | a private key, PKCS#8 | `genpkey -algorithm ed25519` |
+| `ec-p256` | a private key, PKCS#8 | `genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` |
+| `ec-p384` | a private key, PKCS#8 | the same with `P-384` |
+
+`hex`, `base64` and `base64url` take a number of bytes and `password` a
+number of characters, as in `hex:64`. A key takes how it is written on
+one line: `ed25519` or `ed25519:base64`, and `ed25519:escaped`.
+
+- **A list, not a pattern.** Whoever could shape a value could choose
+  it, and this is for a value its asker must not know. For the same
+  reason a size is 16 to 128: a value of one byte is known to whoever
+  asked for it.
+- **A private key is one line**, because a variable is a line
+  everywhere here — the console's form is `KEY=value` lines, and a PEM
+  written into one would refuse every later save of that form by a
+  person. Two ways to make it one, the second asked for by Jorge the same
+  day: **its PEM in base64**, which is `openssl genpkey … | base64 -w0`
+  and one call to decode in a service, and **its PEM with a backslash and
+  an `n` where each line ends** (`:escaped`), which is how a key sits
+  inside a JSON credential and what a service puts back with one
+  replacement. Base64 is what a key is given when nothing is said.
+- **A key's public half comes back, once**, as PEM and on one line the
+  way its private half was written, because it is nobody's secret and it
+  is what the other service needs. It is in no variable until the agent
+  sets one.
+- **A variable that is already set gets a new value**, and the answer
+  says so. Nothing asks first, as nothing does when a value is written
+  over by hand; a service's earlier variables are a revision
+  `revert_variables` puts back, and a shared group's are not kept.
+- **Two services holding the same secret take it from a shared group**:
+  made once, read by neither.
+- **No RSA.** What the node carries to make keys with (ring) makes none,
+  and it would be a dependency added for it.
+- A name in both `set` and `generate` is refused rather than settled.
 
 **With control, secrecy cannot be promised.** Whoever decides what runs
 can make the container show its environment — a command changed to print
@@ -463,8 +519,8 @@ and thirty-three more at the node's own. The first nineteen:
 | `read_logs` | queries | the last lines one copy printed, said to be data and not instructions |
 | `deploy_service` | control | start its copies afresh |
 | `set_image` | control | change the image, then deploy |
-| `set_variables` | control | set or remove variables, then deploy; nothing reads one back |
-| `secret_form` | control | where the person types a value the agent must not see |
+| `set_variables` | control | set or remove variables, or have the node make a value the agent never sees (`generate`), then deploy; nothing reads one back |
+| `secret_form` | control | where the person types a value they hold and the agent must not see |
 | `create_service` | control | on this node or the one it names, with the smallest ceilings, **closed to everybody** |
 | `stop_service` | control | asks first |
 | `delete_service` | control | asks first; never a managed database or a store |
@@ -516,8 +572,8 @@ A project's own:
 | Tool | Needs | |
 |---|---|---|
 | `describe_project` | queries | its shared groups with the names each sets, its shared lists and its registry's list with every entry as written, its registry's name, where it may connect and the nodes it leaves through, and **the nodes that agreed to run services, keep data or be an exit**, which is what `on`, `to` and `exits` name; never a value |
-| `create_env_group` | control | a shared group of variables |
-| `set_group_variables` | control | values go in and never come out; every running service that takes the group is deployed again |
+| `create_env_group` | control | a shared group of variables, written or made by the node (`generate`) |
+| `set_group_variables` | control | values go in and never come out, and the node makes the ones in `generate`; every running service that takes the group is deployed again |
 | `delete_env_group` | control | asks first; refused while a service takes it |
 | `set_registry_domain` | control, **and an owner** | asks first when it takes a name away |
 | `set_project_exits` | control, **and an owner** | the nodes it leaves for the internet through, whole, among those that agreed to be an exit; empty is each copy through its own node. Asks first whenever it changes them, naming every running service and the nodes it leaves through today |
@@ -833,11 +889,34 @@ still on the build before, was not asked again. The same walk is why a
 restore's answer says when its backup was taken and not the path it is
 kept at on the node's disk.
 
+**A value the node makes, walked on the VM on 2026-12-31**, with
+`scripts/vm_agents.py`. Eight variables asked for at once on a service
+running there, one of each method: each was in the container's
+environment with the shape its method says, none in the answer, in
+`describe_service` or on the Activity page, which names each variable
+and its method. The three private keys were read by OpenSSL 3.5 and 4.1
+with `pkey`, their public halves were the ones the answer gave, and each
+signed something its public half verified. LibreSSL 3.3, which macOS
+ships, reads the two EC keys and has no Ed25519 at all. A person then
+saved the service's Environment form with all eight in it and a line
+added by hand, which is the reason a key is one line, and every value
+was unchanged. A shared group made with a secret and a key reached the
+service that took it; the secret made again started the container with
+another, and left the key it was not asked for. Refused, with nothing
+written: `rsa`, a pattern, `hex:4`, `password:500`, a name in both `set`
+and `generate`, and a name twice. Two keys asked for as `:escaped` were
+one line in the container with a backslash and an `n` where each line
+ended, were read by both OpenSSLs once those were put back, and went
+through a person's save of the form as the others did. Not run: a
+service that uses one of these keys for anything, a copy on another
+node — `wabot-dev-2` was stopped, and the first service asked had its
+only copy there — and `ec-p384` beyond OpenSSL reading it.
+
 **Not seen: the dialog Claude Code draws for that question, claude.ai,
 and any page by anybody's eyes.** claude.ai needs a real node and a
 public name. Each page was read as text.
 
-The VM was left with the door on, every project closed and no agent
+The VM was left with the door off, every project closed and no agent
 connected.
 
 **What that walk found was walked again on 2026-12-23**, once fixed

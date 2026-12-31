@@ -1327,6 +1327,247 @@ mod tests {
         assert!(described.text().contains("API_KEY"));
     }
 
+    /// Asked for by Jorge on 2026-12-31: a secret nobody has yet could
+    /// only be set by an agent that knew it, so it was typed by a person
+    /// or it crossed the chat.
+    #[tokio::test]
+    async fn a_value_the_node_makes_is_in_the_variable_and_in_nothing_the_agent_reads() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let held = || async {
+            services::all(&world.console.database, None)
+                .await
+                .expect("read")
+                .remove(0)
+                .env
+        };
+        let before = held().await;
+
+        let said = done(
+            &world,
+            "set_variables",
+            json!({
+                "project": "shop",
+                "service": "api",
+                "set": ["MODE=fast"],
+                "generate": ["JWT_SECRET=hex", "SESSION_KEY=password:24", "DATABASE_URL=base64url"],
+            }),
+        )
+        .await;
+        let env = held().await;
+        let made = |name: &str| env.get(name).cloned().expect(name);
+        assert_eq!(made("JWT_SECRET").len(), 64);
+        assert!(made("JWT_SECRET").chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(made("SESSION_KEY").len(), 24);
+        assert_eq!(made("DATABASE_URL").len(), 43);
+        assert_ne!(env.get("DATABASE_URL"), before.get("DATABASE_URL"));
+        assert_eq!(env.get("MODE").map(String::as_str), Some("fast"));
+
+        assert!(said.contains("JWT_SECRET (64 hex characters)"), "{said}");
+        assert!(
+            said.contains(
+                "DATABASE_URL (32 bytes in URL-safe base64, in place of the value it had)"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains("/projects/shop/services/api/settings/environment"),
+            "{said}"
+        );
+        let described = world
+            .call(
+                "describe_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await
+            .text();
+        assert!(described.contains("JWT_SECRET"), "{described}");
+        let activity: String = crate::infra::accounts::events::of_account(
+            &world.console.database,
+            &account_id(&world.console).await,
+            50,
+        )
+        .await
+        .expect("activity")
+        .into_iter()
+        .map(|event| event.detail)
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(
+            activity.contains("had the node make JWT_SECRET (hex:32)"),
+            "{activity}"
+        );
+        for name in ["JWT_SECRET", "SESSION_KEY", "DATABASE_URL"] {
+            for read in [&said, &described, &activity] {
+                assert!(!read.contains(&made(name)), "{name} is in: {read}");
+            }
+        }
+
+        for (generate, why) in [
+            (json!(["JWT_SECRET=hunter2"]), "not a way to make a value"),
+            (json!(["JWT_SECRET=hex:4"]), "16 to 128"),
+            (json!(["MODE=hex"]), "both set and generate"),
+            (json!(["A=hex", "A=uuid"]), "twice"),
+            (json!(["JWT_SECRET"]), "KEY=value"),
+        ] {
+            let refused = world
+                .call(
+                    "set_variables",
+                    json!({
+                        "project": "shop",
+                        "service": "api",
+                        "set": ["MODE=slow"],
+                        "generate": generate,
+                    }),
+                )
+                .await;
+            assert!(refused.is_error, "{generate}: {}", refused.text());
+            assert!(refused.text().contains(why), "{}", refused.text());
+        }
+        assert_eq!(held().await, env, "a refusal wrote something");
+    }
+
+    /// A variable is one line on the console's form, so a PEM in one
+    /// would refuse every later save of it by a person.
+    #[tokio::test]
+    async fn a_private_key_the_node_makes_stays_there_and_its_public_half_comes_back() {
+        use base64::Engine;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+
+        let said = done(
+            &world,
+            "set_variables",
+            json!({
+                "project": "shop",
+                "service": "api",
+                "generate": ["SIGNING_KEY=ed25519", "TLS_KEY=ec-p256", "JSON_KEY=ec-p256:escaped"],
+            }),
+        )
+        .await;
+        let env = services::all(&world.console.database, None)
+            .await
+            .expect("read")
+            .remove(0)
+            .env;
+        for name in ["SIGNING_KEY", "TLS_KEY", "JSON_KEY"] {
+            let value = env.get(name).expect(name);
+            assert_eq!(value.lines().count(), 1, "{name}");
+            let read = |line: &str| match name {
+                "JSON_KEY" => line.replace("\\n", "\n"),
+                _ => String::from_utf8(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(line)
+                        .expect("base64"),
+                )
+                .expect("text"),
+            };
+            let pem = read(value);
+            assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----\n"), "{pem}");
+            let public = rcgen::KeyPair::from_pem(&pem)
+                .expect("a key")
+                .public_key_pem();
+            assert!(said.contains(public.trim_end()), "{name}: {said}");
+            let line = said
+                .split(&format!("as {name} is written:\n"))
+                .nth(1)
+                .and_then(|rest| rest.lines().next())
+                .expect("its public half on one line");
+            assert_eq!(read(line), public, "{name}");
+            assert!(!said.contains(value.as_str()), "{said}");
+            for line in pem.lines().filter(|line| !line.starts_with("-----")) {
+                assert!(!said.contains(line), "{name}: {said}");
+            }
+        }
+        assert!(
+            said.contains(
+                "JSON_KEY (an EC P-256 private key, its PEM on one line, with \\n where each line ends)"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains("SIGNING_KEY (an Ed25519 private key, its PEM in base64 on one line)"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shared_group_takes_a_value_the_node_makes_for_every_service_behind_it() {
+        use crate::infra::repositories::env_groups;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        let held = || async {
+            env_groups::find(database, &project.id, "auth")
+                .await
+                .expect("read")
+                .expect("the group")
+                .env
+        };
+
+        let said = done(
+            &world,
+            "create_env_group",
+            json!({
+                "project": "shop",
+                "name": "auth",
+                "set": ["ISSUER=shop"],
+                "generate": ["SESSION_SECRET=base64"],
+            }),
+        )
+        .await;
+        let first = held().await.get("SESSION_SECRET").cloned().expect("made");
+        assert_eq!(first.len(), 44);
+        assert!(
+            said.contains("SESSION_SECRET (32 bytes in base64)") && !said.contains(&first),
+            "{said}"
+        );
+        assert!(
+            said.contains("/projects/shop/settings/environment"),
+            "{said}"
+        );
+
+        done(
+            &world,
+            "set_env_groups",
+            json!({ "project": "shop", "service": "api", "groups": ["auth"] }),
+        )
+        .await;
+        let said = done(
+            &world,
+            "set_group_variables",
+            json!({
+                "project": "shop",
+                "group": "auth",
+                "generate": ["SESSION_SECRET=base64", "SIGNING_KEY=ec-p384"],
+            }),
+        )
+        .await;
+        let env = held().await;
+        let second = env.get("SESSION_SECRET").cloned().expect("made again");
+        assert_ne!(second, first);
+        assert_eq!(env.get("ISSUER").map(String::as_str), Some("shop"));
+        assert!(said.contains("in place of the value it had"), "{said}");
+        assert!(said.contains("api"), "{said}");
+        assert!(said.contains("-----BEGIN PUBLIC KEY-----"), "{said}");
+        for value in [&second, env.get("SIGNING_KEY").expect("a key")] {
+            assert!(!said.contains(value.as_str()), "{said}");
+        }
+
+        let refused = world
+            .call(
+                "set_group_variables",
+                json!({ "project": "shop", "group": "auth", "generate": ["X=rsa"] }),
+            )
+            .await;
+        assert!(refused.is_error, "{}", refused.text());
+        assert!(refused.text().contains("ed25519"), "{}", refused.text());
+        assert_eq!(held().await, env);
+    }
+
     #[tokio::test]
     async fn what_cannot_be_taken_back_asks_the_person_first() {
         let world = world().await;
