@@ -39,6 +39,10 @@ pub struct ServiceDescribedResponse {
     pub shared_lists: Vec<String>,
     /// The shared groups it takes variables from, by name.
     pub groups: Vec<String>,
+    /// What it holds of a database or a bucket of its project: which, as
+    /// whom, and the variables that take its facts. What `connect_service`
+    /// makes and `disconnect_service` takes away.
+    pub connections: Vec<Connected>,
     pub variables: Vec<Variable>,
     pub revisions: Vec<Revised>,
     pub releases: Vec<Released>,
@@ -91,9 +95,28 @@ pub struct Revised {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Variable {
     pub name: String,
-    /// `service` for one set on the service itself, or the name of the
-    /// shared group it comes from.
+    /// `service` for one set on the service itself, the name of the
+    /// shared group it comes from, or `connection to` what it is to.
     pub from: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Connected {
+    /// The database or the store, by slug.
+    pub to: String,
+    pub bucket: Option<String>,
+    /// The database's user or the bucket's key made for this service.
+    pub as_whom: Option<String>,
+    /// `read`, `write` or `all`.
+    pub access: Option<String>,
+    pub variables: Vec<Taken>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Taken {
+    pub name: String,
+    /// The fact of what it is connected to that the variable is set to.
+    pub takes: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

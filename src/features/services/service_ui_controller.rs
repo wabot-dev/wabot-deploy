@@ -449,6 +449,49 @@ impl ServiceUiController {
         )
         .await;
 
+        let mut users = Vec::new();
+        if let Some(row) = engine.as_ref().filter(|_| allowed.may_deploy()) {
+            let held = crate::infra::repositories::connections::to_target(
+                &self.state.database,
+                &service.id,
+            )
+            .await?;
+            for user in crate::infra::repositories::database_users::of_database(
+                &self.state.database,
+                &service.id,
+            )
+            .await?
+            {
+                let used_by = match held
+                    .iter()
+                    .find(|connection| connection.database_user_id.as_deref() == Some(&*user.id))
+                {
+                    Some(connection) => {
+                        services::find(&self.state.database, &connection.service_id)
+                            .await?
+                            .map(|service| service.slug)
+                    }
+                    None => None,
+                };
+                users.push(
+                    crate::features::databases::database_cards_component::UserShown {
+                        url: crate::infra::deploy::connections::of_a_database(
+                            row,
+                            &names,
+                            signs_here,
+                            &user.name,
+                            &user.password,
+                            crate::domain::entities::connection::Field::Url,
+                        ),
+                        id: user.id,
+                        name: user.name,
+                        access: user.access,
+                        used_by,
+                    },
+                );
+            }
+        }
+
         layout::head(&service.name);
         layout::live();
         let running = crate::features::services::service_running_component::Running {
@@ -486,6 +529,7 @@ impl ServiceUiController {
                     elsewhere: elsewhere.as_deref(),
                     restorable,
                     held_on: held_on.as_deref(),
+                    users: &users,
                 }),
             versions: &versions,
             push: push.as_ref(),
@@ -993,6 +1037,78 @@ impl ServiceUiController {
                     (group, chosen)
                 })
                 .collect();
+                let mut connections = Vec::new();
+                for held in crate::infra::repositories::connections::of_service(
+                    &self.state.database,
+                    &service.id,
+                )
+                .await?
+                {
+                    let Some(target) =
+                        services::find(&self.state.database, &held.target_id).await?
+                    else {
+                        continue;
+                    };
+                    let bucket = match &held.bucket_id {
+                        Some(id) => crate::infra::repositories::object_stores::buckets(
+                            &self.state.database,
+                            &target.id,
+                        )
+                        .await?
+                        .into_iter()
+                        .find(|bucket| &bucket.id == id)
+                        .map(|bucket| bucket.name.to_string()),
+                        None => None,
+                    };
+                    let user = match &held.database_user_id {
+                        Some(id) => {
+                            crate::infra::repositories::database_users::find(
+                                &self.state.database,
+                                id,
+                            )
+                            .await?
+                        }
+                        None => None,
+                    };
+                    let key = match &held.bucket_key_id {
+                        Some(id) => crate::infra::repositories::object_stores::keys_of_store(
+                            &self.state.database,
+                            &target.id,
+                        )
+                        .await?
+                        .into_iter()
+                        .find(|key| &key.id == id),
+                        None => None,
+                    };
+                    connections.push(
+                        crate::features::services::service_settings_page::ConnectionShown {
+                            id: held.id.clone(),
+                            to: match bucket {
+                                Some(bucket) => format!("{} / {bucket}", target.slug),
+                                None => target.slug.clone(),
+                            },
+                            as_whom: match (user, key) {
+                                (Some(user), _) => {
+                                    format!("{} · {}", user.name, user.access.as_str())
+                                }
+                                (None, Some(key)) => format!(
+                                    "{} · {}",
+                                    key.name,
+                                    match key.access.can_write() {
+                                        true => "write",
+                                        false => "read",
+                                    }
+                                ),
+                                (None, None) => String::new(),
+                            },
+                            variables: held
+                                .variables
+                                .iter()
+                                .map(|(name, field)| format!("{name} ← {}", field.as_str()))
+                                .collect(),
+                        },
+                    );
+                }
                 Panel::Environment {
                     env_text: service
                         .env
@@ -1002,6 +1118,7 @@ impl ServiceUiController {
                     history: config_history::of_service(&self.state.database, &service.id).await?,
                     groups,
                     shared_at: format!("/projects/{}/settings/environment", project.slug),
+                    connections,
                 }
             }
             Tab::Resources => Panel::Resources,

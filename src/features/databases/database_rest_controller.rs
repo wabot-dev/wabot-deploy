@@ -7,6 +7,7 @@ use wabot::rest::axum::extract::Request;
 use wabot::rest::axum::response::Response;
 use wabot::rest::RestResult;
 
+use crate::features::databases::create_database_user_request::CreateDatabaseUserRequest;
 use crate::shell::auth::{
     back_with_error, field, read_form, see_other, signed_in, SessionMiddleware,
 };
@@ -177,6 +178,124 @@ impl DatabaseRestController {
         }
 
         Ok(see_other(&format!("{here}#published")))
+    }
+
+    /// A user beside the administrator, with less than it may do
+    /// (`docs/connections.md`). Made by a person for whatever is not a
+    /// service of the project: a service's own is made by its connection.
+    #[post("/projects/:project/services/:service/users")]
+    #[raw]
+    #[middleware(SessionMiddleware)]
+    async fn create_user(&self, request: Request) -> RestResult<Response> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(see_other("/sign-in"));
+        };
+        let path = request.uri().path().to_string();
+        let Some((project, service, _)) =
+            crate::features::services::service_rest_controller::locate_for(
+                &self.state,
+                &self.auth,
+                &path,
+            )
+            .await?
+        else {
+            return Ok(see_other("/"));
+        };
+        let here = format!("/projects/{}/services/{}", project.slug, service.slug);
+        let form = match read_form(request).await {
+            Ok(form) => form,
+            Err(response) => return Ok(response),
+        };
+        let asked = CreateDatabaseUserRequest {
+            name: field(&form, "name").to_string(),
+            access: field(&form, "access").to_string(),
+        };
+        let made = match crate::domain::authz::node_user::belongs_here(&account) {
+            true => {
+                crate::features::databases::node_user_create_database_user::run(
+                    &self.state.database,
+                    &self.state.deployer,
+                    &account,
+                    &service,
+                    &asked,
+                )
+                .await
+            }
+            false => {
+                crate::features::databases::tenant_user_create_database_user::run(
+                    &self.state.database,
+                    &self.state.deployer,
+                    &account,
+                    &service,
+                    &asked,
+                )
+                .await
+            }
+        };
+        match made {
+            Ok(_) => Ok(see_other(&format!("{here}#users"))),
+            Err(reason) => Ok(back_with_error(&format!("{here}/users/new"), &reason)),
+        }
+    }
+
+    #[post("/projects/:project/services/:service/users/:user/delete")]
+    #[raw]
+    #[middleware(SessionMiddleware)]
+    async fn delete_user(&self, request: Request) -> RestResult<Response> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(see_other("/sign-in"));
+        };
+        let path = request.uri().path().to_string();
+        let Some((project, service, _)) =
+            crate::features::services::service_rest_controller::locate_for(
+                &self.state,
+                &self.auth,
+                &path,
+            )
+            .await?
+        else {
+            return Ok(see_other("/"));
+        };
+        let here = format!("/projects/{}/services/{}", project.slug, service.slug);
+        let named = path
+            .trim_end_matches("/delete")
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let Some(user) =
+            crate::infra::repositories::database_users::find(&self.state.database, &named)
+                .await?
+                .filter(|user| user.service_id == service.id)
+        else {
+            return Ok(see_other(&format!("{here}#users")));
+        };
+        let deleted = match crate::domain::authz::node_user::belongs_here(&account) {
+            true => {
+                crate::features::databases::node_user_delete_database_user::run(
+                    &self.state.database,
+                    &self.state.deployer,
+                    &account,
+                    &service,
+                    &user,
+                )
+                .await
+            }
+            false => {
+                crate::features::databases::tenant_user_delete_database_user::run(
+                    &self.state.database,
+                    &self.state.deployer,
+                    &account,
+                    &service,
+                    &user,
+                )
+                .await
+            }
+        };
+        match deleted {
+            Ok(_) => Ok(see_other(&format!("{here}#users"))),
+            Err(reason) => Ok(back_with_error(&here, &reason)),
+        }
     }
 
     /// Where this database's certificate comes from.

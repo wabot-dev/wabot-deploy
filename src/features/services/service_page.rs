@@ -49,6 +49,8 @@ pub struct Engine<'a> {
     pub restorable: bool,
     /// The node running its primary, when that is not this one.
     pub held_on: Option<&'a str>,
+    /// Its users beside the administrator.
+    pub users: &'a [database_cards_component::UserShown],
 }
 
 pub struct ServiceDetail<'a> {
@@ -176,6 +178,15 @@ pub fn render<'a>(page: &'a ServiceDetail<'a>) -> impl Renderable + 'a {
                 (database_cards_component::backups_only_card())
             } @else {
                 (database_cards_component::window_card(engine.window, engine.stuck, engine.elsewhere))
+            }
+            @if engine.row.engine == crate::domain::entities::database::Engine::Postgres
+                && engine.held_on.is_none()
+                && service.is_ours()
+            {
+                (database_cards_component::users_card(
+                    &format!("/projects/{}/services/{}", project.slug, service.slug),
+                    engine.users,
+                    page.allowed.may_deploy()))
             }
             @if engine.restorable && page.allowed.may_deploy() {
                 <div class="actions">

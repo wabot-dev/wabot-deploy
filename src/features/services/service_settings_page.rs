@@ -211,6 +211,7 @@ pub enum Panel {
         history: Vec<Revision>,
         groups: Vec<(EnvGroup, bool)>,
         shared_at: String,
+        connections: Vec<ConnectionShown>,
     },
     Resources,
     Storage {
@@ -251,6 +252,17 @@ pub enum Panel {
         primary: Option<u32>,
     },
     Danger,
+}
+
+/// What the service holds of a database or a bucket, as its tab lists it.
+pub struct ConnectionShown {
+    pub id: String,
+    /// The database, or the store and its bucket.
+    pub to: String,
+    /// The user or the key made for it, and what that may do.
+    pub as_whom: String,
+    /// `PG_URL ← url`, one per variable.
+    pub variables: Vec<String>,
 }
 
 pub struct ServiceSettings<'a> {
@@ -507,7 +519,40 @@ pub fn render<'a>(page: &'a ServiceSettings<'a>) -> impl Renderable + 'a {
                     }))
                 </section>
             }
-            Panel::Environment { env_text, history, groups, shared_at } => {
+            Panel::Environment { env_text, history, groups, shared_at, connections } => {
+                <section class="stack" id="connections">
+                    <div class="split">
+                        <p class="card-label">(t("Connections"))</p>
+                        <a class="btn btn-secondary" href=(format!("{base}/connections/new"))>(t("Connect"))</a>
+                    </div>
+                    @if connections.is_empty() {
+                        <p class="tile-detail">(t("None. A connection gives it a database or a bucket of the project, with a user or a key of its own."))</p>
+                    } @else {
+                        <div class="card scroll-x">
+                            <table>
+                                <tbody>
+                                    @for held in connections {
+                                        <tr>
+                                            <td class="mono">(&held.to)</td>
+                                            <td class="tile-detail">(&held.as_whom)</td>
+                                            <td class="tile-detail mono">(held.variables.join(", "))</td>
+                                            <td>
+                                                (confirm(Confirm {
+                                                    action: &format!("{base}/connections/{}/delete", held.id),
+                                                    label: t("Disconnect"),
+                                                    subject: &held.to,
+                                                    consequence: t("Its user or key there is deleted at once, so the service stops reaching it now."),
+                                                    ..Confirm::default()
+                                                }))
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </section>
+
                 <section class="stack" id="env-groups">
                     <p class="card-label">(t("Shared groups"))</p>
                     @if groups.is_empty() {

@@ -63,7 +63,6 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("To the internet, over TCP only. If none of them answers, nothing leaves.", "Hacia internet, solo por TCP. Si ninguno responde, no sale nada."),
     ("Used by ", "La usan "),
     ("Used by nodes", "De los nodos"),
-    ("Variables", "Variables"),
     ("Variables several services share. Each service chooses its groups under Environment.", "Variables que comparten varios servicios. Cada servicio elige sus grupos en Entorno."),
     ("Viewer", "Lector"),
     ("Viewer — look, and change nothing", "Lector — mirar, sin cambiar nada"),

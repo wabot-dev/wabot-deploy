@@ -20,6 +20,7 @@
 //! `postgresql.conf` into the volume instead would put a second,
 //! older, opinion inside the thing being configured.
 
+use crate::domain::entities::database_user::Access;
 use std::collections::BTreeMap;
 
 /// Where the image comes from when nobody says otherwise.
@@ -1032,6 +1033,105 @@ pub fn count_tables(host: &str, port: u16, user: &str, database_name: &str) -> V
     .collect()
 }
 
+/// The role every user the node made is a member of, which is how the
+/// node tells its own from one somebody made by hand: it drops a member
+/// no row names, and never looks at anything else.
+pub const USERS_ROLE: &str = "wabot_users";
+
+/// The variable the statements below travel in, for the reason a
+/// password does: a command is in the container's spec on disk.
+pub const STATEMENTS_VARIABLE: &str = "WABOT_SQL";
+
+/// The users of a database as the rows describe them, written into the
+/// running server. Said twice it changes nothing, and a user no row
+/// names goes.
+///
+/// **What each may do is two roles PostgreSQL already has.**
+/// `pg_read_all_data` and `pg_write_all_data` (14 and later) read and
+/// write every table whoever made it, so a table the administrator
+/// creates tomorrow is readable by a user made today with no grant to
+/// remember — which is what grants table by table always forget. A user
+/// with everything also makes tables, in the database and in `public`;
+/// it owns the ones it makes, and they are the administrator's when it
+/// goes **or when it is left with less**: whoever owns a table writes
+/// it whatever else they hold, so a user brought down to reading went on
+/// writing the tables it had made. Seen on a PostgreSQL 17, and the
+/// reason the statements hand them over.
+///
+/// Every name is `[a-z0-9_]` (`database_user::name_from`) and every
+/// password alphanumeric, so nothing here is text a statement has to
+/// escape. The test below holds both.
+pub fn users_script(
+    database_name: &str,
+    admin_user: &str,
+    users: &[(String, String, Access)],
+) -> String {
+    let mut script = format!(
+        "SET client_min_messages = error;\n\
+         DO $$ BEGIN\n  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{USERS_ROLE}') THEN\n    \
+         CREATE ROLE \"{USERS_ROLE}\" NOLOGIN;\n  END IF;\nEND $$;\n"
+    );
+    for (name, password, access) in users {
+        script.push_str(&format!(
+            "DO $$ BEGIN\n  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{name}') THEN\n    \
+             CREATE ROLE \"{name}\";\n  END IF;\nEND $$;\n\
+             ALTER ROLE \"{name}\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+             NOBYPASSRLS PASSWORD '{password}';\n\
+             GRANT \"{USERS_ROLE}\" TO \"{name}\";\n\
+             REVOKE pg_read_all_data, pg_write_all_data FROM \"{name}\";\n\
+             REVOKE ALL ON DATABASE \"{database_name}\" FROM \"{name}\";\n\
+             REVOKE ALL ON SCHEMA public FROM \"{name}\";\n\
+             GRANT CONNECT ON DATABASE \"{database_name}\" TO \"{name}\";\n\
+             GRANT pg_read_all_data TO \"{name}\";\n"
+        ));
+        if *access >= Access::Write {
+            script.push_str(&format!("GRANT pg_write_all_data TO \"{name}\";\n"));
+        }
+        if *access < Access::All {
+            script.push_str(&format!(
+                "REASSIGN OWNED BY \"{name}\" TO \"{admin_user}\";\n"
+            ));
+        }
+        if *access >= Access::All {
+            script.push_str(&format!(
+                "GRANT CREATE, TEMPORARY ON DATABASE \"{database_name}\" TO \"{name}\";\n\
+                 GRANT USAGE, CREATE ON SCHEMA public TO \"{name}\";\n"
+            ));
+        }
+    }
+    let kept: Vec<String> = users
+        .iter()
+        .map(|(name, _, _)| format!("'{name}'"))
+        .collect();
+    script.push_str(&format!(
+        "DO $$ DECLARE gone record; BEGIN\n  FOR gone IN\n    SELECT member.rolname FROM pg_auth_members held\n    \
+         JOIN pg_roles kept ON kept.oid = held.roleid\n    \
+         JOIN pg_roles member ON member.oid = held.member\n    \
+         WHERE kept.rolname = '{USERS_ROLE}'\n      \
+         AND member.rolname <> ALL (ARRAY[{}]::text[])\n  LOOP\n    \
+         PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = gone.rolname;\n    \
+         EXECUTE format('REASSIGN OWNED BY %I TO %I', gone.rolname, '{admin_user}');\n    \
+         EXECUTE format('DROP OWNED BY %I', gone.rolname);\n    \
+         EXECUTE format('DROP ROLE %I', gone.rolname);\n  END LOOP;\nEND $$;\n",
+        kept.join(", ")
+    ));
+    script
+}
+
+/// Run [`users_script`] as the administrator, in one transaction: a
+/// statement that fails leaves every user as it was.
+pub fn apply_users(host: &str, port: u16, user: &str, database_name: &str) -> Vec<String> {
+    vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        format!(
+            "printf '%s' \"${STATEMENTS_VARIABLE}\" | psql \
+             \"host={host} port={port} user={user} dbname={database_name} sslmode=require\" \
+             --no-psqlrc --quiet --set ON_ERROR_STOP=1 --single-transaction --file -"
+        ),
+    ]
+}
+
 /// What somebody pastes into an application.
 pub fn connection_url(
     user: &str,
@@ -1047,6 +1147,109 @@ pub fn connection_url(
 mod tests {
     use super::*;
     use crate::domain::policies::presets;
+
+    fn users() -> Vec<(String, String, Access)> {
+        vec![
+            ("svc_api".to_string(), "pw1".to_string(), Access::All),
+            ("svc_worker".to_string(), "pw2".to_string(), Access::Write),
+            ("reports".to_string(), "pw3".to_string(), Access::Read),
+        ]
+    }
+
+    fn statements_about<'a>(script: &'a str, name: &str) -> Vec<&'a str> {
+        script
+            .lines()
+            .filter(|line| line.contains(&format!("\"{name}\"")))
+            .collect()
+    }
+
+    #[test]
+    fn a_user_is_given_what_it_was_made_for_and_no_more() {
+        let script = users_script("orders", "orders", &users());
+        let reads = statements_about(&script, "reports").join("\n");
+        assert!(reads.contains("GRANT pg_read_all_data TO"), "{reads}");
+        assert!(!reads.contains("GRANT pg_write_all_data"), "{reads}");
+        assert!(!reads.contains("GRANT CREATE"), "{reads}");
+
+        let writes = statements_about(&script, "svc_worker").join("\n");
+        assert!(writes.contains("GRANT pg_write_all_data TO"), "{writes}");
+        assert!(!writes.contains("GRANT CREATE"), "{writes}");
+
+        let all = statements_about(&script, "svc_api").join("\n");
+        assert!(
+            all.contains("GRANT USAGE, CREATE ON SCHEMA public"),
+            "{all}"
+        );
+        assert!(all.contains("GRANT CREATE, TEMPORARY ON DATABASE"), "{all}");
+        assert!(!all.contains("REASSIGN OWNED"), "{all}");
+        for less in [&reads, &writes] {
+            assert!(
+                less.contains("REASSIGN OWNED BY") && less.contains("TO \"orders\";"),
+                "a user left with less still owns, and so writes, what it made: {less}"
+            );
+        }
+
+        for name in ["reports", "svc_worker", "svc_api"] {
+            let about = statements_about(&script, name).join("\n");
+            assert!(
+                about.contains("NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION"),
+                "{about}"
+            );
+        }
+    }
+
+    /// A user made for writing and then kept for reading has to lose the
+    /// writing, and the statements are run again at every deployment.
+    #[test]
+    fn what_a_user_held_before_is_taken_back_before_what_it_holds_now_is_given() {
+        let script = users_script("orders", "orders", &users());
+        let about = statements_about(&script, "reports");
+        let taken = about
+            .iter()
+            .position(|line| line.starts_with("REVOKE pg_read_all_data, pg_write_all_data"))
+            .expect("taken back");
+        let given = about
+            .iter()
+            .position(|line| line.starts_with("GRANT pg_read_all_data"))
+            .expect("given");
+        assert!(taken < given, "{about:#?}");
+        assert!(about
+            .iter()
+            .any(|line| line.starts_with("REVOKE ALL ON DATABASE")));
+        assert!(about
+            .iter()
+            .any(|line| line.starts_with("REVOKE ALL ON SCHEMA public")));
+    }
+
+    #[test]
+    fn a_user_no_row_names_goes_and_only_one_the_node_made() {
+        let script = users_script("orders", "admin_of_orders", &users());
+        assert!(
+            script.contains("<> ALL (ARRAY['svc_api', 'svc_worker', 'reports']::text[])"),
+            "{script}"
+        );
+        assert!(
+            script.contains("WHERE kept.rolname = 'wabot_users'"),
+            "{script}"
+        );
+        assert!(
+            script.contains("REASSIGN OWNED BY %I TO %I', gone.rolname, 'admin_of_orders'"),
+            "{script}"
+        );
+        let none = users_script("orders", "orders", &[]);
+        assert!(none.contains("<> ALL (ARRAY[]::text[])"), "{none}");
+        assert!(none.contains("DROP ROLE %I"), "{none}");
+    }
+
+    #[test]
+    fn the_statements_and_the_password_are_not_in_the_command() {
+        let command = apply_users("10.42.2.200", PORT, "orders", "orders").join(" ");
+        assert!(command.contains("--single-transaction"), "{command}");
+        assert!(command.contains("ON_ERROR_STOP=1"), "{command}");
+        assert!(command.contains("$WABOT_SQL"), "{command}");
+        assert!(!command.contains("password="), "{command}");
+        assert!(!command.contains("ROLE"), "{command}");
+    }
 
     #[test]
     fn an_import_that_fails_part_way_leaves_the_database_as_it_was() {

@@ -62,7 +62,8 @@ pub async fn run(
         say: format!(
             "The store \"{}\" is made in project \"{}\", closed to everybody; its first \
              deployment is queued. create_bucket makes its buckets, and set_service_allowlist \
-             says who may connect to it. The keys clients use are made by a person, at \
+             says who may connect to it. connect_service gives a service of the project a \
+             key of its own to a bucket; any other key is made by a person, at \
              {}/projects/{}/services/{}/buckets.",
             service.slug, project.slug, agent.connection.issuer, project.slug, service.slug
         ),

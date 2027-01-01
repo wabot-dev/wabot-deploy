@@ -54,6 +54,10 @@ that organisation's people, by their access":
   node, a sign-in link, a passkey, a device. A tool answers with where
   the person does it. Something an agent minted would outlive the hours
   it was given, and its value would cross a model's provider.
+  **One exception, decided by Jorge on 2026-12-31**: a user on a
+  database or a key to a bucket made for a service of the same project
+  (`docs/connections.md`). The agent is never shown it, it opens one
+  thing, and its person is asked first.
 - **What an administrator does to the machine is an agent's too, even
   where it reaches everything that runs on it** — draining a node,
   turning off what it offers, changing its name or an organisation's,
@@ -188,9 +192,10 @@ already does.
 **Nothing, at any level:**
 
 - an env value, a database's user and password, a bucket key, a push
-  token;
+  token: none is in any answer, the ones a connection makes included;
 - whatever makes a way in: passkeys, devices, links, invitations,
-  minting a push token or a bucket key;
+  minting a push token, or a bucket key that is not a service's
+  connection;
 - making a bucket public, and the pages that may reach one from a
   browser;
 - **the destinations a project may connect to**;
@@ -507,7 +512,7 @@ knowing before adding a fourth:
 
 ## What an agent can call
 
-Sixty tools at every console, every one listed to every caller,
+Sixty-two tools at every console, every one listed to every caller,
 and thirty-three more at the node's own. The first nineteen:
 
 | Tool | Needs | |
@@ -561,6 +566,8 @@ A service, whole:
 | `set_log_settings` | how much is kept and whether lines are timestamped; deploys nothing | |
 | `set_tracking` | the tag that counts, and whether a push deploys on its own | |
 | `set_env_groups` | the shared groups it takes, by name, as the whole list | |
+| `connect_service` | a database or a bucket of the same project, by a user or a key the node makes for that service alone, with only the access named (`read`, `write`, and `all` for a database); the variables named take its facts at every deployment, and no value is in any answer. Again for a connection it has: its variables, and what a database's user may do. `docs/connections.md` | yes |
+| `disconnect_service` | a connection, by what it is to: its credential is deleted at once | yes |
 | `deploy_release` | one release by its id: the newest, or a rollback | |
 | `revert_variables` | back to a revision `describe_service` lists by the names it set | |
 | `set_copies` | how many, and where the ones it adds go | when it runs fewer |

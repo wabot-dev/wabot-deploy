@@ -11,6 +11,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use wabot::prelude::*;
 use wabot_feature_mcp::McpRequestContext;
 
@@ -18,8 +19,10 @@ use crate::domain::entities::agent::Agent;
 use crate::features::agents::add_port_request::AddPortRequest;
 use crate::features::agents::add_volume_request::AddVolumeRequest;
 use crate::features::agents::agent_acted_response::AgentActedResponse;
+use crate::features::agents::connection_named_request::ConnectionNamedRequest;
 use crate::features::agents::control_tools::{after_asking, deployed, recorded};
 use crate::features::agents::deployment_asked_response::DeploymentAskedResponse;
+use crate::features::agents::make_connection_request::MakeConnectionRequest;
 use crate::features::agents::move_copy_request::MoveCopyRequest;
 use crate::features::agents::port_named_request::PortNamedRequest;
 use crate::features::agents::put_redirect_request::PutRedirectRequest;
@@ -35,12 +38,36 @@ use crate::features::agents::set_resources_request::SetResourcesRequest;
 use crate::features::agents::set_tracking_request::SetTrackingRequest;
 use crate::features::agents::volume_named_request::VolumeNamedRequest;
 use crate::features::agents::{
-    agent_add_port, agent_add_redirect, agent_add_volume, agent_deploy_release, agent_move_copy,
-    agent_remove_port, agent_remove_redirect, agent_remove_volume, agent_revert_variables,
-    agent_set_command, agent_set_copies, agent_set_env_groups, agent_set_log_settings,
-    agent_set_name_nodes, agent_set_resources, agent_set_tracking,
+    agent_add_port, agent_add_redirect, agent_add_volume, agent_connect_service,
+    agent_deploy_release, agent_disconnect_service, agent_move_copy, agent_remove_port,
+    agent_remove_redirect, agent_remove_volume, agent_revert_variables, agent_set_command,
+    agent_set_copies, agent_set_env_groups, agent_set_log_settings, agent_set_name_nodes,
+    agent_set_resources, agent_set_tracking,
 };
+use crate::shell::auth::parse_env;
 use crate::shell::state::ConsoleState;
+
+/// A connection as an agent asks for one: its variables as lines, as a
+/// service's own are.
+#[derive(Debug, Deserialize, Serialize, Validate)]
+pub struct ConnectServiceArgs {
+    #[description("The project's slug, as whoami lists it.")]
+    #[min_length(1)]
+    pub project: String,
+    #[description("The service to give the connection to, as list_services gives it. Not a managed database or a store.")]
+    #[min_length(1)]
+    pub service: String,
+    #[description("The slug of a managed database or a store of buckets in the same project, as list_services gives it.")]
+    #[min_length(1)]
+    pub to: String,
+    #[description("The bucket to connect to, when it is a store: a name list_buckets gives.")]
+    pub bucket: Option<String>,
+    #[description("What the service may do there. For a database: read (every table, changing nothing), write (reads and writes rows, makes no table) or all (everything inside the database, its tables included, which is what a service that runs its own migrations needs). For a bucket: read or write.")]
+    #[is_in("read", "write", "all")]
+    pub access: String,
+    #[description("The variables to set on the service and what each takes, each as one KEY=field string, such as DATABASE_URL=url. A database has url, url-read (its read-only copies, PostgreSQL), host, port, user, password and database. A bucket has endpoint, region, bucket, access-key and secret-key. You name the variable and never see its value.")]
+    pub variables: Vec<String>,
+}
 
 #[injectable]
 pub struct ServiceTools {
@@ -278,6 +305,77 @@ impl ServiceTools {
         )
         .await;
         Ok(said)
+    }
+
+    #[tool("Connect a service to a managed database or to a bucket of the same project, without you holding what opens it: the node makes a user on the database, or a key to the bucket, for that service alone and with only the access you name, and sets the variables you name to its facts at every deployment, so a name or a certificate that changes is followed. No value is in any answer. Asks the person to confirm first. Called again for a connection the service has, it replaces its variables and what a database's user may do. Users with less than the administrator are for PostgreSQL so far. Needs control on the project.")]
+    async fn connect_service(&self, args: ConnectServiceArgs) -> Result<String, String> {
+        let state = &self.state;
+        let asked = MakeConnectionRequest {
+            project: args.project.clone(),
+            service: args.service.clone(),
+            to: args.to.clone(),
+            bucket: args.bucket.clone(),
+            access: args.access.clone(),
+            variables: parse_env(&args.variables.join("\n"))?,
+        };
+        let names: Vec<&str> = asked
+            .variables
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        self.changed_after_asking(
+            "Nothing was connected",
+            format!(
+                "connected {} in {} to {}{} ({}), setting {}",
+                args.service,
+                args.project,
+                args.to,
+                match args.bucket.as_deref().map(str::trim) {
+                    Some(bucket) if !bucket.is_empty() => format!("/{bucket}"),
+                    _ => String::new(),
+                },
+                args.access,
+                names.join(", ")
+            ),
+            |confirmed| {
+                agent_connect_service::run(
+                    &state.database,
+                    &state.deployer,
+                    &self.agent,
+                    &asked,
+                    confirmed,
+                )
+            },
+        )
+        .await
+    }
+
+    #[tool("Take a connection away from a service, by the database or the bucket it is to. Its credential there is deleted at once, so what the service is running stops reaching it, and its variables are unset at the next deployment. Asks the person to confirm first. Needs control on the project.")]
+    async fn disconnect_service(&self, args: ConnectionNamedRequest) -> Result<String, String> {
+        let state = &self.state;
+        self.changed_after_asking(
+            "Nothing was disconnected",
+            format!(
+                "disconnected {} in {} from {}{}",
+                args.service,
+                args.project,
+                args.from,
+                match args.bucket.as_deref().map(str::trim) {
+                    Some(bucket) if !bucket.is_empty() => format!("/{bucket}"),
+                    _ => String::new(),
+                }
+            ),
+            |confirmed| {
+                agent_disconnect_service::run(
+                    &state.database,
+                    &state.deployer,
+                    &self.agent,
+                    &args,
+                    confirmed,
+                )
+            },
+        )
+        .await
     }
 
     #[tool("Choose which of the project's shared groups of variables a service takes, as the whole list, then deploy it if it is running. Their values are never returned. Needs control on the project.")]

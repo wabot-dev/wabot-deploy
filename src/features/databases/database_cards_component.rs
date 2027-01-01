@@ -10,8 +10,9 @@
 //! screenshot. Markup rather than script, so it works with scripting
 //! off like everything else here.
 
+use crate::domain::entities::database_user::Access;
 use crate::domain::policies::presets;
-use crate::domain::policies::{mysql, postgres, valkey};
+use crate::domain::policies::{postgres, valkey};
 use crate::features::databases::texts::t;
 use hypertext::prelude::*;
 
@@ -68,48 +69,7 @@ impl Strings {
     /// node with a domain whose certificate it signs itself. Otherwise
     /// there is one spelling and no group to show.
     pub fn of(row: &Database, names: &[String], signs_here: bool) -> Option<Self> {
-        // `verify-full` always: encryption without identity is what
-        // `require` buys, and every name here is on the certificate.
-        //
-        // The authority only when this node is the one that signed. With a
-        // public one the client's own trust store is what checks it, and
-        // naming a file that a laptop does not have would be a string that
-        // fails for the one reader most likely to paste it.
-        // A `rediss://` string has no parameter every client reads for an
-        // authority, so Valkey's names none: the certificate card says where
-        // the file is.
-        let suffix = match (row.engine, signs_here) {
-            (Engine::Valkey, _) => "",
-            (Engine::Mysql, true) => "?ssl-mode=VERIFY_IDENTITY&ssl-ca=/etc/wabot/ca.crt",
-            (Engine::Mysql, false) => "?ssl-mode=VERIFY_IDENTITY",
-            (_, true) => "?sslmode=verify-full&sslrootcert=/etc/wabot/ca.crt",
-            (_, false) => "?sslmode=verify-full",
-        };
-        let dsn = |host: &str| {
-            let url = match row.engine {
-                Engine::Valkey => valkey::connection_url(
-                    &row.admin_user,
-                    &row.admin_password,
-                    host,
-                    row.engine.port(),
-                ),
-                Engine::Mysql => mysql::connection_url(
-                    &row.admin_user,
-                    &row.admin_password,
-                    host,
-                    row.engine.port(),
-                    &row.database_name,
-                ),
-                _ => postgres::connection_url(
-                    &row.admin_user,
-                    &row.admin_password,
-                    host,
-                    row.engine.port(),
-                    &row.database_name,
-                ),
-            };
-            format!("{url}{suffix}")
-        };
+        let dsn = |host: &str| row.url_as(&row.admin_user, &row.admin_password, host, signs_here);
         // Longest first is how `certificate_names` orders them: the
         // qualified name, then the bare slug, then slug and project. So the
         // qualified pair is whatever holds a dot past the project, and the
@@ -177,6 +137,77 @@ impl Strings {
     /// Whether the name is a choice at all.
     pub fn names_differ(&self) -> bool {
         self.primary.len() > 1
+    }
+}
+
+/// One user of the database beside its administrator, as its card shows it.
+pub struct UserShown {
+    pub id: String,
+    pub name: String,
+    pub access: Access,
+    /// The service whose connection it was made for, by slug.
+    pub used_by: Option<String>,
+    pub url: Option<String>,
+}
+
+/// The users a database has beside its administrator
+/// (`docs/connections.md`). One a service connects as goes with that
+/// connection, so it has no button here: deleting it under a running
+/// service is done by disconnecting, where the page says what stops.
+pub fn users_card<'a>(
+    here: &'a str,
+    users: &'a [UserShown],
+    editable: bool,
+) -> impl Renderable + 'a {
+    let (copy, copied) = (t("Copy"), t("Copied"));
+    rsx! {
+        <section class="card stack" id="users">
+            <div class="split">
+                <p class="card-label">(t("Users"))</p>
+                @if editable {
+                    <a class="btn btn-secondary" href=(format!("{here}/users/new"))>(t("Create user"))</a>
+                }
+            </div>
+            @if users.is_empty() {
+                <p class="tile-detail">(t("None. Only its administrator connects."))</p>
+            } @else {
+                // Not a table: a connection string in a cell makes the
+                // table as wide as the string, and the card with it.
+                @for user in users {
+                    <div class="stack-sm">
+                        <div class="split">
+                            <p class="item-name">
+                                <span class="mono">(&user.name)</span>
+                                <span class="tile-detail">(t(user.access.label()))</span>
+                                @if let Some(service) = &user.used_by {
+                                    <span class="tile-detail">(t("Service "))(service)</span>
+                                }
+                            </p>
+                            @if editable && user.used_by.is_none() {
+                                <div>
+                                    (confirm(Confirm {
+                                        action: &format!("{here}/users/{}/delete", user.id),
+                                        label: t("Delete"),
+                                        subject: &user.name,
+                                        consequence: t("Whatever connects as it stops reaching the database. It cannot be undone."),
+                                        ..Confirm::default()
+                                    }))
+                                </div>
+                            }
+                        </div>
+                        @if let Some(url) = &user.url {
+                            <details>
+                                <summary>(t("Connection string"))</summary>
+                                <div class="dsn-line">
+                                    <pre class="dsn-value" data-copy
+                                         data-copy-label=(copy) data-copied-label=(copied)>(url)</pre>
+                                </div>
+                            </details>
+                        }
+                    </div>
+                }
+            }
+        </section>
     }
 }
 

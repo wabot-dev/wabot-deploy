@@ -239,6 +239,16 @@ published port is a column on `service`, so two copies on one node
 would both claim it. For a database the copies are not interchangeable
 anyway — publishing names a *replica*.
 
+### Users beside the administrator
+
+Until 2026-12-31 the administrator was the only way in, so every service
+that read one table held what could drop them all. A PostgreSQL database
+has users now, each with `read`, `write` or `all`, made for a service by
+its connection or by a person on the database's page, and written into
+the running server without restarting it. How they are held, why two of
+PostgreSQL's own roles do it, and what MySQL and Valkey still lack:
+[`connections.md`](connections.md).
+
 ## Read replicas
 
 A standby is seeded with `pg_basebackup` into its own volume, then

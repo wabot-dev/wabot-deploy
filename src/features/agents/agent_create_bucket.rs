@@ -30,8 +30,9 @@ pub async fn run(
     deployer.tell_edges(&service).await;
     deployer.sync_routes().await;
     Ok(format!(
-        "The bucket \"{}\" is made in the store \"{}\". {} It is private and has no key: a \
-         key, and making it public, are a person's, at {}/projects/{}/services/{}/buckets/{}.",
+        "The bucket \"{}\" is made in the store \"{}\". {} It is private and has no key: \
+         connect_service gives a service of the project one of its own, and any other key, \
+         and making it public, are a person's, at {}/projects/{}/services/{}/buckets/{}.",
         bucket.name.as_str(),
         service.slug,
         agent_finds_a_bucket::converged(&outcome),

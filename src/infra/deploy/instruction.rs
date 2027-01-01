@@ -35,8 +35,16 @@ const STARTS_NOTHING: &[&str] = &[
 /// The same for a database. **Its slots are not here**: a primary admits
 /// the standbys beside it by a line in a file it reads when it starts, so
 /// a copy added on its node restarts it, as every deployment used to.
-const A_DATABASE_STARTS_NOTHING: &[&str] =
-    &["running", "username", "secret", "log_budget", "disk_limit"];
+/// Its users are, because they are written into the running server:
+/// restarting a database to let one more reader in would cut every other.
+const A_DATABASE_STARTS_NOTHING: &[&str] = &[
+    "running",
+    "username",
+    "secret",
+    "log_budget",
+    "disk_limit",
+    "users",
+];
 
 /// And for a store, whose buckets and keys are put into the running
 /// Garage: restarting it to add a bucket would cut every upload in flight.
@@ -429,6 +437,11 @@ mod tests {
             log_timestamps: true,
             log_budget: Some(64 << 20),
             afresh_since: Some(1_700_000_000_000),
+            users: Some(vec![errand::DatabaseUser {
+                name: "svc_api".into(),
+                password: "pw".into(),
+                access: "write".into(),
+            }]),
         }
     }
 
@@ -511,7 +524,7 @@ mod tests {
     fn a_database_is_replaced_by_whatever_changes_but_what_starts_nothing() {
         let said = everything_said_of_a_database();
         let changed = each_changed(&said);
-        assert_eq!(changed.len(), 28, "a field is left at its default");
+        assert_eq!(changed.len(), 29, "a field is left at its default");
         let started_from = Said::Database(said).digest();
         for (name, otherwise) in changed {
             assert_eq!(
@@ -532,8 +545,17 @@ mod tests {
             ..database.clone()
         };
         assert_ne!(
-            Said::Database(database).digest(),
+            Said::Database(database.clone()).digest(),
             Said::Database(with_another).digest()
+        );
+        let with_no_user = errand::Database {
+            users: Some(Vec::new()),
+            ..database.clone()
+        };
+        assert_eq!(
+            Said::Database(database).digest(),
+            Said::Database(with_no_user).digest(),
+            "letting one more reader in cut every other"
         );
 
         let store = everything_said_of_a_store();

@@ -13,7 +13,6 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("At your domain's registrar", "En el registrador de tu dominio"),
     ("Check now", "Comprobar ahora"),
     ("Delegated here", "Delegado aquí"),
-    ("Delete", "Eliminar"),
     ("Delete this zone", "Eliminar esta zona"),
     ("Delete zone", "Eliminar zona"),
     ("Deletes its records, and these nodes stop answering for the domain.", "Borra sus registros, y estos nodos dejan de responder por el dominio."),

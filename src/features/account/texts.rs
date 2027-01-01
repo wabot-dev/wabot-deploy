@@ -18,7 +18,6 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Asking", "Pidiendo"),
     ("Device trusted", "Dispositivo de confianza"),
     ("Device withdrawn", "Dispositivo retirado"),
-    ("Disconnect", "Desconectar"),
     (
         "Empty goes back to where it lives.",
         "Vacío vuelve al nombre de donde vive.",

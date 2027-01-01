@@ -5,13 +5,14 @@ use crate::domain::values::agents_level::AgentLevel;
 use crate::domain::values::allowlist::Door;
 use crate::features::agents::agent_finds_a_service;
 use crate::features::agents::service_described_response::{
-    Copy, Happened, Kept, Opened, Redirected, Released, Revised, ServiceDescribedResponse, Variable,
+    Connected, Copy, Happened, Kept, Opened, Redirected, Released, Revised,
+    ServiceDescribedResponse, Taken, Variable,
 };
 use crate::features::agents::service_named_request::ServiceNamedRequest;
 use crate::infra::clock::now_ms;
 use crate::infra::repositories::{
-    allowlist_sets, allowlists, config_history, edges, env_groups, ports, redirects, releases,
-    replicas, service_events, volumes,
+    allowlist_sets, allowlists, config_history, connections, database_users, edges, env_groups,
+    object_stores, ports, redirects, releases, replicas, service_events, services, volumes,
 };
 
 const RELEASES: usize = 5;
@@ -46,6 +47,76 @@ pub async fn run(
             from: group.name.clone(),
         }));
         groups.push(group.name);
+    }
+    let mut connected = Vec::new();
+    for connection in connections::of_service(database, &service.id)
+        .await
+        .map_err(said)?
+    {
+        let Some(target) = services::find(database, &connection.target_id)
+            .await
+            .map_err(said)?
+        else {
+            continue;
+        };
+        let bucket = match &connection.bucket_id {
+            Some(id) => object_stores::buckets(database, &target.id)
+                .await
+                .map_err(said)?
+                .into_iter()
+                .find(|bucket| &bucket.id == id)
+                .map(|bucket| bucket.name.to_string()),
+            None => None,
+        };
+        let user = match &connection.database_user_id {
+            Some(id) => database_users::find(database, id).await.map_err(said)?,
+            None => None,
+        };
+        let key = match &connection.bucket_key_id {
+            Some(id) => object_stores::keys_of_store(database, &target.id)
+                .await
+                .map_err(said)?
+                .into_iter()
+                .find(|key| &key.id == id),
+            None => None,
+        };
+        let to = match &bucket {
+            Some(bucket) => format!("{}/{bucket}", target.slug),
+            None => target.slug.clone(),
+        };
+        variables.extend(
+            connection
+                .variables
+                .iter()
+                .filter(|(name, _)| !service.env.contains_key(name))
+                .map(|(name, _)| Variable {
+                    name: name.clone(),
+                    from: format!("connection to {to}"),
+                }),
+        );
+        connected.push(Connected {
+            to: target.slug,
+            bucket,
+            as_whom: user
+                .as_ref()
+                .map(|user| user.name.clone())
+                .or(key.as_ref().map(|key| key.name.clone())),
+            access: user
+                .as_ref()
+                .map(|user| user.access.as_str().to_string())
+                .or(key.as_ref().map(|key| match key.access.can_write() {
+                    true => "write".to_string(),
+                    false => "read".to_string(),
+                })),
+            variables: connection
+                .variables
+                .iter()
+                .map(|(name, field)| Taken {
+                    name: name.clone(),
+                    takes: field.as_str(),
+                })
+                .collect(),
+        });
     }
     let chosen = edges::of_service(database, &service.id)
         .await
@@ -144,6 +215,7 @@ pub async fn run(
             .map(|set| set.name)
             .collect(),
         groups,
+        connections: connected,
         variables,
         revisions: config_history::of_service(database, &service.id)
             .await

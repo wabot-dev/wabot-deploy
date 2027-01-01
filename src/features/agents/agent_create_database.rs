@@ -73,8 +73,8 @@ pub async fn run(
             "The {} database \"{}\" is made in project \"{}\", closed to everybody and not \
              published; its first deployment is queued. set_service_allowlist says who may \
              connect to it. Its address, user and password are in no answer here: a person \
-             reads them at {}/projects/{}/services/{}, and secret_form is how they give them \
-             to a service.",
+             reads them at {}/projects/{}/services/{}. connect_service gives a service \
+             of the project a user of its own on it, with nobody reading anything.",
             engine.label(),
             service.slug,
             project.slug,

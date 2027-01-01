@@ -760,6 +760,7 @@ mod tests {
             log_timestamps: false,
             log_budget: None,
             afresh_since: None,
+            users: None,
         };
         adopt(&database, &service.id, &told).await.expect("adopt");
         assert_eq!(

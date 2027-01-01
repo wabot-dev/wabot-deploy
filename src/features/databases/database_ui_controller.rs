@@ -8,6 +8,7 @@ use wabot::prelude::*;
 use wabot::ui::hypertext::IntoView;
 
 use crate::domain::entities::database::Engine;
+use crate::features::databases::new_database_user_page::{self, NewDatabaseUserPage};
 use crate::features::databases::restore_database_page::{self, RestoreDatabasePage};
 use crate::infra::repositories::{access, services};
 use crate::shell::auth::{said_at, signed_in, SessionMiddleware};
@@ -88,6 +89,50 @@ impl DatabaseUiController {
                 .into_inner()
         });
 
+        Ok(frame.render(body).into_view().into())
+    }
+
+    #[view("/projects/:project/services/:service/users/new")]
+    #[middleware(SessionMiddleware)]
+    async fn new_user(&self, query: RestoreForm) -> UiResult<ViewOutcome> {
+        let Some(account) = signed_in(&self.auth) else {
+            return Ok(Redirect::found("/sign-in").into());
+        };
+        let Some((project, allowed)) =
+            access::find_project(&self.state.database, &account, &query.project).await?
+        else {
+            return Ok(Redirect::found("/projects?error=no+such+project").into());
+        };
+        let Some(service) =
+            services::in_project(&self.state.database, &project.id, &query.service).await?
+        else {
+            return Ok(Redirect::found(format!("/projects/{}", project.slug)).into());
+        };
+        let back = format!("/projects/{}/services/{}", project.slug, service.slug);
+        if service.kind.engine() != Some(Engine::Postgres)
+            || !service.is_ours()
+            || !allowed.may_deploy()
+        {
+            return Ok(Redirect::found(back).into());
+        }
+        let here = format!("{back}/users/new");
+        let frame = Frame::load(
+            &self.state.database,
+            &account,
+            Section::Projects,
+            here.clone(),
+        )
+        .await;
+        layout::head("Create user");
+        let action = format!("{back}/users");
+        let page = NewDatabaseUserPage {
+            action: &action,
+            back: &back,
+            error: query.error.as_deref(),
+        };
+        let body = crate::shell::texts::language::scoped(account.language, || {
+            new_database_user_page::render(&page).render().into_inner()
+        });
         Ok(frame.render(body).into_view().into())
     }
 

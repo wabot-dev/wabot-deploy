@@ -19,6 +19,7 @@
 //! tested by every deployment before it.
 
 pub mod ceilings;
+pub mod connections;
 pub mod database;
 mod directory;
 pub mod dns;
@@ -42,6 +43,7 @@ pub mod store;
 pub mod stores;
 pub mod surplus;
 pub mod upstreams;
+pub mod users;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -974,12 +976,14 @@ impl Deployer {
         let mut failure = None;
         let mut stopped = false;
         let mut left = false;
+        let mut up: Vec<String> = Vec::new();
         for replica in &mine {
             // A copy that already runs what was said is left as it is,
             // which is what lets an instruction be said twice. Starting it
             // again is something the instruction says: `afresh_since`.
             if said.is_some() && self.runs_what_was_said(project, service, replica).await {
                 left = true;
+                up.push(replica.id.clone());
                 if replica.id == first.id {
                     first_address = replica
                         .address
@@ -992,8 +996,12 @@ impl Deployer {
                 .deploy_one(project, service, replica, said.as_ref())
                 .await
             {
-                Ok(Some(address)) if replica.id == first.id => first_address = Some(address),
-                Ok(Some(_)) => {}
+                Ok(Some(address)) => {
+                    up.push(replica.id.clone());
+                    if replica.id == first.id {
+                        first_address = Some(address);
+                    }
+                }
                 Ok(None) => stopped = true,
                 Err(error) => failure = Some(error),
             }
@@ -1014,6 +1022,10 @@ impl Deployer {
         // new image reaches them — the errand is the whole of what that
         // node runs for the service.
         self.tell_holders(project, service, Holding::AsPlaced).await;
+
+        if let Some(instruction::Said::Database(said)) = &said {
+            self.write_users_once_up(project, service, said, &mine, &up);
+        }
 
         if first_address.is_some() {
             let (database, image) = (self.database.clone(), service.image.clone());
@@ -1669,9 +1681,7 @@ impl Deployer {
             Some(instruction::Said::Host(said)) => said.env.clone(),
             // An engine's environment is the node's to write, below.
             Some(_) => Default::default(),
-            None => {
-                crate::infra::repositories::env_groups::environment(&self.database, service).await?
-            }
+            None => self.environment_of(service).await?,
         }
         .into_iter()
         .collect();
@@ -3993,8 +4003,7 @@ impl Deployer {
             .map_or(service.desired_state, |row| row.desired_state)
             == DesiredState::Running;
         let ceilings = fresh.as_ref().unwrap_or(service);
-        let env =
-            crate::infra::repositories::env_groups::environment(&self.database, ceilings).await?;
+        let env = self.environment_of(ceilings).await?;
         Ok(errand::Host {
             project: project.name.clone(),
             service: service.name.clone(),
@@ -5174,6 +5183,127 @@ impl Deployer {
         }
     }
 
+    /// A database's users, written into its primary after a deployment
+    /// that started it or left it running. Not waited for: a server that
+    /// is starting refuses for as long as its recovery takes, and the
+    /// deployment that started it is done. A failure is said on the copy.
+    fn write_users_once_up(
+        &self,
+        project: &Project,
+        service: &Service,
+        said: &errand::Database,
+        mine: &[Replica],
+        up: &[String],
+    ) {
+        let Some(primary) = mine
+            .iter()
+            .find(|replica| replica.slot == said.primary_slot && up.contains(&replica.id))
+        else {
+            return;
+        };
+        if !matches!(users::statements(said), Ok(Some(_))) {
+            return;
+        }
+        let (database, data_dir) = (self.database.clone(), self.config.node.data_dir.clone());
+        let (said, image, replica) = (said.clone(), service.image.clone(), primary.id.clone());
+        let container = primary.container_id(&project.slug, &service.slug);
+        tokio::spawn(async move {
+            let Some(address) = replicas::find(&database, &replica)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|replica| replica.address)
+            else {
+                return;
+            };
+            if let Err(reason) = users::write(
+                &data_dir,
+                &container,
+                &image,
+                &address,
+                &said,
+                USERS_PATIENCE,
+            )
+            .await
+            {
+                tracing::warn!(%container, %reason, "a database's users could not be written");
+                let _ = replicas::set_last_error(
+                    &database,
+                    &replica,
+                    Some(&format!("its users could not be written: {reason}")),
+                )
+                .await;
+            }
+        });
+    }
+
+    /// Make a database's server agree with its users' rows now, for
+    /// somebody waiting to hear that a user exists.
+    pub async fn apply_users(&self, service: &Service) -> Result<UsersWritten, String> {
+        let project =
+            crate::infra::repositories::projects::find(&self.database, &service.project_id)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("no project for this database")?;
+        self.dispatch_standbys(service).await;
+        let Some(instruction::Said::Database(said)) = self
+            .instruction_here(&project, service)
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("this is not a database".into());
+        };
+        if said.users.is_none() {
+            return Ok(UsersWritten::Told);
+        }
+        users::statements(&said)?;
+        let primary = self
+            .mine(service)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|replica| replica.slot == said.primary_slot);
+        let Some(primary) = primary else {
+            return Ok(UsersWritten::Told);
+        };
+        let running = matches!(
+            self.observe(&project, service, &primary).await,
+            Observed::Running { .. }
+        );
+        let Some(address) = primary.address.clone().filter(|_| running) else {
+            return Ok(UsersWritten::AtItsNextStart);
+        };
+        users::write(
+            &self.config.node.data_dir,
+            &primary.container_id(&project.slug, &service.slug),
+            &service.image,
+            &address,
+            &said,
+            3,
+        )
+        .await?;
+        Ok(UsersWritten::Now)
+    }
+
+    /// What a service's containers are started with: its groups' variables
+    /// under its own, as ever, and what its connections set — over a
+    /// group's, because a connection was made for this service, and under
+    /// its own, because what somebody typed on the service itself is the
+    /// last word there has always been.
+    async fn environment_of(
+        &self,
+        service: &Service,
+    ) -> DeployResult<std::collections::BTreeMap<String, String>> {
+        let mut env =
+            crate::infra::repositories::env_groups::environment(&self.database, service).await?;
+        for (name, value) in connections::environment(&self.database, service).await? {
+            if !service.env.contains_key(&name) {
+                env.insert(name, value);
+            }
+        }
+        Ok(env)
+    }
+
     /// One question, in a container of the engine's own image.
     async fn ask_one(
         &self,
@@ -6075,6 +6205,23 @@ const SEED_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1800);
 const BACKUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1800);
 
 const ASK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How many times a primary that was just started is tried before its
+/// users are given up on, two seconds apart: five minutes, which is a
+/// recovery from a long log on a small machine.
+const USERS_PATIENCE: u32 = 150;
+
+/// What became of a database's users when somebody asked for them to be
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsersWritten {
+    /// The server has them.
+    Now,
+    /// The primary is on another node, which was told.
+    Told,
+    /// Nothing is running to write them into; its next start does.
+    AtItsNextStart,
+}
 
 /// The nameservers in a `resolv.conf` that a container could use.
 ///
@@ -7443,6 +7590,98 @@ mod tests {
             image_told_to_far(&database).await,
             ["registry.example/web@sha256:older"]
         );
+    }
+
+    /// What a connection sets is worked out when the service is deployed,
+    /// and three things may name one variable. A connection was made for
+    /// this service, so it outranks a group several share; what somebody
+    /// typed on the service itself is the last word, as it always was.
+    #[tokio::test]
+    async fn a_connections_variable_is_over_a_groups_and_under_the_services_own() {
+        use crate::domain::entities::connection::{Connection, Field};
+        use crate::domain::entities::database_user::Access;
+        use crate::infra::repositories::{connections, database_users, env_groups};
+        let database = crate::infra::db::open_in_memory().await.expect("open");
+        let project = crate::infra::repositories::projects::create(&database, "shop")
+            .await
+            .expect("project");
+        let api = services::create(
+            &database,
+            &project.id,
+            "api",
+            "registry.example/api:1",
+            &[("PGUSER".to_string(), "typed-by-hand".to_string())],
+        )
+        .await
+        .expect("api");
+        let (orders, _) = crate::features::databases::create_database_command::CreateDatabase {
+            project_id: &project.id,
+            name: "orders",
+            engine: crate::domain::entities::database::Engine::Postgres,
+            version: "17",
+            memory_limit: 256 * 1024 * 1024,
+            image: None,
+            on: None,
+            mode: crate::domain::entities::database::Mode::Store,
+        }
+        .run(&database)
+        .await
+        .expect("created");
+        let group = env_groups::create(
+            &database,
+            &project.id,
+            "db",
+            &[
+                ("PGDATABASE".to_string(), "from-the-group".to_string()),
+                ("ONLY_THE_GROUPS".to_string(), "kept".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .await
+        .expect("group");
+        env_groups::set_for_service(&database, &api.id, &[group.id])
+            .await
+            .expect("taken");
+        let user = database_users::create(&database, &orders.id, "svc_api", Access::Read)
+            .await
+            .expect("user");
+        connections::create(
+            &database,
+            &Connection {
+                id: "cn-1".into(),
+                service_id: api.id.clone(),
+                target_id: orders.id.clone(),
+                bucket_id: None,
+                database_user_id: Some(user.id),
+                bucket_key_id: None,
+                variables: Vec::new(),
+            },
+        )
+        .await
+        .expect("connected");
+        connections::set_variables(
+            &database,
+            "cn-1",
+            &[
+                ("PGUSER".to_string(), Field::User),
+                ("PGDATABASE".to_string(), Field::Database),
+                ("PGPORT".to_string(), Field::Port),
+            ],
+        )
+        .await
+        .expect("set");
+        let deployer = Deployer::new(
+            std::sync::Arc::new(database.clone()),
+            &crate::infra::config::Config::default(),
+        );
+
+        let said = deployer.said(&project, &api).await.expect("said");
+        let held = |name: &str| said.env.get(name).map(String::as_str);
+        assert_eq!(held("PGUSER"), Some("typed-by-hand"));
+        assert_eq!(held("PGDATABASE"), Some("orders"));
+        assert_eq!(held("PGPORT"), Some("5432"));
+        assert_eq!(held("ONLY_THE_GROUPS"), Some("kept"));
     }
 
     /// A stop that arrived while a deployment was pulling took down

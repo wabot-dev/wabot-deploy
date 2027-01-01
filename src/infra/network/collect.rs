@@ -3303,6 +3303,7 @@ mod tests {
             log_timestamps: true,
             log_budget: Some(64 << 20),
             afresh_since: Some(1_700_000_000_000),
+            users: None,
         }
     }
 

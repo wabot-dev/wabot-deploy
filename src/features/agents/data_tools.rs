@@ -4,7 +4,9 @@
 //! **A password, a key and who may connect are in none of these.** A
 //! database or a store an agent makes is closed to everybody; its
 //! credentials are read by a person in the console, and a key to a
-//! bucket is minted there. Nothing here deletes data: a restore makes a
+//! bucket is minted there — but for the user or the key `connect_service`
+//! has the node make for a service of the same project, which no answer
+//! holds either (`docs/connections.md`). Nothing here deletes data: a restore makes a
 //! copy beside the original, and a bucket is deleted only empty.
 
 use std::future::Future;
@@ -66,7 +68,7 @@ impl DataTools {
 
 #[tools]
 impl DataTools {
-    #[tool("Make a managed database in a project: PostgreSQL, MySQL or Valkey, closed to everybody and not published, then deploy it. set_service_allowlist says who may connect to it. Its address, user and password are in no answer: a person reads them in the console. Needs control on the project.")]
+    #[tool("Make a managed database in a project: PostgreSQL, MySQL or Valkey, closed to everybody and not published, then deploy it. set_service_allowlist says who may connect to it. Its address, user and password are in no answer: a person reads them in the console, and connect_service gives a service of the project a user of its own on it. Needs control on the project.")]
     async fn create_database(&self, args: MakeDatabaseRequest) -> Result<String, String> {
         let made = agent_create_database::run(
             &self.state.database,
@@ -189,7 +191,7 @@ impl DataTools {
         Ok(deployed(&self.state, restored).await)
     }
 
-    #[tool("Make a store of buckets in a project, closed to everybody, then deploy it. Refused on a node that does not run stores. set_service_allowlist says who may connect to it; its keys are a person's, in the console. Needs control on the project.")]
+    #[tool("Make a store of buckets in a project, closed to everybody, then deploy it. Refused on a node that does not run stores. set_service_allowlist says who may connect to it; connect_service gives a service of the project a key of its own to a bucket, and any other key is a person's, in the console. Needs control on the project.")]
     async fn create_store(&self, args: MakeStoreRequest) -> Result<String, String> {
         let made = agent_create_store::run(
             &self.state.database,
@@ -207,7 +209,7 @@ impl DataTools {
         Ok(deployed(&self.state, made).await)
     }
 
-    #[tool("Make a bucket in a store: private, with a most it may hold, and no key. A key to it and making it public are a person's, in the console. Needs control on the project.")]
+    #[tool("Make a bucket in a store: private, with a most it may hold, and no key. connect_service gives a service of the project a key of its own to it; any other key, and making it public, are a person's, in the console. Needs control on the project.")]
     async fn create_bucket(&self, args: MakeBucketRequest) -> Result<String, String> {
         let said = agent_create_bucket::run(
             &self.state.database,

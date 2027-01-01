@@ -156,6 +156,8 @@ fn mounted(container: &Container, the_nodes_own: bool) -> Router {
             ToolOptions::new().destructive(true),
         )
         .tool_options("set_project_exits", ToolOptions::new().destructive(true))
+        .tool_options("connect_service", ToolOptions::new().destructive(true))
+        .tool_options("disconnect_service", ToolOptions::new().destructive(true))
         .tool_options("set_shared_list", ToolOptions::new().destructive(true))
         .tool_options("delete_shared_list", ToolOptions::new().destructive(true))
         .tool_options(
@@ -2428,7 +2430,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name}"))
                 .clone()
         };
-        assert_eq!(tools.len(), 93, "{tools:#?}");
+        assert_eq!(tools.len(), 95, "{tools:#?}");
         for reads in [
             "whoami",
             "list_services",
@@ -2514,7 +2516,7 @@ mod tests {
             .with_header("host", HOST)
             .with_bearer(&world.access_token);
         let there = names(&organisation.list_tools().await.expect("listed"));
-        assert_eq!(there.len(), 60, "{there:?}");
+        assert_eq!(there.len(), 62, "{there:?}");
         for tool in the_nodes_own {
             assert!(!there.iter().any(|name| name == tool), "{tool} is there");
             assert!(
@@ -4958,6 +4960,17 @@ mod tests {
             ),
             ("delete_project", json!({ "project": "shop" })),
             (
+                "connect_service",
+                json!({
+                    "project": "shop", "service": "api", "to": "orders", "access": "read",
+                    "variables": ["DATABASE_URL=url"],
+                }),
+            ),
+            (
+                "disconnect_service",
+                json!({ "project": "shop", "service": "api", "from": "orders" }),
+            ),
+            (
                 "set_service_allowlist",
                 json!({ "project": "shop", "service": "api", "lets_in": ["0.0.0.0/0", "::/0"] }),
             ),
@@ -5594,6 +5607,296 @@ mod tests {
         assert_eq!(service.memory_limit, Some(128 * MB));
     }
 
+    /// Asked for by Jorge on 2026-12-31. A service reached a database by
+    /// a string a person copied out of the console, which was the
+    /// administrator's, and an agent could not give it one at all.
+    #[tokio::test]
+    async fn a_service_is_given_a_database_by_a_user_of_its_own_and_the_agent_sees_no_secret() {
+        use crate::domain::entities::connection::Field;
+        use crate::domain::entities::database_user::Access;
+        use crate::infra::repositories::{connections, database_users};
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        done(
+            &world,
+            "create_database",
+            json!({ "project": "shop", "name": "orders", "engine": "postgres" }),
+        )
+        .await;
+        let (orders, row) = orders(&world).await;
+        let api = services::all(database, None)
+            .await
+            .expect("read")
+            .into_iter()
+            .find(|service| service.slug == "api")
+            .expect("api");
+        let asked = json!({
+            "project": "shop", "service": "api", "to": "orders", "access": "write",
+            "variables": ["PG_URL=url", "PGPASSWORD=password", "PGHOST=host"],
+        });
+
+        let question = world.call("connect_service", asked.clone()).await;
+        assert!(question.input_required, "{}", question.text());
+        let put: String = question
+            .questions()
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect::<Vec<_>>()
+            .join(" ");
+        for said in [
+            "\"api\"",
+            "\"orders\"",
+            "reading and writing rows",
+            "PG_URL (url)",
+        ] {
+            assert!(put.contains(said), "{said}: {put}");
+        }
+        assert!(database_users::of_database(database, &orders.id)
+            .await
+            .expect("read")
+            .is_empty());
+
+        let said = agreed(&world, "connect_service", asked).await;
+        let users = database_users::of_database(database, &orders.id)
+            .await
+            .expect("read");
+        assert_eq!(users.len(), 1);
+        let user = users[0].clone();
+        assert_eq!(
+            (user.name.as_str(), user.access),
+            ("svc_api", Access::Write)
+        );
+        assert_ne!(user.password, row.admin_password);
+        assert!(
+            said.contains("svc_api") && said.contains("not running"),
+            "{said}"
+        );
+
+        let env = crate::infra::deploy::connections::environment(database, &api)
+            .await
+            .expect("resolved");
+        let url = env.get("PG_URL").expect("the url");
+        assert!(
+            url.starts_with(&format!(
+                "postgresql://svc_api:{}@orders.shop:5432/",
+                user.password
+            )),
+            "{url}"
+        );
+        assert!(url.contains("sslmode=verify-full"), "{url}");
+        assert_eq!(env.get("PGPASSWORD"), Some(&user.password));
+        assert_eq!(env.get("PGHOST").map(String::as_str), Some("orders.shop"));
+        assert!(!url.contains(&row.admin_password), "the administrator's");
+
+        let described = world
+            .call(
+                "describe_service",
+                json!({ "project": "shop", "service": "api" }),
+            )
+            .await
+            .text();
+        for read in [&said, &described] {
+            assert!(!read.contains(&user.password), "{read}");
+        }
+        assert!(
+            described.contains("PG_URL") && described.contains("orders"),
+            "{described}"
+        );
+        let told = crate::infra::deploy::standbys::users_said(database, &orders.id)
+            .await
+            .expect("said");
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (told[0].name.as_str(), told[0].access.as_str()),
+            ("svc_api", "write")
+        );
+
+        let said = agreed(
+            &world,
+            "connect_service",
+            json!({
+                "project": "shop", "service": "api", "to": "orders", "access": "all",
+                "variables": ["PG_URL=url"],
+            }),
+        )
+        .await;
+        assert!(said.contains("keeps its connection"), "{said}");
+        let kept = database_users::of_database(database, &orders.id)
+            .await
+            .expect("read");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            (
+                kept[0].id.as_str(),
+                kept[0].password.as_str(),
+                kept[0].access
+            ),
+            (user.id.as_str(), user.password.as_str(), Access::All),
+            "the user it had, so the tables it made are still its own"
+        );
+        let held = connections::of_service(database, &api.id)
+            .await
+            .expect("read");
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].variables, vec![("PG_URL".to_string(), Field::Url)]);
+
+        let refused = world
+            .call(
+                "delete_service",
+                json!({ "project": "shop", "service": "orders" }),
+            )
+            .await;
+        assert!(
+            refused.is_error || refused.input_required,
+            "{}",
+            refused.text()
+        );
+
+        let said = agreed(
+            &world,
+            "disconnect_service",
+            json!({ "project": "shop", "service": "api", "from": "orders" }),
+        )
+        .await;
+        assert!(said.contains("deleted"), "{said}");
+        assert!(database_users::of_database(database, &orders.id)
+            .await
+            .expect("read")
+            .is_empty());
+        assert!(connections::of_service(database, &api.id)
+            .await
+            .expect("read")
+            .is_empty());
+        assert!(
+            crate::infra::deploy::connections::environment(database, &api)
+                .await
+                .expect("resolved")
+                .is_empty()
+        );
+    }
+
+    /// Each of these is refused before its person is asked anything: a
+    /// question about something that could not be done is noise.
+    #[tokio::test]
+    async fn a_connection_that_could_not_be_made_is_refused_without_a_question() {
+        use crate::infra::repositories::database_users;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        let database = &world.console.database;
+        done(
+            &world,
+            "create_database",
+            json!({ "project": "shop", "name": "orders", "engine": "postgres" }),
+        )
+        .await;
+        let (orders, _) = orders(&world).await;
+        let connect = |more: Value| {
+            let mut asked = json!({
+                "project": "shop", "service": "api", "to": "orders", "access": "read",
+                "variables": ["PG_URL=url"],
+            });
+            for (name, value) in more.as_object().expect("an object") {
+                asked[name] = value.clone();
+            }
+            asked
+        };
+        for (asked, why) in [
+            (connect(json!({ "to": "nothing" })), "no database or store"),
+            (
+                connect(json!({ "to": "api" })),
+                "neither a managed database nor a store",
+            ),
+            (
+                connect(json!({ "service": "orders" })),
+                "connects to nothing",
+            ),
+            (
+                connect(json!({ "variables": ["S3=secret-key"] })),
+                "does not have",
+            ),
+            (
+                connect(json!({ "variables": ["DATABASE_URL=url"] })),
+                "itself wins",
+            ),
+            (
+                connect(json!({ "variables": ["A=url", "A=host"] })),
+                "twice",
+            ),
+            (connect(json!({ "variables": [] })), "at least one variable"),
+            (connect(json!({ "bucket": "media" })), "has no buckets"),
+        ] {
+            let refused = world.call("connect_service", asked.clone()).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{asked}: {}",
+                refused.text()
+            );
+            assert!(refused.text().contains(why), "{why}: {}", refused.text());
+        }
+        let gone = world
+            .call(
+                "disconnect_service",
+                json!({ "project": "shop", "service": "api", "from": "orders" }),
+            )
+            .await;
+        assert!(gone.is_error && !gone.input_required, "{}", gone.text());
+        assert!(
+            gone.text().contains("holds no connection"),
+            "{}",
+            gone.text()
+        );
+        assert!(database_users::of_database(database, &orders.id)
+            .await
+            .expect("read")
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_user_with_less_than_the_administrator_is_for_postgresql_so_far() {
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        world.granted("control").await;
+        done(
+            &world,
+            "create_database",
+            json!({ "project": "shop", "name": "orders", "engine": "mysql", "memory": "256MB" }),
+        )
+        .await;
+        let asked = json!({
+            "project": "shop", "service": "api", "to": "orders", "access": "read",
+            "variables": ["MYSQL_URL=url"],
+        });
+        let asked_first = world.call("connect_service", asked.clone()).await;
+        assert!(asked_first.input_required, "{}", asked_first.text());
+        let refused = world
+            .agent
+            .answer_tool("connect_service", asked, &asked_first, "accept")
+            .await
+            .expect("served");
+        assert!(refused.is_error, "{}", refused.text());
+        assert!(
+            refused.text().contains("only its administrator"),
+            "{}",
+            refused.text()
+        );
+        assert!(crate::infra::repositories::connections::of_service(
+            &world.console.database,
+            &services::all(&world.console.database, None)
+                .await
+                .expect("read")
+                .into_iter()
+                .find(|service| service.slug == "api")
+                .expect("api")
+                .id
+        )
+        .await
+        .expect("read")
+        .is_empty());
+    }
+
     /// The managed database an agent made, as its rows read now.
     async fn orders(
         world: &World,
@@ -5863,6 +6166,179 @@ mod tests {
             .expect("opened");
         world.granted("control").await;
         store
+    }
+
+    /// Decided by Jorge on 2026-12-31: the node may make a key to a
+    /// bucket for a service, where until then only a person made one.
+    /// The store mints it, so one that is not running makes none.
+    #[tokio::test]
+    async fn a_service_is_given_a_bucket_by_a_key_of_its_own_and_only_a_running_store_mints_one() {
+        use crate::domain::entities::bucket_key::{Access, BucketKey};
+        use crate::domain::entities::connection::{Connection, Field};
+        use crate::infra::repositories::{connections, object_stores};
+        let world = world().await;
+        let store = a_store(&world).await;
+        let database = &world.console.database;
+        done(
+            &world,
+            "create_bucket",
+            json!({ "project": "shop", "store": "files", "name": "media", "max_size": "1GB" }),
+        )
+        .await;
+        done(
+            &world,
+            "create_service",
+            json!({ "project": "shop", "name": "web" }),
+        )
+        .await;
+        let web = services::all(database, None)
+            .await
+            .expect("read")
+            .into_iter()
+            .find(|service| service.slug == "web")
+            .expect("web");
+        let connect = |more: Value| {
+            let mut asked = json!({
+                "project": "shop", "service": "web", "to": "files", "bucket": "media",
+                "access": "write",
+                "variables": ["S3_ENDPOINT=endpoint", "S3_REGION=region", "S3_BUCKET=bucket",
+                              "S3_KEY=access-key", "S3_SECRET=secret-key"],
+            });
+            for (name, value) in more.as_object().expect("an object") {
+                asked[name] = value.clone();
+            }
+            asked
+        };
+
+        for (asked, why) in [
+            (connect(json!({ "access": "all" })), "read or write"),
+            (connect(json!({ "bucket": "nothing" })), "has no bucket"),
+            (connect(json!({ "bucket": null })), "name the bucket"),
+            (connect(json!({ "variables": ["S3=url"] })), "does not have"),
+        ] {
+            let refused = world.call("connect_service", asked.clone()).await;
+            assert!(
+                refused.is_error && !refused.input_required,
+                "{asked}: {}",
+                refused.text()
+            );
+            assert!(refused.text().contains(why), "{why}: {}", refused.text());
+        }
+
+        let question = world.call("connect_service", connect(json!({}))).await;
+        assert!(question.input_required, "{}", question.text());
+        let put = format!("{:?}", question.questions());
+        assert!(
+            put.contains("media") && put.contains("reading and writing"),
+            "{put}"
+        );
+        let not_running = world
+            .agent
+            .answer_tool("connect_service", connect(json!({})), &question, "accept")
+            .await
+            .expect("served");
+        assert!(not_running.is_error, "{}", not_running.text());
+        assert!(
+            not_running.text().contains("minted by the store"),
+            "{}",
+            not_running.text()
+        );
+        assert!(connections::of_service(database, &web.id)
+            .await
+            .expect("read")
+            .is_empty());
+
+        let bucket = object_stores::bucket(database, &store.id, "media")
+            .await
+            .expect("read")
+            .expect("the bucket");
+        object_stores::create_key(
+            database,
+            &BucketKey {
+                id: "key-web".into(),
+                bucket_id: bucket.id.clone(),
+                name: "svc-web".into(),
+                access_key_id: "GK1234".into(),
+                secret_key: "k-very-secret".into(),
+                access: Access::ReadWrite,
+            },
+        )
+        .await
+        .expect("the key a running store would have minted");
+        connections::create(
+            database,
+            &Connection {
+                id: "cn-web".into(),
+                service_id: web.id.clone(),
+                target_id: store.id.clone(),
+                bucket_id: Some(bucket.id.clone()),
+                database_user_id: None,
+                bucket_key_id: Some("key-web".into()),
+                variables: Vec::new(),
+            },
+        )
+        .await
+        .expect("connected");
+        connections::set_variables(
+            database,
+            "cn-web",
+            &[
+                ("S3_ENDPOINT".to_string(), Field::Endpoint),
+                ("S3_REGION".to_string(), Field::Region),
+                ("S3_BUCKET".to_string(), Field::Bucket),
+                ("S3_KEY".to_string(), Field::AccessKey),
+                ("S3_SECRET".to_string(), Field::SecretKey),
+            ],
+        )
+        .await
+        .expect("set");
+
+        let env = crate::infra::deploy::connections::environment(database, &web)
+            .await
+            .expect("resolved");
+        let held = |name: &str| env.get(name).map(String::as_str);
+        assert_eq!(held("S3_ENDPOINT"), Some("http://files.shop:3900"));
+        assert_eq!(held("S3_REGION"), Some("wabot"));
+        assert_eq!(held("S3_BUCKET"), Some("media"));
+        assert_eq!(held("S3_KEY"), Some("GK1234"));
+        assert_eq!(held("S3_SECRET"), Some("k-very-secret"));
+
+        let described = world
+            .call(
+                "describe_service",
+                json!({ "project": "shop", "service": "web" }),
+            )
+            .await;
+        assert!(
+            !described.text().contains("k-very-secret"),
+            "{}",
+            described.text()
+        );
+        let connection = described.json()["connections"][0].clone();
+        assert_eq!(connection["to"], json!("files"));
+        assert_eq!(connection["bucket"], json!("media"));
+        assert_eq!(connection["as_whom"], json!("svc-web"));
+        assert_eq!(connection["access"], json!("write"));
+
+        let refused = world
+            .call(
+                "connect_service",
+                connect(json!({ "access": "read", "variables": ["S3_SECRET=secret-key"] })),
+            )
+            .await;
+        assert!(refused.input_required, "{}", refused.text());
+        let refused = world
+            .agent
+            .answer_tool(
+                "connect_service",
+                connect(json!({ "access": "read", "variables": ["S3_SECRET=secret-key"] })),
+                &refused,
+                "accept",
+            )
+            .await
+            .expect("served");
+        assert!(refused.is_error, "{}", refused.text());
+        assert!(refused.text().contains("not changed"), "{}", refused.text());
     }
 
     #[tokio::test]

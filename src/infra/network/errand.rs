@@ -513,6 +513,16 @@ pub fn keeps_log_settings(version: Option<&str>) -> bool {
     at_least(version, LOG_SETTINGS_SINCE)
 }
 
+/// The first release that reads [`Database::users`]. A node older than it
+/// holds a primary nobody but its administrator can log in to, so a user
+/// is refused for a database whose primary is there. It has to be the
+/// version this ships in.
+pub const USERS_SINCE: &str = "0.53.0";
+
+pub fn makes_users(version: Option<&str>) -> bool {
+    at_least(version, USERS_SINCE)
+}
+
 /// The first release that runs [`Host::entrypoint`] and [`Host::command`].
 pub const COMMANDS_SINCE: &str = "0.41.0";
 
@@ -674,6 +684,23 @@ pub struct Database {
     /// before it is replaced. See [`Host::afresh_since`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub afresh_since: Option<i64>,
+    /// Its users beside the administrator, whole, for the node holding
+    /// the primary to write into the running server: one that is absent
+    /// is dropped there. `None` is nothing said — a node holding only a
+    /// standby, or an owner older than [`USERS_SINCE`] — and nothing is
+    /// touched, where an empty list takes every one away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub users: Option<Vec<DatabaseUser>>,
+}
+
+/// One user of a database, as the node holding its primary is told it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseUser {
+    pub name: String,
+    pub password: String,
+    /// `read`, `write` or `all`. One a node cannot read is given the
+    /// least.
+    pub access: String,
 }
 
 /// The arguments of a [`Kind::Store`] errand: keep this store here.

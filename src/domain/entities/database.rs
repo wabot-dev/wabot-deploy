@@ -322,6 +322,43 @@ pub struct Database {
 }
 
 impl Database {
+    /// What a client connects with, as `user`, at `host`.
+    ///
+    /// `verify-full` always: encryption without identity is what `require`
+    /// buys, and every name this is asked with is on the certificate. The
+    /// authority is named only when this node signed it — with a public
+    /// one the client's own trust store checks it, and naming a file the
+    /// reader does not have is a string that fails. A `rediss://` string
+    /// has no parameter every client reads for an authority, so Valkey's
+    /// names none.
+    pub fn url_as(&self, user: &str, password: &str, host: &str, signs_here: bool) -> String {
+        let suffix = match (self.engine, signs_here) {
+            (Engine::Valkey, _) => "",
+            (Engine::Mysql, true) => "?ssl-mode=VERIFY_IDENTITY&ssl-ca=/etc/wabot/ca.crt",
+            (Engine::Mysql, false) => "?ssl-mode=VERIFY_IDENTITY",
+            (_, true) => "?sslmode=verify-full&sslrootcert=/etc/wabot/ca.crt",
+            (_, false) => "?sslmode=verify-full",
+        };
+        let url = match self.engine {
+            Engine::Valkey => valkey::connection_url(user, password, host, self.engine.port()),
+            Engine::Mysql => mysql::connection_url(
+                user,
+                password,
+                host,
+                self.engine.port(),
+                &self.database_name,
+            ),
+            _ => postgres::connection_url(
+                user,
+                password,
+                host,
+                self.engine.port(),
+                &self.database_name,
+            ),
+        };
+        format!("{url}{suffix}")
+    }
+
     /// Whether this copy is the one that accepts writes.
     /// What this copy is, which decides what a deployment does with an
     /// empty volume.

@@ -511,6 +511,10 @@ A separate subject, with its own documents and its own decisions:
   servers: the `dns` capability (off until turned on), zones and records
   as a project's resource, which nodes answer for each zone, and the names
   each node answers as.
+- [`docs/connections.md`](docs/connections.md) — a service holding a
+  database or a bucket of its own project: a user or a key made for it
+  alone, a database's users with less than its administrator, and
+  variables that are references the node resolves at every deployment.
 - [`docs/mcp.md`](docs/mcp.md) — agents over the Model Context Protocol:
   what a project or the node lets one hold, connecting one, what a person
   grants and until when, the tools at each console, what stays in the
@@ -551,8 +555,11 @@ happened:
   a list of methods — random values and Ed25519 and EC private keys, a
   key as its PEM on one line, in base64 or with `\n` where each line
   ends — and the value is in no answer.
-  No RSA: ring makes none. Sixty tools at
-  an organisation's console and ninety-three at the node's. The
+  No RSA: ring makes none. **A service is given a database or a bucket
+  of its project without anybody holding what opens it**
+  (`docs/connections.md`, asked for by Jorge the same day):
+  `connect_service` and `disconnect_service`, both asking first. Sixty-two
+  tools at an organisation's console and ninety-five at the node's. The
   destinations a project may connect to are in no tool, and neither is
   anything that makes a way in. Each part was walked on the two VMs; `deploy_release`
   and a name answered by two nodes were not.
@@ -565,6 +572,23 @@ happened:
   node with no way out cannot be connected to by it. The door is off on
   every node until its operator turns it on, and every project is closed
   to agents until an owner opens it.
+- **Connections** (`docs/connections.md`, built 2026-12-31, in no
+  release): a service holds a database or a bucket of its project by a
+  user or a key the node makes for it alone, and its variables are
+  references resolved at every deployment. A managed PostgreSQL has
+  users with less than its administrator — `read`, `write`, `all` —
+  written into the running server by the node holding its primary, on
+  its instruction, restarting nothing. Migration 0092. Walked on the VM
+  with PostgreSQL 17 and a Garage store. **Not built: users for MySQL
+  and Valkey** — MySQL needs a command run inside a running container,
+  which the runtime cannot do yet, and Valkey a restart for the first
+  one. Not run: a primary on another node. `errand::USERS_SINCE` is
+  0.53.0 and **has to be the version this ships in**. Three things for
+  whoever touches it: a connection string is spelled in one place
+  (`Database::url_as`); a lesser user's tables are handed to the
+  administrator at every writing, because an owner writes its own table
+  whatever else it holds; and `users: None` on an instruction touches
+  nothing where an empty list drops them all.
 - Passkeys, trusted devices, approval from one, links and Activity
   (`docs/access.md`) shipped in v0.47.2, the first release since v0.45.0
   that is not a beta, after the v0.46 and v0.47 betas ran on real nodes.

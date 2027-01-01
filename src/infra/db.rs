@@ -364,6 +364,10 @@ fn migrations() -> Vec<Migration> {
             "0091_agents_node",
             include_str!("../../migrations/0091_agents_node.sql"),
         ),
+        Migration::new(
+            "0092_connections",
+            include_str!("../../migrations/0092_connections.sql"),
+        ),
     ]
 }
 

@@ -35,7 +35,10 @@ Asked for on 2026-11-16, and decided the same day.
   otherwise, and the form says so, shows the whole name, and checks that
   it reaches the node before the bucket exists. The path keeps working.
 - **One key, one bucket.** A key opens a single bucket, to read and
-  write or only to read. Revoking one touches nothing else.
+  write or only to read. Revoking one touches nothing else. A service of
+  the project is given one of its own by a connection, which nobody is
+  shown ([`connections.md`](connections.md), 2026-12-31); every other
+  key is made by a person here.
 - **The first version has** objects, listings, multipart uploads, batch
   delete and copy — what any client does without being asked — and
   also presigned URLs, CORS, public read and expiry. One copy, on the

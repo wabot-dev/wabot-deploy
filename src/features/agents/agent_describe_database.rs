@@ -124,8 +124,9 @@ pub async fn run(
         primary_on: elsewhere.map(|node| node.name),
         restorable,
         in_the_console: format!(
-            "Its address, user and password are read by a person at \
-             {}/projects/{}/services/{}, and who may connect to it is set at \
+            "connect_service gives a service of the project a user of its own on it, which \
+             nobody has to read. Its administrator's address, user and password are read by a \
+             person at {}/projects/{}/services/{}, and who may connect to it is set at \
              {}/projects/{}/services/{}/settings/access.",
             agent.connection.issuer,
             project.slug,

@@ -59,6 +59,7 @@ use crate::features::projects::{
     project_rest_controller, project_ui_controller,
 };
 use crate::features::services::{
+    service_connection_rest_controller, service_connection_ui_controller,
     service_port_ui_controller, service_redirect_rest_controller, service_redirect_ui_controller,
     service_rest_controller, service_ui_controller, service_volume_ui_controller,
 };
@@ -132,6 +133,8 @@ pub fn register(
         service_redirect_rest_controller::ServiceRedirectRestController,
         service_stability_ui_controller::ServiceStabilityUiController,
         service_volume_ui_controller::ServiceVolumeUiController,
+        service_connection_ui_controller::ServiceConnectionUiController,
+        service_connection_rest_controller::ServiceConnectionRestController,
         tenant_ui_controller::TenantUiController,
         tenant_rest_controller::TenantRestController,
         tenant_people_ui_controller::TenantPeopleUiController,
@@ -173,6 +176,9 @@ fn shared(container: &Container, pages: Router, forms: Router) -> (Router, Route
     let pages = service_volume_ui_controller::ServiceVolumeUiController::register_ui_routes(
         container, pages,
     );
+    let pages = service_connection_ui_controller::ServiceConnectionUiController::register_ui_routes(
+        container, pages,
+    );
     let pages = zone_ui_controller::ZoneUiController::register_ui_routes(container, pages);
     let pages = service_stability_ui_controller::ServiceStabilityUiController::register_ui_routes(
         container, pages,
@@ -198,6 +204,10 @@ fn shared(container: &Container, pages: Router, forms: Router) -> (Router, Route
     let forms = service_redirect_rest_controller::ServiceRedirectRestController::register_routes(
         container, forms,
     );
+    let forms =
+        service_connection_rest_controller::ServiceConnectionRestController::register_routes(
+            container, forms,
+        );
     let forms = zone_rest_controller::ZoneRestController::register_routes(container, forms);
     (pages, forms)
 }

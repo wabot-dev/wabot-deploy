@@ -65,8 +65,9 @@ pub async fn run(
             .map_err(said)?,
         buckets,
         in_the_console: format!(
-            "A key, making a bucket public, which pages may reach it from a browser, and who \
-             may connect to the store are a person's, at {}/projects/{}/services/{}/buckets.",
+            "connect_service gives a service of the project a key of its own. Any other key, \
+             making a bucket public, which pages may reach it from a browser, and who may \
+             connect to the store are a person's, at {}/projects/{}/services/{}/buckets.",
             agent.connection.issuer, project.slug, service.slug
         ),
         project: project.slug,

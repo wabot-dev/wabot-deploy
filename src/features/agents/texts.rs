@@ -15,7 +15,6 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("An administrator's agent may read it: nodes, settings, organisations, people.", "El agente de un administrador puede leerlo: nodos, ajustes, organizaciones, personas."),
     ("An agent asks to connect", "Un agente pide conectarse"),
     ("Approve", "Aprobar"),
-    ("Connect", "Conectar"),
     ("Connecting gives it nothing on any project. It asks for each, and you answer here.", "Conectarlo no le da nada en ningún proyecto. Pide cada uno, y tú respondes aquí."),
     ("Control — changes the machine, its network and its organisations", "Control — cambia la máquina, su red y sus organizaciones"),
     ("Control — changes what the project holds, and may delete it", "Control — cambia lo que tiene el proyecto, y puede borrarlo"),

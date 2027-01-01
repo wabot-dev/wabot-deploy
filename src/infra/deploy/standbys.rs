@@ -85,6 +85,7 @@ pub async fn dispatch(
         .any(|port| port.host_port.is_some());
     let afresh_since =
         crate::infra::repositories::services::afresh_at(database, &service.id).await?;
+    let users = users_said(database, &service.id).await?;
 
     // The same function the placement form offers nodes with, so what
     // was offerable and what is dispatchable cannot drift apart — they
@@ -152,6 +153,7 @@ pub async fn dispatch(
                 name: name.clone(),
                 published: holds_the_primary && published,
                 afresh_since,
+                users: holds_the_primary.then(|| users.clone()),
             },
         ))?;
 
@@ -264,6 +266,7 @@ pub async fn said_here(
             name: row.owner_name.clone(),
             published: row.owner_published,
             afresh_since: None,
+            users: None,
         };
         let domain = row.owner_domain.clone();
         return Ok(Some(instruction(
@@ -298,6 +301,10 @@ pub async fn said_here(
         published: holds_the_primary && published,
         afresh_since: crate::infra::repositories::services::afresh_at(database, &service.id)
             .await?,
+        users: match holds_the_primary {
+            true => Some(users_said(database, &service.id).await?),
+            false => None,
+        },
     };
     Ok(Some(instruction(
         &project.name,
@@ -369,6 +376,7 @@ fn instruction(
         name,
         published,
         afresh_since,
+        users,
     } = holding;
     crate::infra::network::errand::Database {
         project: project.to_string(),
@@ -410,6 +418,7 @@ fn instruction(
         log_timestamps: service.log_timestamps,
         log_budget: service.log_budget,
         afresh_since,
+        users,
     }
 }
 
@@ -426,7 +435,27 @@ struct Holding {
     name: Option<String>,
     published: bool,
     afresh_since: Option<i64>,
+    users: Option<Vec<crate::infra::network::errand::DatabaseUser>>,
 }
+
+/// A database's users as the node holding its primary is told them.
+pub async fn users_said(
+    database: &SqliteDatabase,
+    service_id: &str,
+) -> PlatformResult<Vec<crate::infra::network::errand::DatabaseUser>> {
+    Ok(
+        crate::infra::repositories::database_users::of_database(database, service_id)
+            .await?
+            .into_iter()
+            .map(|user| crate::infra::network::errand::DatabaseUser {
+                name: user.name,
+                password: user.password,
+                access: user.access.as_str().to_string(),
+            })
+            .collect(),
+    )
+}
+
 /// Tell every node holding a copy of this database to let it go.
 ///
 /// `slots: []`, which the holding node reads as "this is not yours to
@@ -480,6 +509,7 @@ pub async fn withdraw(
             name: None,
             published: false,
             afresh_since: None,
+            users: None,
         },
     ))?;
 
