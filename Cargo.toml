@@ -126,7 +126,7 @@ wabot-addon-auth-passkey = "0.2"
 # a client expects. Named directly, as the passkey addon is: the
 # umbrella's `chatbot` feature is the only one that brings tools, and it
 # brings the chat stack with them.
-wabot-feature-mcp = "0.2.1"
+wabot-feature-mcp = "0.2.2"
 wabot-feature-tool = "0.2"
 wabot-addon-mcp-oauth = "0.2"
 # The QR code "Add a device" shows, drawn as SVG on the server so the page
@@ -274,7 +274,7 @@ wabot-addon-async-in-memory = "0.2"
 wabot-addon-auth-passkey = { version = "0.2", features = ["testing"] }
 # A client that speaks the protocol to the router in the same process,
 # and the two halves of a PKCE exchange.
-wabot-feature-mcp = { version = "0.2.1", features = ["testing"] }
+wabot-feature-mcp = { version = "0.2.2", features = ["testing"] }
 wabot-addon-mcp-oauth = { version = "0.2", features = ["testing"] }
 
 # What a release is built with.

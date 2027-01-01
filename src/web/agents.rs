@@ -648,6 +648,218 @@ mod tests {
         agent.list_tools().await.expect_err("refused")
     }
 
+    /// Asked for by Jorge on 2027-01-01: a request sent its person to copy
+    /// an address out of the chat into a browser. A client that can open
+    /// a page is asked to, and the call then waits for what they decided.
+    ///
+    /// **Agreeing to open the page is not the approval**, and the answer
+    /// that says they agreed comes from the program that wants it.
+    #[tokio::test]
+    async fn a_client_that_can_open_a_page_is_sent_to_the_approval_and_told_what_was_decided() {
+        use crate::domain::entities::agent::GrantStatus;
+        use crate::infra::agents::grants;
+        let world = world().await;
+        let project = world.project(Some(AgentLevel::Control)).await;
+        let agent = world.agent.that_can_open_pages();
+        let database = &world.console.database;
+        let asked = json!({
+            "project": "shop", "level": "control", "reason": "looking at a failing deploy",
+        });
+
+        let sent = agent
+            .call_tool("request_access", asked.clone())
+            .await
+            .expect("served");
+        assert!(sent.input_required, "{:?}", sent.result);
+        let page = sent.pages().remove(0).1;
+        assert!(
+            page.starts_with(&format!("https://{HOST}/account/agents/requests/")),
+            "{page}"
+        );
+        let grant = page.rsplit('/').next().expect("an id").to_string();
+        let waiting = grants::find(database, &grant)
+            .await
+            .expect("read")
+            .expect("the request")
+            .grant;
+        assert_eq!(waiting.status, GrantStatus::Pending);
+        let beside = sent.questions().remove(0).1;
+        for said in ["control", "\"shop\"", "passkey", waiting.code.as_str()] {
+            assert!(beside.contains(said), "{said}: {beside}");
+        }
+
+        let held = || async {
+            grants::given(database, &waiting.connection_id, Some(&project.id))
+                .await
+                .expect("read")
+        };
+        let not_yet = agent
+            .answer_tool("request_access", asked.clone(), &sent, "accept")
+            .await
+            .expect("served");
+        assert!(
+            !not_yet.is_error && !not_yet.input_required,
+            "{:?}",
+            not_yet.result
+        );
+        assert_eq!(not_yet.json()["status"], json!("waiting for approval"));
+        assert!(not_yet.text().contains(&waiting.code), "{}", not_yet.text());
+        assert_eq!(held().await, None, "the client's yes granted something");
+
+        let again = agent
+            .call_tool("request_access", asked.clone())
+            .await
+            .expect("served");
+        assert_eq!(
+            again.pages().remove(0).1,
+            page,
+            "asked again, it is the request already waiting, with the code its page shows"
+        );
+
+        // Approved while the call waits, which is the order of things
+        // for a client that calls again the moment its person agreed.
+        let (granted, _) = tokio::join!(
+            agent.answer_tool("request_access", asked.clone(), &sent, "accept"),
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                world
+                    .approves(&grant, "control", "8")
+                    .await
+                    .assert_status(StatusCode::SEE_OTHER);
+            }
+        );
+        let granted = granted.expect("served");
+        assert_eq!(
+            granted.json()["status"],
+            json!("granted"),
+            "{}",
+            granted.text()
+        );
+        assert!(
+            granted.text().contains("gave you control"),
+            "{}",
+            granted.text()
+        );
+        assert_eq!(held().await, Some(AgentLevel::Control));
+
+        // And approved before it calls again, which is a client that
+        // waits for "I'm done".
+        let late = agent
+            .answer_tool("request_access", asked.clone(), &sent, "accept")
+            .await
+            .expect("served");
+        assert_eq!(late.json()["status"], json!("held"), "{}", late.text());
+
+        let already = agent
+            .call_tool("request_access", asked)
+            .await
+            .expect("served");
+        assert!(!already.input_required, "{:?}", already.result);
+        assert_eq!(already.json()["status"], json!("held"));
+    }
+
+    #[tokio::test]
+    async fn a_page_nobody_opened_or_a_person_who_said_no_leaves_nothing_waiting() {
+        use crate::domain::entities::agent::GrantStatus;
+        use crate::infra::agents::grants;
+        let world = world().await;
+        world.project(Some(AgentLevel::Control)).await;
+        let agent = world.agent.that_can_open_pages();
+        let database = &world.console.database;
+        let account = account_id(&world.console).await;
+        let status = |grant: String| async move {
+            grants::find(database, &grant)
+                .await
+                .expect("read")
+                .expect("the request")
+                .grant
+                .status
+        };
+
+        let asked = json!({ "project": "shop", "level": "queries", "reason": "reading a log" });
+        let sent = agent
+            .call_tool("request_access", asked.clone())
+            .await
+            .expect("served");
+        let grant = sent
+            .pages()
+            .remove(0)
+            .1
+            .rsplit('/')
+            .next()
+            .expect("id")
+            .to_string();
+        let unopened = agent
+            .answer_tool("request_access", asked.clone(), &sent, "decline")
+            .await
+            .expect("served");
+        assert_eq!(
+            unopened.json()["status"],
+            json!("not asked"),
+            "{}",
+            unopened.text()
+        );
+        assert_eq!(status(grant).await, GrantStatus::Withdrawn);
+        assert!(grants::waiting_for(database, &account)
+            .await
+            .expect("read")
+            .is_empty());
+
+        let asked = json!({ "project": "shop", "level": "control", "reason": "deploying" });
+        let sent = agent
+            .call_tool("request_access", asked.clone())
+            .await
+            .expect("served");
+        let grant = sent
+            .pages()
+            .remove(0)
+            .1
+            .rsplit('/')
+            .next()
+            .expect("id")
+            .to_string();
+        post(
+            &world.console,
+            &format!("/account/agents/requests/{grant}/refuse"),
+            &world.cookie,
+            &[],
+        )
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+        let refused = agent
+            .answer_tool("request_access", asked, &sent, "accept")
+            .await
+            .expect("served");
+        assert_eq!(
+            refused.json()["status"],
+            json!("refused"),
+            "{}",
+            refused.text()
+        );
+        assert_eq!(status(grant.clone()).await, GrantStatus::Refused);
+
+        // Asked again the same way, they are not put in front of what
+        // they just refused; asked for another reason, they are.
+        let again = agent
+            .call_tool(
+                "request_access",
+                json!({ "project": "shop", "level": "control", "reason": "deploying" }),
+            )
+            .await
+            .expect("served");
+        assert!(!again.input_required, "{:?}", again.result);
+        assert_eq!(again.json()["status"], json!("refused"));
+        let other = agent
+            .call_tool(
+                "request_access",
+                json!({ "project": "shop", "level": "control", "reason": "the fix is ready" }),
+            )
+            .await
+            .expect("served");
+        assert!(other.input_required, "{:?}", other.result);
+        assert!(!other.pages().remove(0).1.ends_with(&grant));
+    }
+
     /// **Asked again before anything that makes a way in** (`docs/access.md`):
     /// a stolen session cookie must not become an agent with control of a
     /// project. Connecting one, approving what it asked for and opening a

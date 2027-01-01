@@ -227,6 +227,76 @@ to put a form in front of the person mid-call, and the program that
 answers that form is the one asking for the permission. A touch on a
 passkey is the only approval here.
 
+### The client opens the page
+
+Asked for by Jorge on 2027-01-01: the request answered with an address
+and a code, and its person copied one out of the chat into a browser.
+MCP's other way of asking is made for this — not a form the client
+draws but **a page the client is asked to open**, of which it is told
+nothing (URL mode, in the revision since 2025-11-25).
+
+A client that says it can is sent to the approval page. It shows its
+person the whole address with one line beside it — what is asked, for
+whom, and the code the page has to show — and opens the browser when
+they agree. The call then **waits for what they decided** and answers
+with it: granted and for how long, refused, or still waiting. A client
+that only draws forms, or none, is answered as before, with the address
+and the code to tell them.
+
+Nothing about the approval moved. It is the same page, it wants the
+same session and the same passkey, and what the client answers is read
+as what it is:
+
+- **Agreeing to open the page approves nothing.** That answer comes
+  from the program that wants the permission. What was decided is read
+  off the request, where a passkey wrote it, after the client answered.
+- **Declining takes the request back**, so that a person who would not
+  open the page does not find it on the next one they do.
+- **The address is only an address.** It names a request and carries
+  nothing that acts: opened by somebody else it asks them to sign in,
+  and shows them a request that is not theirs to answer.
+- **The code is still the check.** It is in the line the client shows
+  and on the page, and a page reached by a link somebody else sent has
+  one the chat never showed.
+
+Two things follow from there being no session, so that a call that
+stopped to ask runs again from its first line:
+
+- **The same request asked again is the one already waiting**, with the
+  code and the page it had. Made anew by the second call, it would be a
+  request with another code than the page its person is looking at.
+- **One they refused stays refused for as long as it would have
+  waited.** The second call arrives after they answered, and made anew
+  it would put in front of them, again, what they had just said no to.
+  Asked again for another reason, it is another request. This holds for
+  every client, not only one that opens pages.
+
+The call is held open for a hundred seconds, under what a client waits
+for a tool. The request itself waits its five minutes, and a call that
+ran out says so: asking again goes on waiting for the same one.
+
+The revision says a server must not use this to authorise the client
+itself, which is what the authorization server is for. A grant is not
+that: the client is already connected, as somebody, and this is that
+person deciding what it may hold on one project of theirs.
+
+Which clients: Claude Code says it can be sent to a page on this
+revision, by its documentation; a claude.ai connector says forms only,
+and is answered with the address as before.
+
+Walked on the VM on 2027-01-01 with `scripts/vm_agents.py`, which says
+it can open pages when run with `WABOT_VM_PAGES=1`: the request answered
+as a page to open, with the code in the line beside it, and the same
+request for a client asking again; agreed to and approved in the
+console six seconds into the wait, the call answered `granted` a second
+later, and nothing was held before; declined, the request was taken
+back and the account's page had none waiting; agreed to and answered by
+nobody, the call said so when its time ran out; refused on the page,
+and asked again the same way, it answered `refused` and opened nothing.
+**Not seen: the dialog Claude Code draws for it, nor that it calls
+again as this expects.** That script was written from the same reading
+of the revision as the server.
+
 One request pending per connection, five minutes, as a device's. Every
 request, approval, refusal and withdrawal is an event in Your account ›
 Activity, and a live grant is listed and withdrawn from the account and
@@ -518,7 +588,7 @@ and thirty-three more at the node's own. The first nineteen:
 | Tool | Needs | |
 |---|---|---|
 | `whoami` | — | who it acts for, the projects open to agents, what it holds on each and until when |
-| `request_access` | — | asks its person for a level on a project; answers with the code |
+| `request_access` | — | asks its person for a level on a project. A client that can is asked to open the approval page and is told what was decided; another is answered with the page and its code |
 | `list_services` | queries | containers, databases and stores: image, wanted state, copies, why one is failing |
 | `describe_service` | queries | image, command, ceilings, copies, ports, names, **the names of its variables and where each comes from**, last releases and events |
 | `read_logs` | queries | the last lines one copy printed, said to be data and not instructions |

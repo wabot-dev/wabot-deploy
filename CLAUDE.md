@@ -558,7 +558,12 @@ happened:
   No RSA: ring makes none. **A service is given a database or a bucket
   of its project without anybody holding what opens it**
   (`docs/connections.md`, asked for by Jorge the same day):
-  `connect_service` and `disconnect_service`, both asking first. Sixty-two
+  `connect_service` and `disconnect_service`, both asking first. **A
+  client that can open a page is sent to the approval of what it asked**
+  (`docs/mcp.md`, "The client opens the page", asked for by Jorge on
+  2027-01-01) and the call waits for the answer, which is still a
+  passkey's on the console's own page; it needs `wabot-feature-mcp`
+  0.2.2. Sixty-two
   tools at an organisation's console and ninety-five at the node's. The
   destinations a project may connect to are in no tool, and neither is
   anything that makes a way in. Each part was walked on the two VMs; `deploy_release`

@@ -87,6 +87,17 @@ fn shown(row: &Row<'_>) -> wabot::sqlite::rusqlite::Result<Shown> {
 
 /// Open a request, closing whatever this connection still had pending:
 /// one at a time is what keeps a person from being asked about a crowd.
+///
+/// **The same request asked again is the one already waiting**, with the
+/// code and the page it had. A client that sends its person to the page
+/// calls a second time once they agreed to open it, and a request made
+/// anew by that call would be one with another code than the page they
+/// are looking at.
+///
+/// **And one they refused stays refused for as long as it would have
+/// waited.** That second call arrives after they answered, and made
+/// anew it would put in front of them, again, what they had just said
+/// no to. Asked again for another reason, it is another request.
 pub async fn ask(
     database: &SqliteDatabase,
     connection_id: &str,
@@ -95,6 +106,17 @@ pub async fn ask(
     reason: &str,
 ) -> PlatformResult<Grant> {
     let now = now_ms();
+    if let Some(waiting) = latest(database, connection_id, project_id)
+        .await?
+        .filter(|held| held.asked == asked && held.reason == reason)
+        .filter(|held| match held.status {
+            GrantStatus::Pending => held.expires_at > now,
+            GrantStatus::Refused => held.created_at + ASKING_MS > now,
+            GrantStatus::Approved | GrantStatus::Withdrawn => false,
+        })
+    {
+        return Ok(waiting);
+    }
     let grant = Grant {
         id: format!("agr-{}", wabot::prelude::password::generate(16)),
         connection_id: connection_id.to_string(),
@@ -217,6 +239,11 @@ pub async fn refuse(database: &SqliteDatabase, id: &str) -> PlatformResult<bool>
 
 pub async fn withdraw(database: &SqliteDatabase, id: &str) -> PlatformResult<bool> {
     close(database, id, "approved", "withdrawn").await
+}
+
+/// A request nobody answered, taken back by whoever made it.
+pub async fn take_back(database: &SqliteDatabase, id: &str) -> PlatformResult<bool> {
+    close(database, id, "pending", "withdrawn").await
 }
 
 async fn close(

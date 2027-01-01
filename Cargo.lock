@@ -3567,9 +3567,9 @@ dependencies = [
 
 [[package]]
 name = "wabot-feature-mcp"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dd843f7c597977cdd1e6175d73c08354d81b09f39e1e6e066a2a33d70d955df"
+checksum = "d6777d534ee41bf8a93d11391f1a6f63bbefdaf6b8eed576bd46c70b95078166"
 dependencies = [
  "async-trait",
  "axum",

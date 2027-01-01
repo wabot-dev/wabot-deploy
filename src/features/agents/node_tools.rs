@@ -6,8 +6,10 @@
 use std::sync::Arc;
 
 use wabot::prelude::*;
+use wabot_feature_mcp::McpRequestContext;
 
 use crate::domain::entities::agent::Agent;
+use crate::features::agents::access_tools::sent_to_its_page;
 use crate::features::agents::agent_access_asked_response::AgentAccessAskedResponse;
 use crate::features::agents::backups_seen_response::BackupsSeenResponse;
 use crate::features::agents::node_dns_seen_response::NodeDnsSeenResponse;
@@ -27,16 +29,19 @@ use crate::shell::state::ConsoleState;
 pub struct NodeTools {
     state: Arc<ConsoleState>,
     agent: Arc<Agent>,
+    request: Arc<McpRequestContext>,
 }
 
 #[tools]
 impl NodeTools {
-    #[tool("Ask the person you act for to grant you a level on the node itself, which only one of its administrators can: \"queries\" to read the machine, its network, organisations and people, \"control\" to administer them. A project closed to agents stays closed whatever you hold here. They approve it in the console with their passkey, never in the chat, and it ends on its own. Answers with a code to tell them.")]
+    #[tool("Ask the person you act for to grant you a level on the node itself, which only one of its administrators can: \"queries\" to read the machine, its network, organisations and people, \"control\" to administer them. A project closed to agents stays closed whatever you hold here. They approve it in the console with their passkey, never in the chat, and it ends on its own. A client that can is asked to open that page for them, and this then waits for their answer and says what it was; otherwise it answers with the page and a code to tell them.")]
     async fn request_node_access(
         &self,
         args: RequestNodeAccessRequest,
     ) -> Result<AgentAccessAskedResponse, String> {
-        agent_request_node_access::run(&self.state.database, &self.agent, &args).await
+        let asked =
+            agent_request_node_access::run(&self.state.database, &self.agent, &args).await?;
+        sent_to_its_page(&self.state, &self.agent, &self.request, asked).await
     }
 
     #[tool("Describe this node: its name and version, the domain its console answers at, what it offers the network, and how many nodes and organisations it knows. Needs queries on the node.")]

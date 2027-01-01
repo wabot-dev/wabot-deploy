@@ -55,8 +55,11 @@ pub async fn run(
             code: None,
             approve_at: None,
             waits_seconds: None,
+            request: None,
+            waiting: false,
+            beside_the_page: String::new(),
             say: format!(
-                "You already hold {} on project \"{}\". Nothing was asked.",
+                "You hold {} on project \"{}\", so nothing needs asking. Call the tool you wanted.",
                 reach.held.map(AgentLevel::as_str).unwrap_or_default(),
                 reach.project.slug
             ),
@@ -82,6 +85,16 @@ pub async fn run(
             "Tell {who}: open {approve_at} in the console, check that the code there is {}, and \
              approve it with their passkey. It waits five minutes. You cannot approve it, and \
              neither can this chat. Call the tool you wanted again once they have.",
+            grant.code
+        ),
+        request: Some(grant.id),
+        waiting: grant.status == crate::domain::entities::agent::GrantStatus::Pending,
+        beside_the_page: format!(
+            "Give {} {} on project \"{}\"? The page asks for your passkey and shows a code, which \
+             has to be {}.",
+            agent.connection.client_name,
+            level.as_str(),
+            reach.project.slug,
             grant.code
         ),
         code: Some(grant.code),

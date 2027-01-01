@@ -11,11 +11,15 @@ PKCE, and MCP calls with what revision 2026-07-28 requires of each.
     scripts/vm_agents.py ceiling <project> <nobody|queries|control>
     scripts/vm_agents.py connect              # register, authorize, agree, redeem
     scripts/vm_agents.py call <tool> '<json arguments>' [accept|decline]
+    WABOT_VM_PAGES=1 scripts/vm_agents.py call request_access '<json>' [accept|decline]
     scripts/vm_agents.py approve <request-url> <level> <hours>
     scripts/vm_agents.py raw <method> [anonymous]
 
 `call` with `accept` or `decline` answers what the tool asks its person
-before it acts. **This is not an MCP client anybody ships**: it was
+before it acts. With `WABOT_VM_PAGES=1` the client says it can be sent to
+a page, and `accept` is then its person agreeing to open the one it was
+shown — which approves nothing: `approve` is still what does, and the
+call waits for it. **This is not an MCP client anybody ships**: it was
 written from the same reading of the protocol as the server, so it shows
 that the node does what was meant and says nothing about what Claude
 Code or claude.ai send.
@@ -41,6 +45,14 @@ import vm_console as vc  # noqa: E402
 BASE = vc.BASE
 STATE = vc.JARS / "agent.json"
 VERSION = "2026-07-28"
+
+
+# What this client says it can do. `WABOT_VM_PAGES=1` is a client that
+# can also be sent to a page, as Claude Code is on this revision: the
+# node then answers `request_access` by asking it to open the approval.
+CAPABILITIES = {
+    "elicitation": {"form": {}, "url": {}} if os.environ.get("WABOT_VM_PAGES") else {"form": {}}
+}
 
 
 def state():
@@ -75,7 +87,7 @@ def rpc(method, params, token=None, capabilities=None):
         "io.modelcontextprotocol/protocolVersion": VERSION,
         "io.modelcontextprotocol/clientCapabilities": capabilities
         if capabilities is not None
-        else {"elicitation": {"form": {}}},
+        else CAPABILITIES,
         "io.modelcontextprotocol/clientInfo": {"name": "vm-walk", "version": "1"},
     }
     headers = {
