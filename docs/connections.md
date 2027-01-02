@@ -142,8 +142,7 @@ empty list takes every one away.
 
 `errand::USERS_SINCE` is 0.53.0: a node older than it holds a primary
 nobody but its administrator can log in to, so a user is refused for a
-database whose primary is there. **It has to be the version this ships
-in.**
+database whose primary is there. It is the version this shipped in.
 
 ### Only PostgreSQL so far
 
@@ -212,9 +211,9 @@ showed.
 
 ## Where it stands
 
-2026-12-31. Built, in the working tree, in no release. Migration
-`0092_connections`. `errand::USERS_SINCE` says 0.53.0 for the version it
-is expected to ship in.
+Built on 2026-12-31 and shipped in the v0.53.0 beta. Migration
+`0092_connections`. `errand::USERS_SINCE` says 0.53.0, the version it
+shipped in.
 
 **Walked on the VM** (`wabot-dev`, PostgreSQL 17.12, Garage), with
 `scripts/vm_agents.py` as the agent and `vm_console` as the person:

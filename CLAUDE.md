@@ -563,7 +563,7 @@ happened:
   (`docs/mcp.md`, "The client opens the page", asked for by Jorge on
   2027-01-01) and the call waits for the answer, which is still a
   passkey's on the console's own page; it needs `wabot-feature-mcp`
-  0.2.2. Sixty-two
+  0.2.2. **These three shipped in the v0.53.0 beta.** Sixty-two
   tools at an organisation's console and ninety-five at the node's. The
   destinations a project may connect to are in no tool, and neither is
   anything that makes a way in. Each part was walked on the two VMs; `deploy_release`
@@ -577,8 +577,8 @@ happened:
   node with no way out cannot be connected to by it. The door is off on
   every node until its operator turns it on, and every project is closed
   to agents until an owner opens it.
-- **Connections** (`docs/connections.md`, built 2026-12-31, in no
-  release): a service holds a database or a bucket of its project by a
+- **Connections** (`docs/connections.md`, built 2026-12-31, shipped in
+  the v0.53.0 beta): a service holds a database or a bucket of its project by a
   user or a key the node makes for it alone, and its variables are
   references resolved at every deployment. A managed PostgreSQL has
   users with less than its administrator — `read`, `write`, `all` —
@@ -588,7 +588,7 @@ happened:
   and Valkey** — MySQL needs a command run inside a running container,
   which the runtime cannot do yet, and Valkey a restart for the first
   one. Not run: a primary on another node. `errand::USERS_SINCE` is
-  0.53.0 and **has to be the version this ships in**. Three things for
+  0.53.0, the version it shipped in. Three things for
   whoever touches it: a connection string is spelled in one place
   (`Database::url_as`); a lesser user's tables are handed to the
   administrator at every writing, because an owner writes its own table
